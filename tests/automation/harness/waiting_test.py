@@ -1,12 +1,14 @@
 import os
 import unittest
+from unittest import mock
 
 import albor_automation
+from albor_automation import waiting as waiting_module
 from albor_automation.errors import AlborAssertionError
 from albor_automation.waiting import reports_test_frames, wait_for
 
-# the package root hidden from a reported traceback
-_FRAMEWORK_ROOT = os.path.dirname(os.path.abspath(albor_automation.__file__))
+# the package root hidden from a reported traceback, case folded for windows paths
+_FRAMEWORK_ROOT = os.path.normcase(os.path.dirname(os.path.abspath(albor_automation.__file__)))
 
 
 class WaitingChecks(unittest.TestCase):
@@ -49,7 +51,25 @@ class WaitingChecks(unittest.TestCase):
             # assert
             self.assertTrue(filenames)
             for filename in filenames:
-                self.assertFalse(filename.startswith(_FRAMEWORK_ROOT), filename)
+                self.assertFalse(os.path.normcase(filename).startswith(_FRAMEWORK_ROOT), filename)
+
+    def test_wait_for_trims_framework_frames_with_mixed_case_paths(self) -> None:
+        # arrange a framework root whose drive letter differs in case from the traceback
+        mixed = _FRAMEWORK_ROOT.upper() if os.name == "nt" else _FRAMEWORK_ROOT
+        with mock.patch.object(waiting_module, "_FRAMEWORK_PATH", mixed):
+            # act
+            try:
+                wait_for(lambda: False, timeout=0.01, timeout_message="case check")
+                self.fail("wait_for must raise on timeout")
+            except AlborAssertionError as error:
+                filenames = []
+                entry = error.__traceback__
+                while entry is not None:
+                    filenames.append(entry.tb_frame.f_code.co_filename)
+                    entry = entry.tb_next
+                # assert the folded comparison still removes every framework frame
+                for filename in filenames:
+                    self.assertFalse(os.path.normcase(filename).startswith(_FRAMEWORK_ROOT), filename)
 
     def test_reports_test_frames_preserves_non_assertion_errors(self) -> None:
         # arrange

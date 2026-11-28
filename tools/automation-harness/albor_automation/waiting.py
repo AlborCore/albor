@@ -1,4 +1,5 @@
 import functools
+import os
 import time
 from pathlib import Path
 from types import TracebackType
@@ -13,8 +14,8 @@ DEFAULT_WAIT_TIMEOUT = 5.0
 # the default sleep between two polls
 DEFAULT_POLL_INTERVAL = 0.1
 
-# the package directory hidden from reported tracebacks
-_FRAMEWORK_PATH = str(Path(__file__).resolve().parent)
+# the package directory hidden from reported tracebacks, case folded for windows paths
+_FRAMEWORK_PATH = os.path.normcase(str(Path(__file__).resolve().parent))
 
 # the parameter types a decorated entry point forwards
 _P = ParamSpec("_P")
@@ -75,7 +76,7 @@ def _trim_framework_frames(error: AlborAssertionError) -> None:
         frames.append(entry)
         entry = entry.tb_next
     # keep the frames that belong to the test rather than this package
-    kept = [entry for entry in frames if not entry.tb_frame.f_code.co_filename.startswith(_FRAMEWORK_PATH)]
+    kept = [entry for entry in frames if not os.path.normcase(entry.tb_frame.f_code.co_filename).startswith(os.path.normcase(_FRAMEWORK_PATH))]
     # rebuild the chain from the newest kept entry backwards
     previous = None
     for entry in reversed(kept):

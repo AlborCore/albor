@@ -1,9 +1,15 @@
+import ctypes
+import errno
 import os
 import queue
 import socket
 import threading
 import time
+from ctypes import wintypes
 from typing import BinaryIO, Callable, Protocol
+
+if os.name == "nt":
+    import msvcrt
 
 from .errors import McpError
 
@@ -18,6 +24,32 @@ _ERROR_PIPE_BUSY = 231
 
 # the pause between two attempts to open a busy pipe
 _PIPE_RETRY_INTERVAL = 0.05
+
+# python reports a busy windows pipe as an invalid argument and drops the win32 code
+_PIPE_BUSY_ERRNOS = {errno.EINVAL, errno.EAGAIN}
+
+# the pause between two peeks at an idle pipe, short beside the host's pump interval
+_PIPE_POLL_INTERVAL = 0.001
+
+# the windows api is loaded only where named pipes exist
+_KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
+if _KERNEL32 is not None:
+    # a peek reports the bytes waiting on a pipe without removing them
+    _KERNEL32.PeekNamedPipe.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)]
+    # the peek success flag is a narrow boolean on every windows build
+    _KERNEL32.PeekNamedPipe.restype = wintypes.BOOL
+
+
+def _pipe_has_data(fd: int) -> bool:
+    # a peek lets the reader avoid a blocking read that would stall a concurrent write (§10.3)
+    available = wintypes.DWORD(0)
+    # the python descriptor is a crt number, which the windows api cannot use directly
+    handle = msvcrt.get_osfhandle(fd)
+    # a pipe that can no longer be peeked has lost its peer, which ends the conversation
+    if not _KERNEL32.PeekNamedPipe(wintypes.HANDLE(handle), None, 0, None, ctypes.byref(available), None):
+        raise OSError(ctypes.get_last_error(), "PeekNamedPipe failed")
+    # a positive count is the only state in which a read can complete at once
+    return available.value != 0
 
 
 class LineTransport(Protocol):
@@ -41,11 +73,13 @@ class LineTransport(Protocol):
 
 class _LinePump:
 
-    def __init__(self, read: Callable[[int], bytes], errors: queue.Queue[BaseException]) -> None:
+    def __init__(self, read: Callable[[int], bytes], errors: queue.Queue[BaseException], ready: Callable[[], bool] | None = None) -> None:
         # read pulls one chunk from the underlying endpoint
         self._read = read
         # errors carries a reader failure to the caller's next read
         self._errors = errors
+        # ready gates a read that would block a concurrent write on the same handle
+        self._ready = ready
         # stop tells the reader thread to finish
         self._stop = threading.Event()
         # lines holds complete replies the reader has decoded
@@ -86,6 +120,17 @@ class _LinePump:
         # bytes received but not yet terminated by a newline
         buffer = b""
         while not self._stop.is_set():
+            # a readiness check keeps a named pipe from holding a blocking read (§10.3)
+            try:
+                ready = self._ready is None or self._ready()
+            except BaseException as error:
+                if not self._stop.is_set():
+                    self._errors.put(error)
+                return
+            # an idle endpoint is polled, so the writer on the same handle can proceed
+            if not ready:
+                time.sleep(_PIPE_POLL_INTERVAL)
+                continue
             # one read from the endpoint, which may return any number of bytes
             try:
                 chunk = self._read(_READ_SIZE)
@@ -173,7 +218,7 @@ class NamedPipeTransport:
         # pipe is the binary handle Python opens for a named pipe
         self._pipe: BinaryIO | None = None
         # pump turns the pipe's bytes into complete reply lines
-        self._pump = _LinePump(self._read, self._errors)
+        self._pump = _LinePump(self._read, self._errors, self._ready)
 
     @property
     def _errors(self) -> queue.Queue[BaseException]:
@@ -181,6 +226,12 @@ class NamedPipeTransport:
         if not hasattr(self, "_error_queue"):
             self._error_queue: queue.Queue[BaseException] = queue.Queue()
         return self._error_queue
+
+    def _ready(self) -> bool:
+        # a named pipe holds one handle for both directions, so a pending read stalls a write
+        if self._pipe is None:
+            return False
+        return _pipe_has_data(self._pipe.fileno())
 
     def _read(self, size: int) -> bytes:
         # delegate one chunk read to the open pipe
@@ -198,7 +249,9 @@ class NamedPipeTransport:
                 break
             except OSError as error:
                 # a busy pipe is retried until the host finishes its serve pass
-                if getattr(error, "winerror", None) == _ERROR_PIPE_BUSY and time.monotonic() < deadline:
+                busy = getattr(error, "winerror", None) == _ERROR_PIPE_BUSY or error.errno in _PIPE_BUSY_ERRNOS
+                # a transient refusal must not outlive the connect deadline
+                if busy and time.monotonic() < deadline:
                     time.sleep(_PIPE_RETRY_INTERVAL)
                     continue
                 # every other open failure is reported to the caller

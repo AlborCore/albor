@@ -1177,6 +1177,13 @@ host through `host.json`, reads the per-session token, connects to the Unix sock
 named pipe, and speaks newline-delimited MCP. Every tool call goes through the automation layer;
 the harness has no second path into the application (BDG-04).
 
+On Windows one named pipe handle carries both directions, so a blocking read held by the client's
+reader thread would stall the client's own write on that handle. The client peeks at the pipe
+before each read and polls while it is empty, which keeps every request able to reach the host
+(§10.3). A pipe that is briefly busy while the host finishes a previous conversation is retried
+until the connect deadline: Python reports that busy state as an invalid argument and drops the
+Win32 error code, so the retry recognizes both forms.
+
 ### Distributing the client to consumers
 
 The client is also published as a regular Python package. `tools/automation-harness/pyproject.toml`
