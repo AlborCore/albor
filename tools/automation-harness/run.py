@@ -1,5 +1,4 @@
 import argparse
-import faulthandler
 import os
 import sys
 import unittest
@@ -13,9 +12,6 @@ _PACKAGE_ROOT = _ROOT / "tools" / "automation-harness"
 
 # the directory that holds the python suites
 _TEST_ROOT = _ROOT / "tests" / "automation"
-
-# the delay before a stalled suite dumps its thread stacks, below the ci step timeout
-_STACK_DUMP_DELAY = 240.0
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -50,11 +46,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    # a watchdog records where a suite stops answering before the ci step kills it
-    faulthandler.dump_traceback_later(_STACK_DUMP_DELAY)
-    try:
-        # the runner is executable as a script
-        sys.exit(main())
-    finally:
-        # the watchdog ends with the runner
-        faulthandler.cancel_dump_traceback_later()
+    # the runner is executable as a script
+    sys.exit(main())

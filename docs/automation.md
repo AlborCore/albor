@@ -56,9 +56,7 @@ It contains three files:
 | `mcp.sock` (Unix) | the local socket the client connects to |
 
 On Windows the endpoint is a named pipe named by the descriptor, for example
-`\\.\pipe\albor-mcp-<session>-<pid>`. There is no `mcp.sock` file there. The host polls the
-nonblocking pipe each frame and accepts a client only when `ConnectNamedPipe` reports
-`ERROR_PIPE_CONNECTED`; a successful poll means the instance is available and no client has arrived.
+`\\.\pipe\albor-mcp-<session>-<pid>`. There is no `mcp.sock` file there.
 
 A descriptor looks like this:
 
@@ -1177,9 +1175,7 @@ A refusal carries the layer's reason:
 An out-of-process client lives in `tools/automation-harness/albor_automation/`. It discovers a
 host through `host.json`, reads the per-session token, connects to the Unix socket or Windows
 named pipe, and speaks newline-delimited MCP. Every tool call goes through the automation layer;
-the harness has no second path into the application (BDG-04). On Windows the client bounds a pipe
-write and cancels pending pipe io before closing its handle, so a host that stops reading fails with
-a bounded MCP error instead of blocking the suite.
+the harness has no second path into the application (BDG-04).
 
 ### Distributing the client to consumers
 
@@ -1216,11 +1212,6 @@ passes the freshly built fixture app. There is no implicit default: `launch()` r
 caller passes `executable_path` or sets `ALBOR_TEST_APPLICATION`, so a consumer never silently
 drives a framework build artifact. `ALBOR_TEST_ARTIFACTS` sets where a failed test writes its
 screenshot, tree and stream artifacts, and `ALBOR_AUTOMATION_DEBUG=1` logs the protocol exchange.
-
-The three platform debug jobs run the compatibility step with unbuffered output and protocol logging
-enabled, and bound it to five minutes. A host that stops answering therefore leaves its last protocol
-exchange in the job log instead of leaving the job without progress. The runner dumps every Python
-thread stack after four minutes, so the blocking call is visible before the step timeout.
 
 Two suites run under `unittest` (STYLE-GUIDE.md):
 

@@ -1,10 +1,8 @@
-import ctypes
 import os
 import queue
 import socket
 import threading
 import time
-from ctypes import wintypes
 from typing import BinaryIO, Callable, Protocol
 
 from .errors import McpError
@@ -20,28 +18,6 @@ _ERROR_PIPE_BUSY = 231
 
 # the pause between two attempts to open a busy pipe
 _PIPE_RETRY_INTERVAL = 0.05
-
-# how long a request write may wait for a reader before the conversation fails
-_PIPE_WRITE_TIMEOUT = 5.0
-
-# the access a thread must grant before its pending synchronous io can be cancelled
-_THREAD_ACCESS = 0x1F01FF
-
-# the windows api is loaded only where named pipes exist
-_KERNEL32 = ctypes.WinDLL("kernel32", use_last_error=True) if os.name == "nt" else None
-if _KERNEL32 is not None:
-    # the identifier and the boolean are narrow on every windows build
-    _KERNEL32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    # a handle is pointer sized, so the default integer return would truncate it
-    _KERNEL32.OpenThread.restype = wintypes.HANDLE
-    # cancellation takes the handle of the thread with the pending read
-    _KERNEL32.CancelSynchronousIo.argtypes = [wintypes.HANDLE]
-    # cancellation reports whether the request reached that thread
-    _KERNEL32.CancelSynchronousIo.restype = wintypes.BOOL
-    # the thread handle is released after the attempt
-    _KERNEL32.CloseHandle.argtypes = [wintypes.HANDLE]
-    # closing reports whether the handle was released
-    _KERNEL32.CloseHandle.restype = wintypes.BOOL
 
 
 class LineTransport(Protocol):
@@ -63,22 +39,6 @@ class LineTransport(Protocol):
         ...
 
 
-def _cancel_thread(native_id: int | None) -> None:
-    # a synchronous read or write on windows holds its handle until it is cancelled
-    if os.name != "nt" or _KERNEL32 is None or native_id is None:
-        return
-    # the thread is opened with the access cancellation requires
-    handle = _KERNEL32.OpenThread(_THREAD_ACCESS, False, native_id)
-    if not handle:
-        return
-    try:
-        # cancelling the pending io lets the thread finish before the handle closes
-        _KERNEL32.CancelSynchronousIo(handle)
-    finally:
-        # the thread handle is released after the attempt
-        _KERNEL32.CloseHandle(handle)
-
-
 class _LinePump:
 
     def __init__(self, read: Callable[[int], bytes], errors: queue.Queue[BaseException]) -> None:
@@ -92,8 +52,6 @@ class _LinePump:
         self._lines: queue.Queue[str] = queue.Queue()
         # thread is the reader that turns chunks into lines
         self._thread: threading.Thread | None = None
-        # native_id identifies the reader to windows when its read must be cancelled
-        self._native_id: int | None = None
 
     def start(self) -> None:
         # the reader runs beside the caller so a blocked read has a bounded wait
@@ -107,10 +65,6 @@ class _LinePump:
         # join briefly so a close cannot race the last read
         if self._thread is not None:
             self._thread.join(timeout=1.0)
-
-    def cancel(self) -> None:
-        # the reader holds the read that a close must release on windows
-        _cancel_thread(self._native_id)
 
     def read_line(self, timeout: float) -> str:
         # surface a reader failure before waiting for another line
@@ -131,8 +85,6 @@ class _LinePump:
     def _run(self) -> None:
         # bytes received but not yet terminated by a newline
         buffer = b""
-        # the native identifier lets a later close cancel a read blocked in this thread
-        self._native_id = threading.get_native_id()
         while not self._stop.is_set():
             # one read from the endpoint, which may return any number of bytes
             try:
@@ -222,8 +174,6 @@ class NamedPipeTransport:
         self._pipe: BinaryIO | None = None
         # pump turns the pipe's bytes into complete reply lines
         self._pump = _LinePump(self._read, self._errors)
-        # write_native_id identifies a write that close must cancel on windows
-        self._write_native_id: int | None = None
 
     @property
     def _errors(self) -> queue.Queue[BaseException]:
@@ -257,41 +207,18 @@ class NamedPipeTransport:
         self._pump.start()
 
     def send_line(self, line: str) -> None:
-        # a write runs off thread because a pipe with no reader can block forever
-        written: queue.Queue[BaseException | None] = queue.Queue()
-        worker = threading.Thread(target=self._write_line, args=(line, written), daemon=True)
-        self._write_thread = worker
-        # the caller waits only as long as one request may take
-        worker.start()
+        # the newline completes one json-rpc request
         try:
-            error = written.get(timeout=_PIPE_WRITE_TIMEOUT)
-        except queue.Empty as empty:
-            raise McpError(f"the pipe did not accept a request within {_PIPE_WRITE_TIMEOUT} seconds") from empty
-        # a failed write ends the conversation with the transport's reason
-        if error is not None:
-            raise McpError(f"the connection dropped before the request: {error}") from error
-
-    def _write_line(self, line: str, written: queue.Queue[BaseException | None]) -> None:
-        # the native id lets close cancel a write that still waits for a reader
-        self._write_native_id = threading.get_native_id()
-        try:
-            # one line and its newline make the request the host expects
             self._pipe.write((line + "\n").encode("utf-8"))
-            # a completed write releases the waiting caller
-            written.put(None)
-        except BaseException as error:
-            # a failed write is reported to the waiting caller
-            written.put(error)
+        except OSError as error:
+            raise McpError(f"the connection dropped before the request: {error}") from error
 
     def read_line(self, timeout: float) -> str:
         # take one reply from the reader's queue
         return self._pump.read_line(timeout)
 
     def close(self) -> None:
-        # cancel a pending read and write before closing the handle they hold on windows
-        self._pump.cancel()
-        _cancel_thread(self._write_native_id)
-        # release the pipe after the pending io was cancelled
+        # release the pipe first, which unblocks a reader waiting on it
         if self._pipe is not None:
             self._pipe.close()
             self._pipe = None
