@@ -209,6 +209,16 @@ Beyond per-file unit tests, the architecture defines cross-cutting suites
 - **Build-scope** — a scripted check that a `.ui` body edit rebuilds only the expected
   translation units.
 
+`python3 build/check-manifest-consistency.py` runs the manifest consistency suite over the corpus in
+`tests/manifests`: two modules declaring records, native components and a preview stub, plus a `.ui`
+host that instantiates every declaration. The script generates the glue and preview stubs with
+`albor-manifest-glue` and the facade with `albor-codegen`, then compares names and translated types
+across the manifest, the glue, the catalog-driven codegen output and the preview stubs. It also
+blanks one generated unit per surface and injects undeclared accessors and slots, requiring the
+comparison to fail, so a check that stops reading an output or accepts an extra declaration cannot
+pass (§13.2, BDG-07). The same script runs in the macOS, Windows and Linux
+CI jobs; `ALBOR_BUILD_DIR` selects the build tree that holds the two drivers.
+
 ## Parity tolerance baseline
 
 The shared tolerance baseline below is used by all three native parity suites:

@@ -1,0 +1,61 @@
+// the corpus consumer, which exercises every manifest declaration through the catalog the codegen reads (§13.2, §11.2)
+import consistency_records;
+import consistency_widgets;
+
+component ConsistencyHost {
+    in property<Snapshot<ConsistencyPayload>> source;
+    inout property<vector<ConsistencyEntry>> entries: [];
+    inout property<vector<ConsistencyPayload>> payloads: [];
+    inout property<float> last_position;
+    inout property<int> last_index;
+    inout property<bool> chart_active;
+    inout property<vector<string>> badge_labels: [];
+    inout property<color> chart_color;
+    inout property<string> chart_caption;
+    inout property<float> chart_zoom;
+    inout property<int> badge_count;
+
+    Column {
+        ConsistencyChart {
+            id: chart;
+            data: source;
+            line_color: chart_color;
+            caption: chart_caption;
+            zoom: chart_zoom;
+            active: chart_active;
+
+            on_selection_changed: {
+                last_position = time_pos;
+                last_index = index;
+            }
+        }
+
+        ConsistencyBadge {
+            count: badge_count;
+            labels: badge_labels;
+
+            on_activated: {
+                last_index = last_index + 1;
+            }
+        }
+
+        Repeat(entry in entries) {
+            Column {
+                Panel { background: entry.tint; }
+                Image { source: entry.icon; }
+                ConsistencyBadge {
+                    count: entry.count;
+                    labels: entry.tags;
+                }
+                Label {
+                    text: entry.key + entry.title + string(entry.ratio);
+                    visible: entry.done;
+                }
+            }
+        }
+
+        Repeat(payload in payloads) {
+            Label { text: payload.key + string(payload.value); }
+        }
+    }
+}

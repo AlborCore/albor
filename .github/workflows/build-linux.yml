@@ -282,6 +282,15 @@ jobs:
         if: matrix.enable && matrix.preset == 'debug'
         run: bash build/check-build-scope.sh
 
+      - name: manifest consistency check
+        if: matrix.enable
+        env:
+          ALBOR_BUILD_DIR: .build-${{ matrix.preset }}
+        run: |
+          python_bin=python3
+          command -v python3 >/dev/null 2>&1 || python_bin=python
+          "$python_bin" build/check-manifest-consistency.py
+
       - name: node
         if: matrix.enable && matrix.preset == 'debug'
         uses: actions/setup-node@v7

@@ -1,0 +1,19 @@
+// the record half of the manifest consistency corpus, which declares every field kind the glue translates (§13.2, §11.2)
+
+record ConsistencyEntry {
+    key: string;
+    title: string;
+    done: bool = false;
+    count: int = 3;
+    ratio: float = 0.5;
+    tint: color;
+    icon: image;
+    tags: vector<string>;
+}
+
+// a second record makes the corpus check a module with more than one declaration (§13.2)
+
+record ConsistencyPayload {
+    key: string;
+    value: int;
+}
