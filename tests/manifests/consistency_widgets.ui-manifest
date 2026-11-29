@@ -1,0 +1,25 @@
+// the component half of the manifest consistency corpus, which declares a full native surface (§13.2, §11.2)
+
+native component ConsistencyChart {
+    in property<Snapshot<ConsistencyPayload>> data;
+    in property<color> line_color: #00FF00;
+    in property<string> caption: "chart";
+    inout property<float> zoom: 1.0;
+    inout property<bool> active: false;
+    signal selection_changed(float time_pos, int index);
+    semantic role: "chart";
+
+    preview {
+        line_color: #FF0000;
+        caption: "preview chart";
+        zoom: 2.0;
+    }
+}
+
+// a second component without a preview block proves a stub is emitted only where one is declared (§13.2, §12.2)
+
+native component ConsistencyBadge {
+    in property<int> count: 1;
+    in property<vector<string>> labels;
+    signal activated();
+}

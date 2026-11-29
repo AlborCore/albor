@@ -189,6 +189,15 @@ jobs:
           ALBOR_BUILD_DIR: .build-${{ matrix.preset }}
         run: bash build/check-font-selection.sh
 
+      - name: manifest consistency check
+        if: matrix.enable
+        env:
+          ALBOR_BUILD_DIR: .build-${{ matrix.preset }}
+        run: |
+          python_bin=python3
+          command -v python3 >/dev/null 2>&1 || python_bin=python
+          "$python_bin" build/check-manifest-consistency.py
+
       - name: upload coverage to codecov
         if: matrix.enable && matrix.preset == 'coverage'
         uses: codecov/codecov-action@v5
