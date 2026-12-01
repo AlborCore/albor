@@ -85,6 +85,17 @@ namespace albor::headless
         return true;
     }
 
+    void HeadlessPlatformWindow::dismiss_popup() {
+        // an already hidden window is not dismissed twice, which no second notification would follow (§5.1)
+        if (!m_visible)
+            return;
+        // the surface leaves the screen, which keeps its tree for the next opening (§5.1)
+        m_visible = false;
+        // the framework is told the popup closed, so its control returns to its closed state (§5.1)
+        if (m_listener != nullptr)
+            m_listener->on_platform_closed();
+    }
+
     void HeadlessPlatformWindow::request_frame() {
         // the request is recorded rather than scheduled, because there is no display link to schedule on (§4.3, AD-18b)
         m_frame_requested = true;

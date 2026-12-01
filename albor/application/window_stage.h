@@ -83,6 +83,9 @@ namespace albor
         // hand out the colour the scene actually clears with, which is transparent over a translucent surface (§6.1)
         [[nodiscard]] Color background() const;
 
+        // report whether the surface presents the alpha a popup card and its margin rely on (§5.2)
+        [[nodiscard]] bool translucent() const;
+
         // point the window's input at the accelerators of an application, which is borrowed and outlives the stage (§18.5)
         void set_command_registry(CommandRegistry* registry);
 
@@ -116,6 +119,9 @@ namespace albor
 
         // recompute the window shadow once the first popup frame was presented, which the server shadows (§5.2)
         void note_frame_submitted();
+
+        // release the cast margin a surface that refused the alpha grant cannot present (§5.2)
+        void reconcile_popup_grant();
 
         // apply the dialog keyboard conventions to a key no control claimed (§8.3)
         void apply_dialog_key(Event& event);
@@ -161,6 +167,9 @@ namespace albor
 
         // whether the popup shadow was invalidated for the geometry the surface currently presents (§5.2)
         bool m_popup_shadow_invalidated = false;
+
+        // whether the margin the popup reserved was released, because its surface refused the alpha (§5.2)
+        bool m_popup_margin_released = false;
 
         // the source an application that owns its scene installs, which replaces the pipeline's own build (§6.1)
         SceneSource m_scene_source;

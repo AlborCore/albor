@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -10,6 +11,7 @@
 #include "albor/render/resource_factory.h"
 #include "albor/ui/ui_event.h"
 #include "albor/window/platform_window_factory.h"
+#include "albor/window/popup_placement.h"
 #include "albor/window/window.h"
 #include "albor/window/window_handle.h"
 #include "albor/window/window_metrics.h"
@@ -319,6 +321,66 @@ TEST(WindowOptions, AContentInsetThatLeavesNoContentIsRefused) {
     // assert a smaller inset leaves a content area, which the platform accepts (§5.2)
     options.content_inset = 39.0f;
     EXPECT_TRUE(options.valid());
+}
+
+TEST(PopupPlacement, TheCardGeometrySitsOneMarginInsideTheSurface) {
+    // arrange a popup surface that carries a cast margin on every side (§5.2)
+    const Size surface{200.0f + 24.0f * 2.0f, 120.0f + 24.0f * 2.0f};
+    // act
+    const Rect card = popup_window_geometry(surface, 24.0f);
+    // assert the card is the surface without its margin, which is the rectangle the compositor places (§5.2)
+    EXPECT_EQ(card, Rect::from_origin_size(Point{24.0f, 24.0f}, Size{200.0f, 120.0f}));
+    // assert the margin is the same on both ends of each axis, which keeps a flip symmetric (§5.2)
+    EXPECT_FLOAT_EQ(card.y, surface.height - (card.y + card.height));
+    // assert the width is the card the caller asked for, so the surface never grows the content (§5.2)
+    EXPECT_FLOAT_EQ(card.width, 200.0f);
+}
+
+TEST(PopupPlacement, ATriggerShorterThanTheMarginDoesNotShrinkTheCard) {
+    // arrange a surface whose margin is larger than the height of the trigger it hangs from (§5.2)
+    const Size surface{280.0f, 220.0f};
+    const float inset = 24.0f;
+    // act
+    const Rect card = popup_window_geometry(surface, inset);
+    // assert the card keeps the extent the caller asked for, because the trigger height plays no part in it (§5.2)
+    EXPECT_FLOAT_EQ(card.width, surface.width - inset * 2.0f);
+    EXPECT_FLOAT_EQ(card.height, surface.height - inset * 2.0f);
+    // assert the vertical margins stay equal, which is what lets a flip land flush for any trigger (§5.2)
+    EXPECT_FLOAT_EQ(card.y, surface.height - (card.y + card.height));
+}
+
+TEST(PopupPlacement, ASurfaceWithoutAMarginIsItsOwnGeometry) {
+    // arrange a popup whose card paints no cast, so its surface is the card itself (§5.2)
+    const Size surface{60.0f, 24.0f};
+    // act, assert the geometry covers the whole surface (§5.2)
+    EXPECT_EQ(popup_window_geometry(surface, 0.0f), Rect::from_origin_size(Point{0.0f, 0.0f}, surface));
+    // act, assert a negative margin or one that is not a number reserves nothing (§5.2)
+    EXPECT_EQ(popup_window_geometry(surface, -8.0f), Rect::from_origin_size(Point{0.0f, 0.0f}, surface));
+    EXPECT_EQ(popup_window_geometry(surface, std::numeric_limits<float>::quiet_NaN()), Rect::from_origin_size(Point{0.0f, 0.0f}, surface));
+}
+
+TEST(PopupPlacement, AMarginWiderThanTheSurfaceKeepsOneDrawablePixel) {
+    // arrange a surface the margin would consume entirely, which a refused layout leaves behind (§5.2)
+    const Size surface{30.0f, 30.0f};
+    // act
+    const Rect card = popup_window_geometry(surface, 40.0f);
+    // assert the geometry stays drawable rather than inverting, so the compositor is never told a negative size (§5.2)
+    EXPECT_GE(card.width, 1.0f);
+    EXPECT_GE(card.height, 1.0f);
+}
+
+TEST(PopupPlacement, APressOverTheTriggerBelongsToTheOwner) {
+    // arrange the trigger a popup hangs from, which the reserved margin covers (§5.2)
+    const Rect trigger = Rect::from_origin_size(Point{20.0f, 40.0f}, Size{120.0f, 28.0f});
+    // act, assert the trigger reclaims a press inside it, so the control stays clickable (§5.2)
+    EXPECT_EQ(popup_margin_press_target(trigger, Point{80.0f, 50.0f}), PopupPressTarget::Owner);
+    // act, assert the edges of the trigger belong to it as well (§5.2)
+    EXPECT_EQ(popup_margin_press_target(trigger, Point{20.0f, 40.0f}), PopupPressTarget::Owner);
+    // act, assert a press past the trigger's right or bottom edge dismisses the popup (§5.2)
+    EXPECT_EQ(popup_margin_press_target(trigger, Point{140.0f, 50.0f}), PopupPressTarget::Dismiss);
+    EXPECT_EQ(popup_margin_press_target(trigger, Point{80.0f, 68.0f}), PopupPressTarget::Dismiss);
+    // act, assert a press that left the owner entirely dismisses the popup (§5.2)
+    EXPECT_EQ(popup_margin_press_target(trigger, Point{-1.0f, -1.0f}), PopupPressTarget::Dismiss);
 }
 
 TEST(WindowOptions, ValidationErrorNamesTheOffendingField) {

@@ -26,14 +26,12 @@
 #include "albor/render/render-albor/albor_vulkan_support.h"
 #include "albor/render/render-software/software_renderer_backend.h"
 #include "albor/render/render_context.h"
-#include "albor/render/render_executor.h"
 #include "albor/render/resource_factory.h"
 #include "albor/render/screenshot.h"
 #include "albor/render/shaped_run.h"
 #include "albor/render/text_layout.h"
 #include "albor/resources/embedded_font.h"
 #include "albor/text/text-harfbuzz/harfbuzz_text_engine.h"
-#include "albor/text/text_engine.h"
 #include "albor/ui/scene_builder.h"
 #include "albor/window/window_metrics.h"
 
@@ -176,16 +174,27 @@ TEST(AlborVulkanBackendChecks, ATranslucentSurfaceKeepsTheCardCornerTransparent)
     EXPECT_EQ(pixels[centre + 3u], 255u);
 }
 
-TEST(AlborVulkanBackendChecks, TheCompositeModeFallsBackToOpaqueWhenAlphaIsRefused) {
-    // arrange the flags a surface may advertise (§6.3)
+TEST(AlborVulkanBackendChecks, TheCompositeModeFallsBackToASupportedModeWhenAlphaIsRefused) {
+    // arrange the flags a surface may advertise, which the driver's capability mask names (§6.3)
     const auto opaque = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
     const auto premultiplied = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+    const auto postmultiplied = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR);
+    const auto inherited = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR);
     // act assert a translucent request takes premultiplied where the surface offers it (§6.3)
     EXPECT_EQ(choose_vulkan_composite_alpha(true, premultiplied | opaque), premultiplied);
     // assert a surface without it falls back to opaque, which the surface then reports (§6.3)
     EXPECT_EQ(choose_vulkan_composite_alpha(true, opaque), opaque);
+    // assert an inherited alpha keeps the card translucent where premultiplied is absent (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, opaque | inherited), inherited);
+    // assert a post multiplied surface keeps the card translucent before it gives the alpha up (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, postmultiplied | opaque), postmultiplied);
     // assert an opaque request stays opaque even where alpha is offered (§6.3)
     EXPECT_EQ(choose_vulkan_composite_alpha(false, premultiplied | opaque), opaque);
+    // assert a window on a surface that only speaks inherited alpha still presents, which xcb advertises (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(false, inherited), inherited);
+    // assert a surface that advertises none of the four modes is refused rather than guessed (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, 0u), 0u);
+    EXPECT_EQ(choose_vulkan_composite_alpha(false, 0u), 0u);
 }
 
 TEST(AlborVulkanBackendChecks, ReadsBackInCanonicalRgbaOrder) {

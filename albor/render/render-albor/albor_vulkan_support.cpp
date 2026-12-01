@@ -114,11 +114,31 @@ namespace albor::render
         // the vulkan composite alpha flags, named here so this portable translation unit needs no vulkan header (§6.3)
         constexpr std::uint32_t COMPOSITE_ALPHA_OPAQUE = 0x00000001u;
         constexpr std::uint32_t COMPOSITE_ALPHA_PRE_MULTIPLIED = 0x00000002u;
-        // a translucent popup asks for premultiplied alpha, while an ordinary surface stays opaque (§6.3)
-        const std::uint32_t preferred = translucent ? COMPOSITE_ALPHA_PRE_MULTIPLIED : COMPOSITE_ALPHA_OPAQUE;
-        // a surface that refuses the requested mode falls back to opaque, which the surface then reports (§6.3)
-        if ((supported & preferred) == 0)
-            return COMPOSITE_ALPHA_OPAQUE;
-        return preferred;
+        constexpr std::uint32_t COMPOSITE_ALPHA_POST_MULTIPLIED = 0x00000004u;
+        constexpr std::uint32_t COMPOSITE_ALPHA_INHERIT = 0x00000008u;
+        // a popup that carries alpha prefers premultiplied, which is the mode the scene composites in (§6.3)
+        const std::uint32_t card[] = {COMPOSITE_ALPHA_PRE_MULTIPLIED, COMPOSITE_ALPHA_POST_MULTIPLIED, COMPOSITE_ALPHA_INHERIT, COMPOSITE_ALPHA_OPAQUE};
+        // an ordinary window keeps the surface opaque first, which is the mode it already presents with (§6.3)
+        const std::uint32_t window[] = {COMPOSITE_ALPHA_OPAQUE, COMPOSITE_ALPHA_INHERIT, COMPOSITE_ALPHA_PRE_MULTIPLIED, COMPOSITE_ALPHA_POST_MULTIPLIED};
+        // the order is the request, and only a mode the surface actually advertises may be named (§6.3)
+        const std::uint32_t* order = translucent ? card : window;
+        // the first advertised mode is what the swapchain takes, so an unsupported value is never created (§6.3)
+        for (std::size_t index = 0; index < 4; index++) {
+            // an advertised mode ends the search with the value the driver listed (§6.3)
+            if ((supported & order[index]) != 0)
+                return order[index];
+        }
+        // a surface that advertises none of the four cannot be presented into, which the caller refuses (§6.3)
+        return 0u;
+    }
+
+    bool vulkan_presents_alpha(bool requested, std::uint32_t composite) {
+        // the vulkan composite alpha flag, named here so this portable translation unit needs no vulkan header (§6.3)
+        constexpr std::uint32_t COMPOSITE_ALPHA_OPAQUE = 0x00000001u;
+        // a window that asked for no alpha keeps its pixels, whatever mode the surface could have taken (§6.2)
+        if (!requested)
+            return false;
+        // a granted mode presents the frame alpha, which only an opaque mode refuses (§6.2)
+        return composite != COMPOSITE_ALPHA_OPAQUE && composite != 0u;
     }
 } // namespace albor::render

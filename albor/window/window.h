@@ -84,6 +84,12 @@ namespace albor
         // recompute the popup shadow from the frame the window server last presented (§5.2)
         void invalidate_popup_shadow();
 
+        // replace the cast margin the popup reserves, which a surface that refuses alpha invalidates (§5.2)
+        void set_content_inset(float inset);
+
+        // dismiss a shown popup the way an outside press does, which notifies the closed handler (§5.1)
+        void dismiss_popup();
+
         // read the appearance the system renders with, which the platform is the authority on (§5.3, §8.4)
         [[nodiscard]] SystemAppearance system_appearance() const;
 

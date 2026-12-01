@@ -289,17 +289,101 @@ TEST(WaylandPlatform, AWindowedBlend2DPopupReportsTheAlphaItPresents) {
     const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
     ASSERT_NE(popup, nullptr);
     popup->show();
+    // act the surfaces are built inside a scope, because each one dies before the window it borrows (§5.1)
+    {
+        albor::blend2d::Blend2DRendererBackend backend;
+        const std::unique_ptr<RenderSurface> surface = backend.create_surface(popup->native_handle(), popup->metrics());
+        // assert the cpu surface reports the grant the popup buffer carries (§5.2, §6.2)
+        ASSERT_NE(surface, nullptr);
+        EXPECT_TRUE(surface->translucent());
+        // assert the surface adopted the extent the window presents at, which the buffer carries (§6.2)
+        EXPECT_FLOAT_EQ(surface->metrics().logical_size.width, popup->metrics().logical_size.width);
+        const std::unique_ptr<RenderSurface> parent_surface = backend.create_surface(parent->native_handle(), parent->metrics());
+        ASSERT_NE(parent_surface, nullptr);
+        // assert an ordinary window reports no alpha (§5.3)
+        EXPECT_FALSE(parent_surface->translucent());
+    }
+    // cleanup both windows leave the compositor after their surfaces are gone (§5.2)
+    popup->close();
+    parent->close();
+}
+
+TEST(WaylandPlatform, APopupReportsItsCardAsTheWindowGeometry) {
+    // arrange a parent and a popup whose surface reserves a cast margin on every side (§5.2)
+    WindowOptions parent_options;
+    parent_options.title = "albor-wayland-geometry-parent";
+    parent_options.size = Size{320.0f, 240.0f};
+    const std::unique_ptr<PlatformWindow> parent = PlatformWindow::create(parent_options);
+    ASSERT_NE(parent, nullptr);
+    parent->show();
+    const float inset = POPUP_CONTENT_INSET;
+    const Rect anchor_rect = Rect{.x = 20.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const Size card{.width = 200.0f, .height = 120.0f};
+    WindowOptions popup_options;
+    popup_options.title = "albor-wayland-geometry-popup";
+    popup_options.size = Size{card.width + inset * 2.0f, card.height + inset * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = inset;
+    popup_options.native_parent = parent->native_window_handle();
+    popup_options.anchor = anchor_rect;
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    const auto* native = dynamic_cast<const WaylandPlatformWindow*>(popup.get());
+    ASSERT_NE(native, nullptr);
     // act
-    albor::blend2d::Blend2DRendererBackend backend;
-    const std::unique_ptr<RenderSurface> surface = backend.create_surface(popup->native_handle(), popup->metrics());
-    // assert the cpu surface reports the grant the popup buffer carries (§5.2, §6.2)
-    ASSERT_NE(surface, nullptr);
-    EXPECT_TRUE(surface->translucent());
-    const std::unique_ptr<RenderSurface> parent_surface = backend.create_surface(parent->native_handle(), parent->metrics());
-    ASSERT_NE(parent_surface, nullptr);
-    // assert an ordinary window reports no alpha (§5.3)
-    EXPECT_FALSE(parent_surface->translucent());
-    // cleanup both surfaces leave the compositor (§5.2)
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // assert the compositor was told the card, not the surface, because the margin is the cast and not the window (§5.2)
+    const Size granted = native->popup_configure_size();
+    EXPECT_NEAR(granted.width, card.width, 1.0f);
+    EXPECT_NEAR(granted.height, card.height, 1.0f);
+    // assert the card hangs flush under the trigger, so the margin never shifts the placement (§5.2)
+    const Point origin = native->popup_configure_origin();
+    EXPECT_NEAR(origin.x, anchor_rect.x, 1.0f);
+    EXPECT_NEAR(origin.y, anchor_rect.y + anchor_rect.height, 1.0f);
+    // cleanup both windows leave the compositor (§5.2)
+    popup->close();
+    parent->close();
+}
+
+TEST(WaylandPlatform, AReleasedMarginReportsTheWholeSurfaceAsGeometry) {
+    // arrange a shown popup whose surface reserved a cast margin and then lost the grant (§5.2)
+    WindowOptions parent_options;
+    parent_options.title = "albor-wayland-release-parent";
+    parent_options.size = Size{320.0f, 240.0f};
+    const std::unique_ptr<PlatformWindow> parent = PlatformWindow::create(parent_options);
+    ASSERT_NE(parent, nullptr);
+    parent->show();
+    const float inset = POPUP_CONTENT_INSET;
+    const Size card{.width = 120.0f, .height = 80.0f};
+    WindowOptions popup_options;
+    popup_options.title = "albor-wayland-release-popup";
+    popup_options.size = Size{card.width + inset * 2.0f, card.height + inset * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = inset;
+    popup_options.native_parent = parent->native_window_handle();
+    popup_options.anchor = Rect{.x = 20.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    const auto* native = dynamic_cast<const WaylandPlatformWindow*>(popup.get());
+    ASSERT_NE(native, nullptr);
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // assert the card is what the compositor was told before the margin is released (§5.2)
+    EXPECT_NEAR(native->popup_configure_size().width, card.width, 1.0f);
+    // act the margin is released and the surface reopens, which is the order the stage reconciles in (§5.2)
+    popup->hide();
+    popup->set_content_inset(0.0f);
+    popup->set_size(Size{card.width + inset * 2.0f, card.height + inset * 2.0f});
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // assert the whole surface is the card now, so the compositor places all of it (§5.2)
+    EXPECT_NEAR(native->popup_configure_size().width, card.width + inset * 2.0f, 1.0f);
+    EXPECT_NEAR(native->popup_configure_size().height, card.height + inset * 2.0f, 1.0f);
+    // assert the card still hangs flush on the trigger, which the released margin no longer shifts (§5.2)
+    EXPECT_NEAR(native->popup_configure_origin().x, 20.0f, 1.0f);
+    EXPECT_NEAR(native->popup_configure_origin().y, 44.0f, 1.0f);
+    // cleanup both windows leave the compositor (§5.2)
     popup->close();
     parent->close();
 }

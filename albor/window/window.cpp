@@ -158,6 +158,22 @@ namespace albor
         m_platform->invalidate_popup_shadow();
     }
 
+    void Window::set_content_inset(float inset) {
+        // a window without a native window reserves no margin to replace (§5.2)
+        if (!m_platform)
+            return;
+        // the platform owns the margin its placement and its press test read (§5.2)
+        m_platform->set_content_inset(inset);
+    }
+
+    void Window::dismiss_popup() {
+        // a window without a native window has no surface to dismiss (§5.1)
+        if (!m_platform)
+            return;
+        // the platform dismisses the way an outside press does, which is the one notification path (§5.1)
+        m_platform->dismiss_popup();
+    }
+
     SystemAppearance Window::system_appearance() const {
         // a window without a native window has no system to ask, so it reports the portable default (§5.3)
         if (!m_platform)

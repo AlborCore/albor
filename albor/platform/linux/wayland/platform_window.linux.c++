@@ -20,6 +20,7 @@
 #include "albor/platform/linux/wayland/native_surface.linux.h"
 #include "albor/platform/linux/wayland/portal.h"
 #include "albor/platform/linux/wayland/wayland_connection.linux.h"
+#include "albor/window/popup_placement.h"
 #include "albor/window/window_metrics.h"
 #include "albor/window/window_options.h"
 
@@ -147,8 +148,17 @@ namespace albor
         // the anchor rect a popup is placed against, which a dismissal rebuilds the positioner with (§5.1)
         Rect popup_anchor;
 
-        // the cast inset the popup card leaves, which the positioner offset and the press test read (§5.2)
+        // the cast inset the popup card leaves, which the window geometry and the press test read (§5.2)
         float content_inset = 0.0f;
+
+        // the position the compositor gave the popup surface, in the parent's logical coordinates (§5.1)
+        Point popup_origin;
+
+        // the card extent the compositor granted, which the window geometry reports (§5.2)
+        Size popup_configure_size;
+
+        // whether the press the pointer made belongs to the owner, so its release is forwarded too (§5.2)
+        bool forwarding_to_owner = false;
 
         // the decoration the compositor draws, which is null where no manager exists or a popup runs (§5.1, §5.3)
         zxdg_toplevel_decoration_v1* decoration = nullptr;
@@ -810,6 +820,8 @@ namespace albor
             // a popup whose role is already gone is not dismissed twice, so its done event fires one close (§5.1, §5.2)
             if (state->surface == nullptr)
                 return;
+            // a forwarded gesture dies with its surface, because the release can no longer arrive (§5.2)
+            state->forwarding_to_owner = false;
             // the popup is taken off screen, which is the whole of a dismissal for a transient surface (§5.1)
             hide_native(state);
             // the spent role is destroyed, which a reopen rebuilds rather than reusing (§5.1)
@@ -1076,13 +1088,20 @@ namespace albor
         }
 
         // the size the popup configure proposed, which the shell surface configure applies (§5.1)
-        void on_popup_configure(void* data, xdg_popup*, std::int32_t, std::int32_t, std::int32_t width, std::int32_t height) {
+        void on_popup_configure(void* data, xdg_popup*, std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height) {
             // the listener was installed with the state, which is the only receiver (§5.1)
             WaylandWindowState* state = static_cast<WaylandWindowState*>(data);
+            // the position is kept in the parent's coordinates, because a press is resolved against the trigger (§5.2)
+            state->popup_origin = Point{static_cast<float>(x), static_cast<float>(y)};
+            // the granted rectangle is the card, which the window geometry named before the map (§5.2)
+            state->popup_configure_size = Size{static_cast<float>(std::max(0, width)), static_cast<float>(std::max(0, height))};
             // a configure that names a size is remembered, which the surface configure applies (§5.1)
             if (width > 0 && height > 0) {
-                state->proposed_width = static_cast<int>(width);
-                state->proposed_height = static_cast<int>(height);
+                // the configure names the card, which the surface carries inside its cast margin (§5.2)
+                const float inset = state->content_inset > 0.0f ? state->content_inset : 0.0f;
+                // the surface is what the metrics and the buffer describe, so the margin is added back (§5.2)
+                state->proposed_width = static_cast<int>(std::lround(static_cast<float>(width) + inset * 2.0f));
+                state->proposed_height = static_cast<int>(std::lround(static_cast<float>(height) + inset * 2.0f));
             }
         }
 
@@ -1173,6 +1192,21 @@ namespace albor
         }
 #endif
 
+        // hand a press or a release to the owner, because the margin covers the trigger the popup hangs from (§5.2)
+        bool forward_to_owner(WaylandWindowState* state, Event& message) {
+            // the owner must still be alive and listening, which the framework's teardown order guarantees (§5.1)
+            if (state->parent == nullptr || state->parent->listener == nullptr)
+                return false;
+            // the card origin turns the surface point into the owner's logical point, which the inset shifts (§5.2)
+            const Rect card = popup_window_geometry(state->requested_size, state->content_inset);
+            message.position = Point{state->popup_origin.x + message.position.x - card.x, state->popup_origin.y + message.position.y - card.y};
+            // the owner remembers the pointer, so its hover resolves where the forwarded press landed (§8.3)
+            state->parent->pointer_position = message.position;
+            // the owner receives the event as if the pointer had reached it, which is the reference behaviour (§5.2)
+            raise_event(state->parent, message);
+            return true;
+        }
+
         // the surface the pointer entered, which names where the button and the wheel land (§8.3)
         void on_pointer_enter(void* data, wl_pointer*, std::uint32_t, wl_surface* surface, wl_fixed_t x, wl_fixed_t y) {
             // the listener was installed with the state, which is the only receiver (§8.3)
@@ -1198,6 +1232,8 @@ namespace albor
                 return;
             // the pointer is off this surface, which no button or wheel may follow (§8.3)
             state->pointer_on_surface = false;
+            // a forwarded sequence ends with the pointer, because its release can no longer arrive (§5.2)
+            state->forwarding_to_owner = false;
             // the batches drop, because a wheel event behind the surface would carry a stale position (§8.3)
             state->wheel[0].clear();
             state->wheel[1].clear();
@@ -1229,14 +1265,43 @@ namespace albor
             // a button that arrived on another surface is not this window's (§8.3)
             if (!state->pointer_on_surface)
                 return;
-            // a press in the popup's transparent margin is an outside press, which dismisses it (§5.2)
-            if (state->popup_role && button_state == KEY_STATE_PRESSED && state->content_inset > 0.0f) {
-                // the card is the surface without its cast margin, which the pointer position is compared against (§6.2)
-                const float inset = state->content_inset;
-                const float width = state->metrics.logical_size.width;
-                const float height = state->metrics.logical_size.height;
-                // a point in the margin belongs to no row, so it dismisses rather than reaching the tree (§5.2)
-                if (state->pointer_position.x < inset || state->pointer_position.y < inset || state->pointer_position.x >= width - inset || state->pointer_position.y >= height - inset) {
+            // the press or the release is normalized first, because a forwarded one carries the same facts (§8.3)
+            Event message;
+            message.kind = button_state == KEY_STATE_PRESSED ? EventKind::PointerDown : EventKind::PointerUp;
+            // the button maps onto the portable set, which the context menu and the drag read (§8.3)
+            message.button = button_from_evdev(button);
+            // the position is the one the pointer last named, because a button event carries none of its own (§8.3)
+            message.position = state->pointer_position;
+            // a release that follows a forwarded press belongs to the owner too, which closes the gesture it began (§5.2)
+            if (state->forwarding_to_owner) {
+                // the sequence ends with this release, whatever surface the pointer is on now (§5.2)
+                state->forwarding_to_owner = false;
+                // a release with no owner left is dropped, because there is nothing left to complete (§5.2)
+                if (message.kind == EventKind::PointerUp) {
+                    (void)forward_to_owner(state.get(), message);
+                    return;
+                }
+            }
+            // a press in the popup's transparent margin belongs to the trigger or to the dismissal (§5.2)
+            if (state->popup_role && message.kind == EventKind::PointerDown && state->content_inset > 0.0f) {
+                // the card is the surface without its cast margin, which the pointer position is compared against (§5.2)
+                const Rect card = popup_window_geometry(state->requested_size, state->content_inset);
+                // a point inside the card is the popup's own content, which the tree routes (§8.3)
+                const bool inside_card = state->pointer_position.x >= card.x && state->pointer_position.y >= card.y && state->pointer_position.x < card.x + card.width && state->pointer_position.y < card.y + card.height;
+                if (!inside_card) {
+                    // the card origin converts the surface point into the owner's coordinates (§5.2)
+                    const Point owner_point{state->popup_origin.x + state->pointer_position.x - card.x, state->popup_origin.y + state->pointer_position.y - card.y};
+                    // the trigger reclaims its own press, so clicking it toggles the popup like the reference does (§5.2)
+                    if (popup_margin_press_target(state->popup_anchor, owner_point) == PopupPressTarget::Owner) {
+                        // the flag is armed first, because the owner runs inside the forward and may close the popup (§5.2)
+                        state->forwarding_to_owner = true;
+                        // the matching release follows the press, which completes the owner's gesture (§5.2)
+                        if (forward_to_owner(state.get(), message))
+                            return;
+                        // a gesture no owner owns is no press at all, so the popup dismisses (§5.2)
+                        state->forwarding_to_owner = false;
+                    }
+                    // a margin press off the trigger is an outside press, which dismisses the popup (§5.2)
                     dismiss_popup(state.get());
                     return;
                 }
@@ -1245,13 +1310,7 @@ namespace albor
             state->last_input_serial = serial;
             // the connection shares the serial with the clipboard and the activation request (§3.5, §5.1)
             state->connection->note_input_serial(serial);
-            // the press or the release is normalized, which the tree routes (§8.3)
-            Event message;
-            message.kind = button_state == KEY_STATE_PRESSED ? EventKind::PointerDown : EventKind::PointerUp;
-            // the button maps onto the portable set, which the context menu and the drag read (§8.3)
-            message.button = button_from_evdev(button);
-            // the position is the one the pointer last named, because a button event carries none of its own (§8.3)
-            message.position = state->pointer_position;
+            // the press or the release reaches the tree of this window, which owns the card (§8.3)
             raise_event(state.get(), message);
         }
 
@@ -1713,6 +1772,17 @@ namespace albor
             return state->toplevel;
         }
 
+        // report the rectangle of the popup surface the compositor places, which is the card inside its cast margin (§5.2)
+        void apply_popup_window_geometry(WaylandWindowState* state) {
+            // only a popup carries a card inside a cast margin, so no other window reports a geometry (§5.2)
+            if (!state->popup_role || state->shell_surface == nullptr)
+                return;
+            // the geometry is the surface without its margin, which a flip and a slide keep flush with the trigger (§5.2)
+            const Rect card = popup_window_geometry(state->requested_size, state->content_inset);
+            // the compositor places the reported rectangle rather than the buffer, which is the shadow convention (§5.2)
+            xdg_surface_set_window_geometry(state->shell_surface, static_cast<std::int32_t>(std::lround(card.x)), static_cast<std::int32_t>(std::lround(card.y)), static_cast<std::int32_t>(std::max(1L, std::lround(card.width))), static_cast<std::int32_t>(std::max(1L, std::lround(card.height))));
+        }
+
         // create the popup role the shell surface hosts, which a dismissal rebuilds rather than reuses (§5.1)
         bool create_popup_role(WaylandWindowState* state) {
             // the parent must still be alive, which the framework's teardown order guarantees (§5.1)
@@ -1723,21 +1793,19 @@ namespace albor
             // a positioner the compositor refused leaves the caller nothing to attach (§5.1)
             if (state->positioner == nullptr)
                 return false;
-            // the requested size is the popup size, which the positioner carries (§5.1)
-            const int popup_width = std::max(1, static_cast<int>(state->requested_size.width));
-            const int popup_height = std::max(1, static_cast<int>(state->requested_size.height));
+            // the card is what the compositor places, so the positioner is told the card rather than the buffer (§5.2)
+            const Rect card = popup_window_geometry(state->requested_size, state->content_inset);
+            const int popup_width = std::max(1, static_cast<int>(std::lround(card.width)));
+            const int popup_height = std::max(1, static_cast<int>(std::lround(card.height)));
             // the anchor rect places the popup against the parent, which an empty anchor replaces with a point (§5.1)
             const Rect anchor = state->popup_anchor.width > 0.0f && state->popup_anchor.height > 0.0f ? state->popup_anchor : Rect{.x = state->popup_anchor.x, .y = state->popup_anchor.y, .width = 1.0f, .height = 1.0f};
-            // the size and the anchor rect are the two facts the positioner needs to place the surface (§5.1)
+            // the size and the anchor rect are the two facts the positioner needs to place the card (§5.1, §5.2)
             xdg_positioner_set_size(state->positioner, popup_width, popup_height);
             xdg_positioner_set_anchor_rect(state->positioner, static_cast<std::int32_t>(anchor.x), static_cast<std::int32_t>(anchor.y), std::max(1, static_cast<int>(anchor.width)), std::max(1, static_cast<int>(anchor.height)));
             // the popup hangs below the anchor and slides or flips where the screen edge would cut it (§5.1)
             xdg_positioner_set_anchor(state->positioner, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT);
             xdg_positioner_set_gravity(state->positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
             xdg_positioner_set_constraint_adjustment(state->positioner, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
-            // the card sits one inset inside the surface, so the positioner shifts the surface by the cast margin (§5.2)
-            const int inset = static_cast<int>(std::lround(state->content_inset));
-            xdg_positioner_set_offset(state->positioner, -inset, -inset);
             // the popup role attaches to the parent shell surface the positioner names (§5.1)
             state->popup = xdg_surface_get_popup(state->shell_surface, role_shell_surface(state->parent), state->positioner);
             // a popup the compositor refused leaves the positioner destroyed here, which the caller does not own (§5.1)
@@ -1746,6 +1814,8 @@ namespace albor
                 state->positioner = nullptr;
                 return false;
             }
+            // the card is what the compositor places, so the surface reports it before the first commit (§5.2)
+            apply_popup_window_geometry(state);
             // the popup listener carries its configure and dismissal, installed with the state (§5.1)
             xdg_popup_add_listener(state->popup, &POPUP_LISTENER, state);
             // the grab is what dismisses the popup on an outside click, which the parent's last serial keys (§5.1)
@@ -2148,6 +2218,8 @@ namespace albor
         // an already hidden window is not hidden twice, which a repeated hide has no effect on (§5.3)
         if (!m_state->visible)
             return;
+        // a forwarded gesture dies with its surface, because the release can no longer arrive (§5.2)
+        m_state->forwarding_to_owner = false;
         // the surface is unmapped and the render thread stopped, which the hide and a dismissal share (§5.3)
         hide_native(m_state.get());
         // a popup leaves the screen by releasing its role, because the compositor spends an unmapped popup (§5.1)
@@ -2185,6 +2257,8 @@ namespace albor
             return;
         // the request is recorded, which the map and the next buffer build use (§5.1)
         m_state->requested_size = size;
+        // a resized popup reports the card it now carries, before the commit that presents it (§5.2)
+        apply_popup_window_geometry(m_state.get());
         // the metrics before the request are kept, which tells a compositor configure from a silent one (§5.3)
         const WindowMetrics previous_metrics = m_state->metrics;
         // an unmapped window carries its size from the buffer it commits at show, so nothing native happens yet (§5.3)
@@ -2254,6 +2328,34 @@ namespace albor
     bool WaylandPlatformWindow::popup_presents_alpha() const {
         // the popup buffer is argb, so the compositor reads the frame alpha (§5.2)
         return true;
+    }
+
+    Point WaylandPlatformWindow::popup_configure_origin() const {
+        // the origin the compositor granted, which a test compares against the trigger it was anchored to (§5.2)
+        return m_state->popup_origin;
+    }
+
+    Size WaylandPlatformWindow::popup_configure_size() const {
+        // the card extent the compositor granted, which a test compares against the card it built (§5.2)
+        return m_state->popup_configure_size;
+    }
+
+    void WaylandPlatformWindow::dismiss_popup() {
+        // the shared dismissal takes the surface down and tells the framework, which is the outside press path (§5.1)
+        albor::dismiss_popup(m_state.get());
+    }
+
+    void WaylandPlatformWindow::set_content_inset(float inset) {
+        // a margin that is not a positive finite number reserves nothing, which a refusal leaves behind (§5.2)
+        m_state->content_inset = std::isfinite(inset) && inset > 0.0f ? inset : 0.0f;
+        // a shown popup reports the card it now carries, which the compositor applies on the next commit (§5.2)
+        apply_popup_window_geometry(m_state.get());
+        // a hidden surface commits nothing, and a renderer owned one commits for itself (§5.3, §6.3)
+        if (!m_state->visible || m_state->surface == nullptr || renderer_presenting(m_state.get()))
+            return;
+        // the surface is locked, so the write commits atomically against a render thread present (§10.5)
+        const std::lock_guard<std::mutex> surface_lock(m_state->native.state->mutex);
+        wl_surface_commit(m_state->surface);
     }
 
     SystemAppearance WaylandPlatformWindow::system_appearance() const {

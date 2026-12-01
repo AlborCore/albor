@@ -105,6 +105,17 @@ namespace albor
             // a platform that draws no window shadow has nothing to recompute (§5.2)
         }
 
+        // replace the cast margin a created popup reserves, which a surface that refuses alpha invalidates (§5.2)
+        virtual void set_content_inset(float inset) {
+            // a platform that reserved no margin has nothing to replace (§5.2)
+            (void)inset;
+        }
+
+        // dismiss a shown popup the way an outside press does, which notifies the listener (§5.1, §5.2)
+        virtual void dismiss_popup() {
+            // a platform that owns no transient surface has nothing to dismiss (§5.1)
+        }
+
         // read the appearance the system renders with, which a theme follows (§5.3, §8.4)
         [[nodiscard]] virtual SystemAppearance system_appearance() const {
             // a backend that does not query the system reports the portable default, which is a dark scheme (§5.3)

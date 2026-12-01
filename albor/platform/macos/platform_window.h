@@ -85,6 +85,12 @@ namespace albor
         // override: recompute the panel shadow from the frame appkit last presented (§5.2)
         void invalidate_popup_shadow() override;
 
+        // override: replace the cast margin the popup reserves, which a surface that refuses alpha invalidates (§5.2)
+        void set_content_inset(float inset) override;
+
+        // override: dismiss the popup the way an outside press does, which notifies the control (§5.1)
+        void dismiss_popup() override;
+
         // report how many times the window shadow was recomputed, which a test reads (§5.2)
         [[nodiscard]] std::uint64_t shadow_invalidation_count() const;
 

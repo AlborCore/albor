@@ -6,6 +6,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -1121,6 +1122,19 @@ namespace albor
         [m_state->window invalidateShadow];
         // the recompute is counted, because a test proves it happens after the first frame (§5.2)
         m_state->shadow_invalidations++;
+    }
+
+    void MacosPlatformWindow::dismiss_popup() {
+        // the shared dismissal orders the panel out and tells the framework, which is the monitor's path (§5.1)
+        albor::dismiss_popup(m_state);
+    }
+
+    void MacosPlatformWindow::set_content_inset(float inset) {
+        // a margin that is not a positive finite number reserves nothing, which a refusal leaves behind (§5.2)
+        m_state->content_inset = std::isfinite(inset) && inset > 0.0f ? inset : 0.0f;
+        // a shown popup is placed again, because the card it hangs on moved with the margin (§5.2)
+        if (m_state->popup && m_state->owner != nil && m_state->window != nil)
+            position_popup(m_state->window, m_state->owner, m_state->anchor, m_state->popup_size, m_state->content_inset);
     }
 
     std::uint64_t MacosPlatformWindow::shadow_invalidation_count() const {

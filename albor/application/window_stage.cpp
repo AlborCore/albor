@@ -5,6 +5,7 @@
 #include "albor/application/tooltip_controller.h"
 #include "albor/core/dev_hook.h"
 #include "albor/input/input_controller.h"
+#include "albor/layout/padding_layout.h"
 #include "albor/render/frame_profile.h"
 #include "albor/render/frame_scene.h"
 #include "albor/render/render_executor.h"
@@ -40,6 +41,8 @@ namespace albor
         m_pipeline->set_surface(m_surface.get());
         // a translucent surface shows the desktop through the card margin, so the scene clears transparent (§5.2, §6.1)
         apply_background();
+        // a surface that refused the grant cannot present the margin it was created with (§5.2)
+        reconcile_popup_grant();
         // the frame tick advances the animations, and their writes settle before the scene is recorded (§7.3, AD-04d)
         m_pipeline->set_animation_engine(&m_animations);
         // an animation asks the window for the frame its next pass needs, which is the window's pacing tick (§6.1, §7.3)
@@ -187,6 +190,8 @@ namespace albor
         m_popup_shadow_invalidated = false;
         // a grant the resize changed decides the clear again, which a swapchain renews (§5.2, §6.1)
         apply_background();
+        // a popup that lost the grant it was created with releases its margin, which a renewed swapchain reports (§5.2)
+        reconcile_popup_grant();
         // the tree is remeasured, because the window now presents at other metrics (§8.2)
         m_pipeline->root().invalidate_layout();
     }
@@ -282,9 +287,38 @@ namespace albor
         apply_background();
     }
 
+    void WindowStage::reconcile_popup_grant() {
+        // only a popup that reserved a margin has one to release, which every other window answers at once (§5.2)
+        if (m_window == nullptr || m_window->options().role != WindowRole::Popup || m_window->options().content_inset <= 0.0f || m_popup_margin_released)
+            return;
+        // a surface that presents the alpha keeps its margin, because the card needs the room for its cast (§5.2)
+        if (translucent())
+            return;
+        // the release is recorded first, because the writes below are not repeatable (§5.2)
+        m_popup_margin_released = true;
+        // the margin is read before it is cleared, because the card extent derives from it (§5.2)
+        const float inset = m_window->options().content_inset;
+        // the wrapper hands the card the surface it was sized for, which an opaque margin would only pad (§6.2)
+        if (auto* padded = dynamic_cast<PaddingLayout*>(&m_pipeline->root()); padded != nullptr)
+            padded->set_padding(0.0f);
+        // the platform stops reserving a margin it can no longer present (§5.2)
+        m_window->set_content_inset(0.0f);
+        // the surface shrinks to the card, because the margin painted nothing the user could see (§5.2)
+        const Size card{.width = m_window->options().size.width - inset * 2.0f, .height = m_window->options().size.height - inset * 2.0f};
+        m_window->set_size(card);
+    }
+
     Color WindowStage::background() const {
         // the pipeline clears with the colour the last write derived, which a test reads back (§6.1)
         return m_clear;
+    }
+
+    bool WindowStage::translucent() const {
+        // a stage without a surface presents nothing, so it carries no alpha (§6.2)
+        if (m_surface == nullptr)
+            return false;
+        // the surface is the authority on the alpha its presentation carries (§6.2)
+        return m_surface->translucent();
     }
 
     void WindowStage::apply_background() {
@@ -295,8 +329,11 @@ namespace albor
     }
 
     void WindowStage::note_frame_submitted() {
-        // only a popup carries a window shadow, so every other window skips the flush (§5.2)
+        // only a popup the window server shadows has a shadow to recompute, which skips every other frame (§5.2)
         if (m_window == nullptr || m_window->options().role != WindowRole::Popup || m_popup_shadow_invalidated)
+            return;
+        // a platform that draws no window shadow has nothing to read from the frame, so no flush is owed (§5.2)
+        if (!m_window->popup_shadow_from_window_server())
             return;
         // the presented count is read first, because a dropped or refused scene never presents (§6.1)
         const std::uint64_t presented = m_executor->executed_count();

@@ -97,8 +97,20 @@ namespace albor
         // override: the popup buffer carries the frame alpha (§5.2)
         [[nodiscard]] bool popup_presents_alpha() const override;
 
+        // override: replace the cast margin the surface carries and the compositor is told about (§5.2)
+        void set_content_inset(float inset) override;
+
+        // override: dismiss the popup the way an outside press does, which notifies the control (§5.1)
+        void dismiss_popup() override;
+
         // report the decoration the window ended up with, which a test asserts on (§5.3)
         [[nodiscard]] WaylandDecorationMode decoration_mode() const;
+
+        // report the origin the compositor granted the popup, which a test compares with its trigger (§5.2)
+        [[nodiscard]] Point popup_configure_origin() const;
+
+        // report the card extent the compositor granted, which excludes the cast margin (§5.2)
+        [[nodiscard]] Size popup_configure_size() const;
 
         // report whether the window honours a fractional preferred scale, which a test asserts on (AD-27)
         [[nodiscard]] bool fractional_scale_active() const;

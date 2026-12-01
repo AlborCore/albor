@@ -1956,9 +1956,16 @@ namespace albor::render
             if (capabilities.maxImageCount > 0 && image_count > capabilities.maxImageCount)
                 image_count = capabilities.maxImageCount;
             // a translucent popup hands its frame alpha to the compositor, while an ordinary one keeps it (§5.2, §6.3)
-            const VkCompositeAlphaFlagBitsKHR composite = static_cast<VkCompositeAlphaFlagBitsKHR>(choose_vulkan_composite_alpha(extent.translucent, static_cast<std::uint32_t>(capabilities.supportedCompositeAlpha)));
+            const std::uint32_t chosen_composite = choose_vulkan_composite_alpha(extent.translucent, static_cast<std::uint32_t>(capabilities.supportedCompositeAlpha));
+            // a surface that advertises no composite mode it may take cannot present, which the caller refuses (§6.3)
+            if (chosen_composite == 0u) {
+                std::fprintf(stderr, "albor-render-albor: the window surface advertises no composite alpha mode\n");
+                return false;
+            }
+            // the advertised mode is cast to the driver's enum, because the mask and the value are the same flag (§6.3)
+            const VkCompositeAlphaFlagBitsKHR composite = static_cast<VkCompositeAlphaFlagBitsKHR>(chosen_composite);
             // the mode the swapchain took is what the surface reports, so an opaque fallback never claims alpha (§6.2)
-            const bool translucent = composite != VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            const bool translucent = vulkan_presents_alpha(extent.translucent, chosen_composite);
             VkSwapchainCreateInfoKHR description{};
             description.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
             description.surface = m_surface;

@@ -23,6 +23,7 @@
 #include "albor/platform/linux/x11/native_surface.linux.h"
 #include "albor/render/icon_set.h"
 #include "albor/render/image_resource.h"
+#include "albor/window/popup_placement.h"
 
 namespace albor::x11
 {
@@ -111,6 +112,9 @@ namespace albor::x11
 
         // the cast inset the popup card leaves, which the placement and the outside press both read (§5.2)
         float content_inset = 0.0f;
+
+        // whether the press the pointer made belongs to the owner, so its release is forwarded too (§5.2)
+        bool forwarding_to_owner = false;
 
         // whether the popup holds the pointer grab it dismisses an outside press with (§5.1)
         bool grabbed = false;
@@ -382,44 +386,116 @@ namespace albor::x11
             state->grabbed = false;
         }
 
-        // report whether the pointer is outside the popup, which a grab press hides because the server clamps it (§5.1)
-        [[nodiscard]] bool outside_popup(X11WindowState* state, std::int16_t x, std::int16_t y) {
-            const auto width = static_cast<std::int16_t>(state->metrics.pixel_size.width);
-            const auto height = static_cast<std::int16_t>(state->metrics.pixel_size.height);
-            // a popup that reserves a cast margin is tested against its card, which the pointer query reports (§5.2)
-            const bool card_test = state->content_inset > 0.0f;
-            // a point beyond the window is outside it, which the server reports without clamping (§5.1)
-            if (!card_test && (x < 0 || y < 0 || x > width || y > height))
-                return true;
-            // a point away from the edge is inside, because the server only clamps a press that left the window (§5.1)
-            if (!card_test && x < width - 1 && y < height - 1)
-                return false;
-            // the popup is a child of the root, so its geometry names the origin the pointer is compared against (§5.1)
-            const xcb_get_geometry_cookie_t geometry_cookie = xcb_get_geometry(state->connection->connection(), state->window);
-            xcb_get_geometry_reply_t* geometry = xcb_get_geometry_reply(state->connection->connection(), geometry_cookie, nullptr);
-            // a window the server cannot describe keeps the popup open, because no dismissal was proven (§5.1)
-            if (geometry == nullptr)
-                return false;
+        // what a press on a popup surface belongs to, which separates its own card from its cast margin (§5.2)
+        enum class PopupPress
+        {
+            // the press is on the card, which the popup's tree routes (§8.3)
+            Card,
+
+            // the press is in the margin over the trigger, which the trigger owns (§5.2)
+            Trigger,
+
+            // the press belongs to neither, so it dismisses the popup (§5.2)
+            Dismiss,
+        };
+
+        // translate a popup surface point into the owner's logical coordinates, which a forwarded gesture carries (§5.2)
+        [[nodiscard]] bool owner_point_of(X11WindowState* state, std::int16_t x, std::int16_t y, Point& owner_point) {
+            // the scale turns the pixel the server reports into the logical unit the owner lays out in (§5.3)
+            const float scale = state->scale_factor > 0.0f ? state->scale_factor : 1.0f;
             const xcb_screen_t* screen = xcb_setup_roots_iterator(xcb_get_setup(state->connection->connection())).data;
-            // the root query reports the true pointer position, which a query against the grab window clamps (§5.1)
-            const xcb_query_pointer_cookie_t pointer_cookie = xcb_query_pointer(state->connection->connection(), screen->root);
-            xcb_query_pointer_reply_t* pointer = xcb_query_pointer_reply(state->connection->connection(), pointer_cookie, nullptr);
-            // a pointer the server cannot report keeps the popup open, because no dismissal was proven (§5.1)
-            if (pointer == nullptr) {
-                std::free(geometry);
+            // the owner must still name a window, because a press with no owner has nothing to translate to (§5.1)
+            if (state->parent == 0 || screen == nullptr)
+                return false;
+            // the popup point is raised to the root, which stays true even where the server clamped a grabbed press (§5.1)
+            const xcb_translate_coordinates_cookie_t window_cookie = xcb_translate_coordinates(state->connection->connection(), state->window, screen->root, x, y);
+            xcb_translate_coordinates_reply_t* window_origin = xcb_translate_coordinates_reply(state->connection->connection(), window_cookie, nullptr);
+            // a popup the server cannot translate proves nothing, which the caller reads as no owner point (§5.1)
+            if (window_origin == nullptr)
+                return false;
+            // the owner origin turns the root point into the trigger's own coordinates (§5.2)
+            const xcb_translate_coordinates_cookie_t owner_cookie = xcb_translate_coordinates(state->connection->connection(), state->parent, screen->root, 0, 0);
+            xcb_translate_coordinates_reply_t* owner = xcb_translate_coordinates_reply(state->connection->connection(), owner_cookie, nullptr);
+            // an owner the server cannot translate receives no forwarded gesture (§5.1)
+            if (owner == nullptr) {
+                std::free(window_origin);
                 return false;
             }
+            owner_point = Point{.x = static_cast<float>(window_origin->dst_x - owner->dst_x) / scale, .y = static_cast<float>(window_origin->dst_y - owner->dst_y) / scale};
+            std::free(owner);
+            std::free(window_origin);
+            return true;
+        }
+
+        // report which surface owns the press, and the owner's point when the trigger reclaims it (§5.2)
+        [[nodiscard]] PopupPress popup_press_target(X11WindowState* state, std::int16_t x, std::int16_t y, Point& owner_point) {
+            const auto width = static_cast<std::int16_t>(state->metrics.pixel_size.width);
+            const auto height = static_cast<std::int16_t>(state->metrics.pixel_size.height);
+            // a popup that reserves no cast margin is all card, so the cheap tests answer it without a round trip (§5.2)
+            if (state->content_inset <= 0.0f) {
+                // a point beyond the window is outside it, which the server reports without clamping (§5.1)
+                if (x < 0 || y < 0 || x > width || y > height)
+                    return PopupPress::Dismiss;
+                // a point away from the edge is inside, because the server only clamps a press that left the window (§5.1)
+                return x < width - 1 && y < height - 1 ? PopupPress::Card : PopupPress::Dismiss;
+            }
+            // a press inside the window carries its own point, which the server reports without clamping it (§5.1)
+            Point window_point{.x = static_cast<float>(x), .y = static_cast<float>(y)};
+            // a press at the edge was clamped, so the pointer query is the only true position (§5.1)
+            const bool clamped = x <= 0 || y <= 0 || x >= width - 1 || y >= height - 1;
+            if (clamped) {
+                // the popup is a child of the root, so its geometry names the origin the pointer is compared against (§5.1)
+                const xcb_get_geometry_cookie_t geometry_cookie = xcb_get_geometry(state->connection->connection(), state->window);
+                xcb_get_geometry_reply_t* geometry = xcb_get_geometry_reply(state->connection->connection(), geometry_cookie, nullptr);
+                const xcb_screen_t* screen = xcb_setup_roots_iterator(xcb_get_setup(state->connection->connection())).data;
+                // the root query reports the true pointer position, which a query against the grab window clamps (§5.1)
+                const xcb_query_pointer_cookie_t pointer_cookie = xcb_query_pointer(state->connection->connection(), screen->root);
+                xcb_query_pointer_reply_t* pointer = xcb_query_pointer_reply(state->connection->connection(), pointer_cookie, nullptr);
+                // a window or pointer the server cannot describe keeps the popup open, because nothing was proven (§5.1)
+                if (geometry == nullptr || pointer == nullptr) {
+                    std::free(geometry);
+                    std::free(pointer);
+                    return PopupPress::Card;
+                }
+                // the surface point is where the pointer really is, which the card is measured against (§5.2)
+                window_point = Point{.x = static_cast<float>(pointer->root_x - geometry->x), .y = static_cast<float>(pointer->root_y - geometry->y)};
+                std::free(pointer);
+                std::free(geometry);
+            }
             // the inset is logical, so the scale turns it into the pixels the pointer is reported in (§5.3)
-            const int inset = static_cast<int>(std::round(state->content_inset * (state->scale_factor > 0.0f ? state->scale_factor : 1.0f)));
+            const float scale = state->scale_factor > 0.0f ? state->scale_factor : 1.0f;
+            const float inset = state->content_inset * scale;
             // the card is the window without its cast margin, which is the area the popup content covers (§6.2)
-            const bool outside = pointer->root_x < geometry->x + inset || pointer->root_y < geometry->y + inset || pointer->root_x >= geometry->x + geometry->width - inset || pointer->root_y >= geometry->y + geometry->height - inset;
-            std::free(pointer);
-            std::free(geometry);
-            return outside;
+            const bool on_card = window_point.x >= inset && window_point.y >= inset && window_point.x < static_cast<float>(width) - inset && window_point.y < static_cast<float>(height) - inset;
+            if (on_card)
+                return PopupPress::Card;
+            // the trigger must hang from a rectangle, because a popup with no anchor owns no press (§5.1)
+            if (state->anchor.width <= 0.0f || state->anchor.height <= 0.0f)
+                return PopupPress::Dismiss;
+            // the owner point is what decides whether the press landed on the trigger (§5.2)
+            if (!owner_point_of(state, static_cast<std::int16_t>(window_point.x), static_cast<std::int16_t>(window_point.y), owner_point))
+                return PopupPress::Card;
+            return popup_margin_press_target(state->anchor, owner_point) == PopupPressTarget::Owner ? PopupPress::Trigger : PopupPress::Dismiss;
+        }
+
+        // hand a press or a release to the owner, because the margin covers the trigger the popup hangs from (§5.2)
+        bool forward_to_owner(X11WindowState* state, const Event& message, Point owner_point) {
+            // the owner is reached through the registry, because the popup holds only its id (§5.1)
+            const std::shared_ptr<X11WindowState> owner = find_window(state->parent);
+            // an owner that is gone cannot receive a gesture, which drops it (§4.2)
+            if (owner == nullptr || owner->listener == nullptr)
+                return false;
+            // the forwarded event lands where the press landed in the owner's coordinates (§5.2)
+            Event forwarded = message;
+            forwarded.position = owner_point;
+            owner->listener->on_platform_event(forwarded);
+            return true;
         }
 
         // dismiss a popup the outside press closed, which the framework hears through the closed notification (§5.1)
         void dismiss_popup(X11WindowState* state) {
+            // a forwarded gesture dies with its surface, because the release can no longer arrive (§5.2)
+            state->forwarding_to_owner = false;
             // the grab goes first, so the press that dismissed the popup is the last one it sees (§5.1)
             ungrab_pointer(state);
             // the native window leaves the screen, which keeps its tree for the next opening (§5.1)
@@ -516,29 +592,69 @@ namespace albor::x11
             // a pointer event without a listener reaches nothing
             if (state->listener == nullptr)
                 return;
-            // a press outside the grabbed popup dismisses it, which is the outside press a menu consumes (§5.1)
-            if (state->popup && pressed && outside_popup(state, event.event_x, event.event_y)) {
-                dismiss_popup(state);
-                return;
-            }
             // the wheel buttons report a scroll rather than a press, which the portable set carries as a wheel
-            if (event.detail >= 4 && event.detail <= 7) {
-                // the press is the scroll, while its release carries no portable event at all
-                if (pressed && (event.detail == 4 || event.detail == 5)) {
-                    Event message{};
-                    message.kind = EventKind::Wheel;
-                    message.position = logical_point(state, event.event_x, event.event_y);
-                    message.scroll = event.detail == 4 ? 1.0f : -1.0f;
-                    message.precision = ScrollPrecision::Line;
-                    state->listener->on_platform_event(message);
-                }
-                return;
-            }
+            const bool wheel = event.detail >= 4 && event.detail <= 7;
+            // the press or the release is normalized first, because a forwarded one carries the same facts (§8.3)
             Event message{};
             message.kind = pressed ? EventKind::PointerDown : EventKind::PointerUp;
             message.position = logical_point(state, event.event_x, event.event_y);
             // x11 numbers its core buttons one to three, which the portable set names directly
             message.button = event.detail == 1 ? PointerButton::Left : event.detail == 2 ? PointerButton::Middle : event.detail == 3 ? PointerButton::Right : PointerButton::Other;
+            // a popup owns no press in its cast margin, which the trigger or the dismissal answers (§5.2)
+            if (state->popup) {
+                // a release that follows a forwarded press belongs to the owner too, which closes the gesture (§5.2)
+                if (state->forwarding_to_owner) {
+                    // the sequence ends with this release, whatever point it names (§5.2)
+                    state->forwarding_to_owner = false;
+                    if (!pressed) {
+                        // the release lands where the press landed, which the owner's frame names (§5.2)
+                        Point owner_point = message.position;
+                        (void)owner_point_of(state, event.event_x, event.event_y, owner_point);
+                        (void)forward_to_owner(state, message, owner_point);
+                        return;
+                    }
+                }
+                if (pressed) {
+                    // the target separates the card from the margin the trigger reclaims (§5.2)
+                    Point owner_point{};
+                    const PopupPress target = popup_press_target(state, event.event_x, event.event_y, owner_point);
+                    // a margin press off the trigger is an outside press, which dismisses the popup (§5.2)
+                    if (target == PopupPress::Dismiss) {
+                        dismiss_popup(state);
+                        return;
+                    }
+                    // a wheel in the margin is no toggle, so it dismisses like any other outside scroll (§5.1)
+                    if (target == PopupPress::Trigger && wheel) {
+                        dismiss_popup(state);
+                        return;
+                    }
+                    // the trigger reclaims its own press, so clicking it toggles the popup like the reference does (§5.2)
+                    if (target == PopupPress::Trigger) {
+                        // the flag is armed first, because the owner runs inside the forward and may close the popup (§5.2)
+                        state->forwarding_to_owner = true;
+                        // an owner that took the press follows it with the release, which completes the gesture (§5.2)
+                        if (!forward_to_owner(state, message, owner_point)) {
+                            // a gesture no owner owns is no press at all, so the popup dismisses (§5.2)
+                            state->forwarding_to_owner = false;
+                            dismiss_popup(state);
+                        }
+                        return;
+                    }
+                }
+            }
+            // the wheel buttons report a scroll rather than a press, which the portable set carries as a wheel
+            if (wheel) {
+                // the press is the scroll, while its release carries no portable event at all
+                if (pressed && (event.detail == 4 || event.detail == 5)) {
+                    Event scroll{};
+                    scroll.kind = EventKind::Wheel;
+                    scroll.position = logical_point(state, event.event_x, event.event_y);
+                    scroll.scroll = event.detail == 4 ? 1.0f : -1.0f;
+                    scroll.precision = ScrollPrecision::Line;
+                    state->listener->on_platform_event(scroll);
+                }
+                return;
+            }
             state->listener->on_platform_event(message);
         }
     } // namespace
@@ -698,6 +814,8 @@ namespace albor::x11
         // an already hidden window is not unmapped twice, which a repeated hide has no effect on
         if (!m_state->visible)
             return;
+        // a forwarded gesture dies with its surface, because the release can no longer arrive (§5.2)
+        m_state->forwarding_to_owner = false;
         // the grab is released first, so no press reaches a popup that is leaving (§5.1)
         ungrab_pointer(m_state.get());
         xcb_unmap_window(m_state->connection->connection(), m_state->window);
@@ -751,6 +869,19 @@ namespace albor::x11
             return NativeWindowHandle{};
         // the window id crosses as an opaque handle, which no xcb type may name (§3.5, AD-05)
         return NativeWindowHandle::from_object(reinterpret_cast<void*>(static_cast<std::uintptr_t>(m_state->window)));
+    }
+
+    void X11PlatformWindow::dismiss_popup() {
+        // the shared dismissal ungrabs and unmaps the surface and tells the framework (§5.1)
+        albor::x11::dismiss_popup(m_state.get());
+    }
+
+    void X11PlatformWindow::set_content_inset(float inset) {
+        // a margin that is not a positive finite number reserves nothing, which a refusal leaves behind (§5.2)
+        m_state->content_inset = std::isfinite(inset) && inset > 0.0f ? inset : 0.0f;
+        // a shown popup is placed again, because the card it hangs on moved with the margin (§5.2)
+        if (m_state->popup && m_state->visible)
+            position_popup(m_state.get());
     }
 
     void X11PlatformWindow::request_frame() {

@@ -94,6 +94,9 @@ namespace albor::render
     // clamp a requested extent into the range a surface accepts, where a zero limit means no limit (§6.3)
     [[nodiscard]] VulkanExtent clamp_vulkan_extent(float width, float height, std::uint32_t maximum_width, std::uint32_t maximum_height);
 
-    // choose the composite mode a swapchain takes, where a requested alpha the surface refuses falls back to opaque (§6.3)
+    // choose the composite mode a swapchain takes, where only a mode the surface advertises is returned, or zero (§6.3)
     [[nodiscard]] std::uint32_t choose_vulkan_composite_alpha(bool translucent, std::uint32_t supported);
+
+    // report whether the swapchain presents the alpha the caller asked for, which a surface never grants unasked (§6.2)
+    [[nodiscard]] bool vulkan_presents_alpha(bool requested, std::uint32_t composite);
 } // namespace albor::render

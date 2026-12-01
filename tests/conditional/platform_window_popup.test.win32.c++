@@ -996,6 +996,45 @@ TEST(Win32PopupWindow, TheCardSitsOneInsetInsideThePopupWindow) {
     EXPECT_EQ(frame.right - frame.left, static_cast<LONG>(std::lround(static_cast<double>(popup_options.size.width) * scale)));
 }
 
+TEST(Win32PopupWindow, AReleasedMarginPlacesTheCardOnTheAnchor) {
+    // arrange an owner placed at a known screen point and a popup that reserved the cast inset (§5.2)
+    WindowOptions owner_options;
+    owner_options.title = "popup-release-owner";
+    owner_options.size = Size{320.0f, 240.0f};
+    std::unique_ptr<Win32PlatformWindow> owner = Win32PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    HWND owner_window = static_cast<HWND>(const_cast<void*>(owner->native_window_handle().object()));
+    ASSERT_NE(owner_window, nullptr);
+    owner->show();
+    SetWindowPos(owner_window, nullptr, 100, 100, 320, 240, SWP_NOZORDER | SWP_NOACTIVATE);
+    const Rect anchor_rect = Rect::from_origin_size(Point{20.0f, 30.0f}, Size{100.0f, 24.0f});
+    const float inset = POPUP_CONTENT_INSET;
+    WindowOptions popup_options;
+    popup_options.role = WindowRole::Popup;
+    popup_options.title = "popup-release";
+    popup_options.size = Size{180.0f + inset * 2.0f, 80.0f + inset * 2.0f};
+    popup_options.content_inset = inset;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = anchor_rect;
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(popup_options);
+    ASSERT_NE(platform, nullptr);
+    HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(popup, nullptr);
+    platform->show();
+    // act the surface refused the alpha of its margin, so the application releases it (§5.2)
+    platform->set_content_inset(0.0f);
+    // assert the card now hangs on the anchor, because the surface reserves nothing (§5.2)
+    const float scale = static_cast<float>(GetDpiForWindow(owner_window)) / 96.0f;
+    POINT anchor_screen{static_cast<LONG>(std::lround(static_cast<double>(anchor_rect.x) * scale)), static_cast<LONG>(std::lround(static_cast<double>(anchor_rect.y) * scale))};
+    ASSERT_NE(ClientToScreen(owner_window, &anchor_screen), 0);
+    RECT frame{};
+    ASSERT_NE(GetWindowRect(popup, &frame), 0);
+    EXPECT_EQ(frame.left, anchor_screen.x);
+    EXPECT_EQ(frame.top, anchor_screen.y + static_cast<LONG>(std::lround(static_cast<double>(anchor_rect.height) * scale)));
+    // cleanup the window leaves the screen, so a later suite starts with no stray surface (§5.3)
+    platform->hide();
+}
+
 TEST(Win32PopupWindow, APressInTheCastMarginDismissesThePopup) {
     // arrange a shown popup whose card is inset, under a listener (§5.2)
     WindowOptions options;

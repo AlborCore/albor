@@ -1098,6 +1098,43 @@ TEST(MacosPopupWindow, AResizedPopupReopensAtTheLastExtent) {
     owner->hide();
 }
 
+TEST(MacosPopupWindow, AReleasedMarginPlacesTheCardOnTheAnchor) {
+    // arrange an owner and a popup that reserved a cast margin the surface then refused (§5.2)
+    WindowOptions owner_options;
+    owner_options.title = "popup-release-owner";
+    owner_options.size = albor::Size{320.0f, 240.0f};
+    std::unique_ptr<MacosPlatformWindow> owner = MacosPlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    owner->show();
+    NSWindow* owner_window = (__bridge NSWindow*)owner->native_window_handle().object();
+    ASSERT_NE(owner_window, nil);
+    const albor::Rect anchor = albor::Rect::from_origin_size(albor::Point{20.0f, 30.0f}, albor::Size{100.0f, 24.0f});
+    const float inset = 20.0f;
+    WindowOptions popup_options;
+    popup_options.role = WindowRole::Popup;
+    popup_options.title = "popup-release";
+    popup_options.size = albor::Size{180.0f + inset * 2.0f, 80.0f + inset * 2.0f};
+    popup_options.content_inset = inset;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = anchor;
+    std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(popup_options);
+    ASSERT_NE(platform, nullptr);
+    platform->show();
+    NSWindow* popup_window = (__bridge NSWindow*)platform->native_window_handle().object();
+    ASSERT_NE(popup_window, nil);
+    // act the margin is released, which a surface that presents no alpha reports (§5.2)
+    platform->set_content_inset(0.0f);
+    // assert the card now hangs on the anchor, because the surface reserves nothing (§5.2)
+    const NSRect content_bounds = owner_window.contentView.bounds;
+    const NSRect anchor_content = NSMakeRect(anchor.x, content_bounds.size.height - anchor.y - anchor.height, anchor.width, anchor.height);
+    const NSRect anchor_screen = [owner_window convertRectToScreen:[owner_window.contentView convertRect:anchor_content toView:nil]];
+    EXPECT_NEAR(popup_window.frame.origin.x, anchor_screen.origin.x, 0.5);
+    EXPECT_NEAR(popup_window.frame.origin.y + popup_window.frame.size.height, anchor_screen.origin.y, 0.5);
+    // cleanup the windows leave the screen, so a later suite starts with no stray surface (§5.3)
+    platform->hide();
+    owner->hide();
+}
+
 TEST(MacosPopupWindow, APopupWithAnInsetPlacesTheCardAndDismissesInTheMargin) {
     // arrange an owner and a popup that reserves the cast margin the shared contract names (§5.2)
     WindowOptions owner_options;

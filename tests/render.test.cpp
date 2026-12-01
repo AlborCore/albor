@@ -20,6 +20,7 @@
 #include "albor/render/mesh_resource.h"
 #include "albor/render/path_resource.h"
 #include "albor/render/picture_resource.h"
+#include "albor/render/render-albor/albor_vulkan_support.h"
 #include "albor/render/render_context.h"
 #include "albor/render/render_executor.h"
 #include "albor/render/renderer_backend.h"
@@ -527,6 +528,56 @@ TEST(ShadowChecks, ANegativeBlurCastsNothing) {
     EXPECT_FALSE(invalid.casts());
     EXPECT_FLOAT_EQ(invalid.blur_reach(), 0.0f);
     EXPECT_FLOAT_EQ(invalid.reach(), 0.0f);
+}
+
+TEST(VulkanCompositeAlpha, OnlyAnAdvertisedModeIsEverChosen) {
+    // arrange the four modes a surface may advertise, which only the driver's mask decides (§6.3)
+    constexpr std::uint32_t opaque = 0x00000001u;
+    constexpr std::uint32_t premultiplied = 0x00000002u;
+    constexpr std::uint32_t postmultiplied = 0x00000004u;
+    constexpr std::uint32_t inherited = 0x00000008u;
+    // act, assert every combination of the four modes answers with one the surface offered (§6.3)
+    for (std::uint32_t mask = 1u; mask < 16u; mask++) {
+        for (const bool translucent : {false, true}) {
+            const std::uint32_t chosen = albor::render::choose_vulkan_composite_alpha(translucent, mask);
+            // a swapchain that names a mode the surface did not advertise fails to be created (§6.3)
+            EXPECT_NE(chosen & mask, 0u) << "mask " << mask << " translucent " << translucent;
+            // one mode is one flag, never a combination the driver would reject (§6.3)
+            EXPECT_EQ(chosen & (chosen - 1u), 0u) << "mask " << mask << " translucent " << translucent;
+        }
+    }
+    // assert a card prefers premultiplied alpha, which is the space the scene composites in (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(true, premultiplied | opaque), premultiplied);
+    // assert a card accepts an inherited alpha where premultiplied is absent (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(true, opaque | inherited), inherited);
+    // assert a card accepts a post multiplied mode before it gives the alpha up (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(true, postmultiplied | opaque), postmultiplied);
+    // assert an ordinary window keeps its pixels opaque wherever the surface allows it (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(false, opaque | inherited), opaque);
+    // assert a window on a surface that only speaks inherited alpha still presents (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(false, inherited), inherited);
+    // assert a surface that advertises none of the four is refused rather than guessed (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(true, 0x00000010u), 0u);
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(false, 0u), 0u);
+}
+
+TEST(VulkanCompositeAlpha, AWindowThatAskedForNoAlphaNeverReportsOne) {
+    // arrange the four modes a surface may advertise, which a window may receive without asking (§6.3)
+    constexpr std::uint32_t opaque = 0x00000001u;
+    constexpr std::uint32_t premultiplied = 0x00000002u;
+    constexpr std::uint32_t inherited = 0x00000008u;
+    // act, assert a window that asked for no alpha keeps its pixels whatever mode the surface could take (§6.2)
+    for (std::uint32_t mask = 1u; mask < 16u; mask++) {
+        const std::uint32_t chosen = albor::render::choose_vulkan_composite_alpha(false, mask);
+        EXPECT_FALSE(albor::render::vulkan_presents_alpha(false, chosen)) << "mask " << mask;
+    }
+    // assert a card presents the alpha it asked for, which premultiplied and inherited both carry (§6.2)
+    EXPECT_TRUE(albor::render::vulkan_presents_alpha(true, premultiplied));
+    EXPECT_TRUE(albor::render::vulkan_presents_alpha(true, inherited));
+    // assert an opaque mode grants nothing, which the surface reports rather than the request (§6.2)
+    EXPECT_FALSE(albor::render::vulkan_presents_alpha(true, opaque));
+    // assert a refused mode grants nothing, because no swapchain stands behind it (§6.3)
+    EXPECT_FALSE(albor::render::vulkan_presents_alpha(true, 0u));
 }
 
 TEST(RenderSurface, ASurfaceWithoutAnOverridePresentsNoAlpha) {

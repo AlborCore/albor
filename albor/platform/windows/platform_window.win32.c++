@@ -1249,6 +1249,19 @@ namespace albor
         return true;
     }
 
+    void Win32PlatformWindow::dismiss_popup() {
+        // the shared dismissal hides the surface and tells the framework, which is the outside press path (§5.1)
+        albor::dismiss_popup(m_state.get());
+    }
+
+    void Win32PlatformWindow::set_content_inset(float inset) {
+        // a margin that is not a positive finite number reserves nothing, which a refusal leaves behind (§5.2)
+        m_state->content_inset = std::isfinite(inset) && inset > 0.0f ? inset : 0.0f;
+        // a shown popup is placed again, because the card it hangs on moved with the margin (§5.2)
+        if (m_state->popup && m_state->visible && m_state->window != nullptr)
+            position_popup(m_state->window, m_state->owner, m_state->anchor, m_state->popup_size, m_state->content_inset);
+    }
+
     NativeWindowHandle Win32PlatformWindow::native_handle() const {
         // a window that was destroyed hands out the invalid handle, which a backend refuses (§3.5)
         if (m_state->window == nullptr)
