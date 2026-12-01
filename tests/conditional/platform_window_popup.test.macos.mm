@@ -1056,7 +1056,7 @@ TEST(MacosPopupWindow, APopupNearTheVisibleFrameBottomFlipsAboveTheAnchor) {
     popup_options.title = "albor-popup-flip";
     popup_options.size = albor::Size{180.0f, 220.0f};
     popup_options.native_parent = owner->native_window_handle();
-    popup_options.anchor = Rect::from_origin_size(Point{20.0f, 150.0f}, Size{100.0f, 24.0f});
+    popup_options.anchor = albor::Rect::from_origin_size(albor::Point{20.0f, 150.0f}, albor::Size{100.0f, 24.0f});
     std::unique_ptr<MacosPlatformWindow> popup = MacosPlatformWindow::create(popup_options);
     ASSERT_NE(popup, nullptr);
     popup->show();
