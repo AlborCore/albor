@@ -42,13 +42,13 @@ TEST(Win32WindowIcon, TheWindowCarriesTheConfiguredBigAndSmallIcons) {
     HWND window = static_cast<HWND>(const_cast<void*>(platform->native_handle().object()));
     ASSERT_NE(window, nullptr);
     HICON big = reinterpret_cast<HICON>(SendMessageW(window, WM_GETICON, ICON_BIG, 0));
-    HICON small = reinterpret_cast<HICON>(SendMessageW(window, WM_GETICON, ICON_SMALL, 0));
+    HICON small_handle = reinterpret_cast<HICON>(SendMessageW(window, WM_GETICON, ICON_SMALL, 0));
     ASSERT_NE(big, nullptr);
-    ASSERT_NE(small, nullptr);
+    ASSERT_NE(small_handle, nullptr);
     ICONINFO big_info{};
     ICONINFO small_info{};
     ASSERT_TRUE(GetIconInfo(big, &big_info));
-    ASSERT_TRUE(GetIconInfo(small, &small_info));
+    ASSERT_TRUE(GetIconInfo(small_handle, &small_info));
     BITMAP big_bitmap{};
     BITMAP small_bitmap{};
     ASSERT_NE(GetObject(big_info.hbmColor, sizeof big_bitmap, &big_bitmap), 0);
