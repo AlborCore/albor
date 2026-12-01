@@ -1018,6 +1018,14 @@ TEST(MacosPopupWindow, ThePopupReportsATranslucentSurfaceAndReservesNoCastInset)
     // assert the reported metrics kept the alpha, which the listener is the only observer of (§6.2)
     EXPECT_GE(listener.resizes, 1);
     EXPECT_TRUE(listener.resize.translucent);
+    // act a backing change posts its own notification, which must also report the alpha (§5.3, §6.2)
+    const int resized = listener.resizes;
+    NSWindow* popup_window = (__bridge NSWindow*)popup->native_window_handle().object();
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidChangeBackingPropertiesNotification object:popup_window];
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    // assert the backing report kept the alpha too, which is the other observer the fix touched (§6.2)
+    EXPECT_GT(listener.resizes, resized);
+    EXPECT_TRUE(listener.resize.translucent);
     // arrange an ordinary window, which owns its pixels (§5.3)
     WindowOptions normal_options;
     normal_options.title = "popup-alpha-normal";

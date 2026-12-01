@@ -174,6 +174,18 @@ TEST(AlborVulkanBackendChecks, ATranslucentSurfaceKeepsTheCardCornerTransparent)
     EXPECT_EQ(pixels[centre + 3u], 255u);
 }
 
+TEST(AlborVulkanBackendChecks, TheCompositeModeFallsBackToOpaqueWhenAlphaIsRefused) {
+    // arrange the flags a surface may advertise (§6.3)
+    const auto opaque = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+    const auto premultiplied = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+    // act assert a translucent request takes premultiplied where the surface offers it (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, premultiplied | opaque), premultiplied);
+    // assert a surface without it falls back to opaque, which the surface then reports (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, opaque), opaque);
+    // assert an opaque request stays opaque even where alpha is offered (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(false, premultiplied | opaque), opaque);
+}
+
 TEST(AlborVulkanBackendChecks, ReadsBackInCanonicalRgbaOrder) {
     // arrange a red background, which names red in the first byte only when the channels are canonical
     AlborRendererBackend backend;

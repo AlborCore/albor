@@ -9787,6 +9787,67 @@ TEST(MenuChecks, AHiddenMenuReportsNoVisualBounds) {
     EXPECT_TRUE(menu.visual_bounds().empty());
 }
 
+TEST(MenuChecks, WritingTheSameCastTwiceDrawsNothingExtra) {
+    // arrange a menu whose cast the author writes (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    const Shadow cast{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f};
+    menu.set_shadow(cast);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    menu.clear_damage_region();
+    // act the same cast is written again, which must not cost a second frame (§6.2)
+    menu.set_shadow(cast);
+    // assert an unchanged cast invalidates nothing, which the absent damage region reports (§6.1)
+    EXPECT_FALSE(menu.damage_region().has_value());
+}
+
+TEST(MenuChecks, AHiddenMenuPaintsNothing) {
+    // arrange a themed menu that carries a cast, arranged and then hidden (§6.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    menu.set_visible(false);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert a hidden menu records no card and no cast (§6.1)
+    EXPECT_TRUE(recorder.scene()->commands().empty());
+}
+
+TEST(MenuChecks, AMenuThatPaintsNothingRecordsNothing) {
+    // arrange an unthemed menu whose face is transparent and whose border is absent (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.set_background(Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert an empty paint records no command, which is the invisible card (§6.2)
+    EXPECT_TRUE(recorder.scene()->commands().empty());
+}
+
+TEST(MenuChecks, AZeroRadiusMenuDrawsAHardRectangle) {
+    // arrange a menu whose author asks for the hard edge (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.set_corner_radius(0.0f);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert the face is a rectangle rather than a rounded card (§6.2)
+    ASSERT_FALSE(recorder.scene()->commands().empty());
+    EXPECT_EQ(recorder.scene()->commands().front().kind(), DrawCommandKind::Rect);
+}
+
 TEST(SemanticWalkChecks, AContainerWithoutAProviderWalksItsSubtree) {
     // arrange a panel whose only child is a plain layout holding a button, which is how a composed page is built (§10.1)
     BindingEngine engine;

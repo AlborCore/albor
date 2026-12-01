@@ -1683,6 +1683,23 @@ TEST(MainWindow, APopupContentIsInsetByTheCastMargin) {
     EXPECT_FLOAT_EQ(card.y, albor::POPUP_CONTENT_INSET);
     EXPECT_FLOAT_EQ(card.width, 240.0f);
     EXPECT_FLOAT_EQ(card.height, 120.0f);
+    // assert the popup reports the translucent surface its clear follows (§5.2, §6.2)
+    EXPECT_TRUE(application.window(popup)->metrics().translucent);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupWithNoBuilderBuildsAnEmptyTree) {
+    // arrange a popup opened with no builder, which a control that has nothing to show asks for (§8.1)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{80.0f, 40.0f}, albor::PopupRootBuilder{}, albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {});
+    // act assert the surface exists with an empty tree rather than no tree (§5.1)
+    EXPECT_TRUE(popup.valid());
+    EXPECT_NE(application.root(popup), nullptr);
     // cleanup the popup and owner are both released (§5.1)
     application.destroy_popup(popup);
     EXPECT_TRUE(application.destroy_window(handle));

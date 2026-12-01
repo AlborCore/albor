@@ -64,6 +64,9 @@ namespace albor::render
         // the shader names modes by index, which must follow the hal order it shapes its alpha for (§6.2)
         static_assert(static_cast<int>(CompositionMode::SourceIn) == 1 && static_cast<int>(CompositionMode::SourceOut) == 2 && static_cast<int>(CompositionMode::DestinationIn) == 5 && static_cast<int>(CompositionMode::DestinationAtop) == 7 && static_cast<int>(CompositionMode::Copy) == 9, "the shader composition constants must follow the hal order");
 
+        // the composite mode helper names the vulkan flags numerically, so the two values must stay the driver's (§6.3)
+        static_assert(static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0x00000001u && static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR) == 0x00000002u, "the composite alpha constants must follow the vulkan values");
+
         // the structured vertex stride is the one the shader indexes, so the two layouts cannot drift (§6.3)
         static_assert(sizeof(BatchVertex) == 32, "the batch vertex must stay the stride the shader indexes");
 
@@ -1953,10 +1956,7 @@ namespace albor::render
             if (capabilities.maxImageCount > 0 && image_count > capabilities.maxImageCount)
                 image_count = capabilities.maxImageCount;
             // a translucent popup hands its frame alpha to the compositor, while an ordinary one keeps it (§5.2, §6.3)
-            VkCompositeAlphaFlagBitsKHR composite = extent.translucent ? VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-            // a surface that refuses the requested mode falls back to opaque, which the surface reports (§6.3)
-            if ((capabilities.supportedCompositeAlpha & static_cast<VkCompositeAlphaFlagsKHR>(composite)) == 0)
-                composite = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            const VkCompositeAlphaFlagBitsKHR composite = static_cast<VkCompositeAlphaFlagBitsKHR>(choose_vulkan_composite_alpha(extent.translucent, static_cast<std::uint32_t>(capabilities.supportedCompositeAlpha)));
             // the mode the swapchain took is what the surface reports, so an opaque fallback never claims alpha (§6.2)
             const bool translucent = composite != VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
             VkSwapchainCreateInfoKHR description{};

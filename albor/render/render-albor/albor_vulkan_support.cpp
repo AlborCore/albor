@@ -109,4 +109,16 @@ namespace albor::render
         // each axis is clamped on its own, because a surface can constrain width and height differently (§6.3)
         return {.width = clamp_axis(width, maximum_width), .height = clamp_axis(height, maximum_height)};
     }
+
+    std::uint32_t choose_vulkan_composite_alpha(bool translucent, std::uint32_t supported) {
+        // the vulkan composite alpha flags, named here so this portable translation unit needs no vulkan header (§6.3)
+        constexpr std::uint32_t COMPOSITE_ALPHA_OPAQUE = 0x00000001u;
+        constexpr std::uint32_t COMPOSITE_ALPHA_PRE_MULTIPLIED = 0x00000002u;
+        // a translucent popup asks for premultiplied alpha, while an ordinary surface stays opaque (§6.3)
+        const std::uint32_t preferred = translucent ? COMPOSITE_ALPHA_PRE_MULTIPLIED : COMPOSITE_ALPHA_OPAQUE;
+        // a surface that refuses the requested mode falls back to opaque, which the surface then reports (§6.3)
+        if ((supported & preferred) == 0)
+            return COMPOSITE_ALPHA_OPAQUE;
+        return preferred;
+    }
 } // namespace albor::render

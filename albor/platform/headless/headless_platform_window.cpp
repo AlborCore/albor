@@ -16,6 +16,8 @@ namespace albor::headless
     HeadlessPlatformWindow::HeadlessPlatformWindow(const WindowOptions& options) {
         // the metrics start from the requested size at a unit scale, because there is no display to report one (§5.3)
         m_metrics = WindowMetrics::from_logical(options.size, 1.0f);
+        // a popup models the translucent surface the framework presents over the desktop (§5.2, §6.2)
+        m_metrics.translucent = options.role == WindowRole::Popup;
         // the title is kept because a headless report reads it and nothing else would (§5.3)
         m_title = options.title;
         // the window starts on screen when the options asked for it (§5.3)

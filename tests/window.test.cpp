@@ -846,6 +846,13 @@ TEST(Window, AWindowWithoutANativeWindowIsNotAlive) {
     EXPECT_FALSE(window.alive());
 }
 
+TEST(Window, AWindowWithoutAPlatformReservesNoPopupInset) {
+    // arrange, act a window the platform refused, which no popup can hang from (§5.2)
+    Window window(WindowHandle::from_id(1u), WindowOptions{}, nullptr);
+    // assert no cast margin is reserved, because nothing would draw it (§5.2)
+    EXPECT_FLOAT_EQ(window.popup_shadow_inset(), 0.0f);
+}
+
 TEST(Window, ConstructionKeepsTheHandleItWasGiven) {
     // arrange, act
     const Window window(WindowHandle::from_id(5u), WindowOptions{}, std::make_unique<TestPlatformWindow>());
