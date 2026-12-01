@@ -446,19 +446,27 @@ namespace albor
             return static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, scaled));
         }
 
+        // the bitmap a win32 icon conversion owns, which the scope releases once the icon copies it (§5.1)
+        struct BitmapHandle
+        {
+            // the bitmap the conversion created, which is null until CreateDIBSection answers (§5.1)
+            HBITMAP bitmap = nullptr;
+
+            // the bitmap is released when the scope ends, because CreateIconIndirect copies it (§5.1)
+            ~BitmapHandle() {
+                // a created bitmap is released, which a null handle has no work for (§5.1)
+                if (bitmap != nullptr)
+                    DeleteObject(bitmap);
+            }
+        };
+
         // build a win32 icon from a premultiplied image, which WM_SETICON installs per window (§5.1)
         HICON icon_from_image(const ImageResource& image) {
-            // the extent is the square the icon advertises, which the resource validated at creation (§6.4)
+            // the extent is the square the icon advertises, which the set validated at creation (§6.4)
             const LONG width = static_cast<LONG>(image.width());
             const LONG height = static_cast<LONG>(image.height());
-            // a zero extent is not an icon, so it is refused before the dib is built (§5.1)
-            if (width <= 0 || height <= 0)
-                return nullptr;
             // the decoded pixels are what the conversion reads (§6.4)
             const std::span<const std::uint8_t> source = image.pixels();
-            // a buffer shorter than the extent needs cannot fill the icon, so it is refused (§6.4)
-            if (source.size() < static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u)
-                return nullptr;
             // the header describes a top down 32-bit bitmap, which is the layout an icon uses (§5.1)
             BITMAPV5HEADER header{};
             header.bV5Size = sizeof(header);
@@ -474,12 +482,10 @@ namespace albor
             header.bV5AlphaMask = 0xFF000000;
             // the screen context is what a dib section is created through (§5.1)
             HDC screen = GetDC(nullptr);
-            // a context the system refused leaves no icon (§5.1)
-            if (screen == nullptr)
-                return nullptr;
             // the colour bitmap receives the converted pixels, which the icon copies from (§5.1)
             void* color_bits = nullptr;
-            HBITMAP color = CreateDIBSection(screen, reinterpret_cast<BITMAPINFO*>(&header), DIB_RGB_COLORS, &color_bits, nullptr, 0);
+            // a context the system refused creates no bitmap, which the conversion guard reports as no icon (§5.1)
+            BitmapHandle color{screen != nullptr ? CreateDIBSection(screen, reinterpret_cast<BITMAPINFO*>(&header), DIB_RGB_COLORS, &color_bits, nullptr, 0) : nullptr};
             // the mask marks every pixel opaque, because the alpha channel carries the shape (§5.1)
             void* mask_bits = nullptr;
             BITMAPINFO mask_info{};
@@ -488,39 +494,34 @@ namespace albor
             mask_info.bmiHeader.biHeight = height;
             mask_info.bmiHeader.biPlanes = 1;
             mask_info.bmiHeader.biBitCount = 1;
-            HBITMAP mask = CreateDIBSection(screen, &mask_info, DIB_RGB_COLORS, &mask_bits, nullptr, 0);
+            BitmapHandle mask{screen != nullptr ? CreateDIBSection(screen, &mask_info, DIB_RGB_COLORS, &mask_bits, nullptr, 0) : nullptr};
             // the context is released once both bitmaps exist, because neither keeps it (§5.1)
-            ReleaseDC(nullptr, screen);
-            // a bitmap the system refused leaves no icon, which the caller reports as none (§5.1)
-            if (color == nullptr || color_bits == nullptr || mask == nullptr || mask_bits == nullptr) {
-                if (color != nullptr)
-                    DeleteObject(color);
-                if (mask != nullptr)
-                    DeleteObject(mask);
-                return nullptr;
+            if (screen != nullptr)
+                ReleaseDC(nullptr, screen);
+            // the pixels and the icon are built only when both bitmaps exist (§5.1)
+            HICON icon = nullptr;
+            if (color.bitmap != nullptr && color_bits != nullptr && mask.bitmap != nullptr && mask_bits != nullptr) {
+                // the mask starts opaque, which the alpha channel then cuts per pixel (§5.1)
+                std::memset(mask_bits, 0, ((static_cast<std::size_t>(width) + 31u) / 32u) * 4u * static_cast<std::size_t>(height));
+                auto* target = static_cast<std::uint8_t*>(color_bits);
+                // every premultiplied rgba pixel becomes one straight bgra icon pixel (§5.1)
+                for (std::size_t pixel = 0; pixel < static_cast<std::size_t>(width) * static_cast<std::size_t>(height); pixel++) {
+                    const std::uint8_t* rgba = source.data() + pixel * 4u;
+                    const std::uint8_t alpha = rgba[3];
+                    // the straight channels are what a win32 icon blends, not the premultiplied ones (§5.1)
+                    target[pixel * 4u + 0u] = straight_channel(rgba[2], alpha);
+                    target[pixel * 4u + 1u] = straight_channel(rgba[1], alpha);
+                    target[pixel * 4u + 2u] = straight_channel(rgba[0], alpha);
+                    target[pixel * 4u + 3u] = alpha;
+                }
+                // the icon copies both bitmaps, which the guards release afterwards (§5.1)
+                ICONINFO info{};
+                info.fIcon = TRUE;
+                info.hbmColor = color.bitmap;
+                info.hbmMask = mask.bitmap;
+                icon = CreateIconIndirect(&info);
             }
-            // the mask starts opaque, which the alpha channel then cuts per pixel (§5.1)
-            std::memset(mask_bits, 0, ((static_cast<std::size_t>(width) + 31u) / 32u) * 4u * static_cast<std::size_t>(height));
-            auto* target = static_cast<std::uint8_t*>(color_bits);
-            // every premultiplied rgba pixel becomes one straight bgra icon pixel (§5.1)
-            for (std::size_t pixel = 0; pixel < static_cast<std::size_t>(width) * static_cast<std::size_t>(height); pixel++) {
-                const std::uint8_t* rgba = source.data() + pixel * 4u;
-                const std::uint8_t alpha = rgba[3];
-                // the straight channels are what a win32 icon blends, not the premultiplied ones (§5.1)
-                target[pixel * 4u + 0u] = straight_channel(rgba[2], alpha);
-                target[pixel * 4u + 1u] = straight_channel(rgba[1], alpha);
-                target[pixel * 4u + 2u] = straight_channel(rgba[0], alpha);
-                target[pixel * 4u + 3u] = alpha;
-            }
-            // the icon copies both bitmaps, which this call releases afterwards (§5.1)
-            ICONINFO info{};
-            info.fIcon = TRUE;
-            info.hbmColor = color;
-            info.hbmMask = mask;
-            HICON icon = CreateIconIndirect(&info);
-            // the bitmaps belong to the caller rather than the icon, so they are released now (§5.1)
-            DeleteObject(color);
-            DeleteObject(mask);
+            // the bitmap guards release the source bitmaps when the scope ends (§5.1)
             return icon;
         }
 

@@ -529,3 +529,35 @@ TEST(X11Platform, SelectsTheAdapterFromTheEnvironment) {
     ASSERT_NE(window, nullptr);
     EXPECT_NE(dynamic_cast<x11::X11PlatformWindow*>(window.get()), nullptr);
 }
+
+TEST(X11Platform, AWindowWithAMalformedIconWritesNoProperty) {
+    // arrange a display, which the x11 runner provides and a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // a direct resource whose buffer is shorter than its extent, which the set must drop (§6.4)
+    const std::shared_ptr<const ImageResource> malformed = std::make_shared<const ImageResource>(1, 2, 2, ImageFormat::RGBA8, std::vector<std::uint8_t>(4, 0));
+    const std::shared_ptr<const IconSet> icons = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{malformed});
+    WindowOptions options;
+    options.title = "albor-x11-malformed-icon";
+    options.size = Size{120.0f, 80.0f};
+    options.icon = icons;
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    // the icon is absent, because the only size carried no valid pixels (§5.1)
+    const std::uint16_t icon_length = static_cast<std::uint16_t>(std::strlen("_NET_WM_ICON"));
+    const xcb_intern_atom_cookie_t icon_atom_cookie = xcb_intern_atom(connection, 0, icon_length, "_NET_WM_ICON");
+    xcb_intern_atom_reply_t* icon_atom = xcb_intern_atom_reply(connection, icon_atom_cookie, nullptr);
+    ASSERT_NE(icon_atom, nullptr);
+    const xcb_get_property_cookie_t icon_cookie = xcb_get_property(connection, 0, native->state->window, icon_atom->atom, XCB_ATOM_CARDINAL, 0, 1024);
+    xcb_get_property_reply_t* icon_reply = xcb_get_property_reply(connection, icon_cookie, nullptr);
+    ASSERT_NE(icon_reply, nullptr);
+    EXPECT_EQ(icon_reply->type, XCB_ATOM_NONE);
+    std::free(icon_atom);
+    std::free(icon_reply);
+}

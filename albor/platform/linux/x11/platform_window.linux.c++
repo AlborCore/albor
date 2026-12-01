@@ -206,9 +206,6 @@ namespace albor::x11
 
         // write the icon set the window manager and its switcher read, in the argb cardinals it expects (§5.1)
         void write_icon(X11WindowState* state, const IconSet& icons) {
-            // the atom is needed before the property can be written (§5.1)
-            if (state->atoms.net_wm_icon == XCB_ATOM_NONE)
-                return;
             // the property is one flat cardinal array, which the sizes fill in order (§5.1)
             std::vector<std::uint32_t> data;
             // every size the application supplied joins the array, because the manager picks one (§5.1)
@@ -216,9 +213,6 @@ namespace albor::x11
                 // the extent is what the manager reads as the icon size (§5.1)
                 const std::size_t width = image->width();
                 const std::size_t height = image->height();
-                // a zero extent or a short buffer is not an icon, so it is skipped (§6.4)
-                if (width == 0 || height == 0 || image->pixels().size() < width * height * 4u)
-                    continue;
                 // the width and height lead the pixel block, which the protocol defines that way (§5.1)
                 data.push_back(static_cast<std::uint32_t>(width));
                 data.push_back(static_cast<std::uint32_t>(height));
@@ -233,11 +227,9 @@ namespace albor::x11
                     data.push_back((static_cast<std::uint32_t>(alpha) << 24) | (red << 16) | (green << 8) | blue);
                 }
             }
-            // an empty set writes no property, which leaves the window manager default (§5.1)
-            if (data.empty())
-                return;
-            // the property is replaced whole, because a later icon set supersedes the first (§5.1)
-            xcb_change_property(state->connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.net_wm_icon, XCB_ATOM_CARDINAL, 32, static_cast<std::uint32_t>(data.size()), data.data());
+            // an empty set or a failed intern writes no property, which leaves the window manager default (§5.1)
+            if (!data.empty() && state->atoms.net_wm_icon != XCB_ATOM_NONE)
+                xcb_change_property(state->connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.net_wm_icon, XCB_ATOM_CARDINAL, 32, static_cast<std::uint32_t>(data.size()), data.data());
         }
 
         // send the window manager the message that raises a window

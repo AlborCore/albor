@@ -34,8 +34,14 @@ namespace albor
 
     inline IconSet::IconSet(std::vector<std::shared_ptr<const ImageResource>> sizes) :
         m_sizes(std::move(sizes)) {
-        // a null handle is not an image, so the set drops it rather than handing it to a platform (§5.1)
-        std::erase(m_sizes, nullptr);
+        // a null or malformed handle is not an icon, so the set drops it rather than handing it to a platform (§5.1)
+        std::erase_if(m_sizes, [](const std::shared_ptr<const ImageResource>& image) {
+            // a null handle carries no extent or pixels (§6.4)
+            if (!image)
+                return true;
+            // a zero extent or a buffer shorter than the extent cannot form a platform icon (§6.4)
+            return image->width() == 0 || image->height() == 0 || image->pixels().size() < image->width() * image->height() * 4u;
+        });
     }
 
     inline std::span<const std::shared_ptr<const ImageResource>> IconSet::sizes() const {

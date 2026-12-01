@@ -62,9 +62,6 @@ namespace albor::manifest
 
         // read the big endian word the png header carries, because the format defines it in network order (§6.4)
         std::uint32_t read_word(std::span<const std::uint8_t> bytes, std::size_t offset) {
-            // a header shorter than the field has no word, so it reads as zero (§6.4)
-            if (bytes.size() < offset + 4)
-                return 0;
             // the four bytes assemble into the word the format declares (§6.4)
             return (static_cast<std::uint32_t>(bytes[offset]) << 24) | (static_cast<std::uint32_t>(bytes[offset + 1]) << 16) | (static_cast<std::uint32_t>(bytes[offset + 2]) << 8) | static_cast<std::uint32_t>(bytes[offset + 3]);
         }
@@ -327,11 +324,12 @@ namespace albor::manifest
                 std::string file(arguments[++index]);
                 // the icon joins the set, which the loader reads and validates (§5.1)
                 specs.push_back(IconAssetSpec{.size = size, .path = std::move(file)});
-                continue;
             }
-            // an unknown flag is a misuse, which the build that wired it up got wrong (§5.1)
-            std::fprintf(stderr, "albor-icon-embed: unknown flag '%.*s'\n", static_cast<int>(arguments[index].size()), arguments[index].data());
-            return 2;
+            else {
+                // an unknown flag is a misuse, which the build that wired it up got wrong (§5.1)
+                std::fprintf(stderr, "albor-icon-embed: unknown flag '%.*s'\n", static_cast<int>(arguments[index].size()), arguments[index].data());
+                return 2;
+            }
         }
         // an output, an identity and at least one icon are what the generator needs (§5.1)
         if (output.empty() || application_id.empty() || specs.empty()) {

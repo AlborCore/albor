@@ -301,3 +301,52 @@ TEST(IconEmbedChecks, TheCliRefusesAnOutputThatIsAFile) {
     EXPECT_EQ(result, 1);
     std::filesystem::remove_all(directory, ignored);
 }
+
+TEST(IconEmbedChecks, EmitsAnEscapedApplicationId) {
+    // arrange an identity that carries a quote and a backslash (§5.3)
+    IconAssetSet set;
+    set.application_id = "org.albor.tests.\"icons\\";
+    set.icons.push_back(IconAsset{.size = 2, .bytes = {0x01}});
+    // act
+    const std::vector<compiler::GeneratedFile> files = emit_icon_assets(set);
+    // assert the generated literal carries both escapes (§5.3)
+    ASSERT_EQ(files.size(), 2u);
+    EXPECT_NE(files[0].content.find("org.albor.tests.\\\"icons\\\\"), std::string::npos);
+}
+
+TEST(IconEmbedChecks, APngHeaderThatIsNotIhdrHasNoExtent) {
+    // arrange a signature followed by a chunk type that is not IHDR (§6.4)
+    constexpr std::uint8_t NOT_IHDR[] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 'I', 'D', 'A', 'T', 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02};
+    const std::vector<std::uint8_t> bytes(NOT_IHDR, NOT_IHDR + sizeof NOT_IHDR);
+    // act
+    const bool png = is_png(bytes);
+    const std::optional<IconExtent> extent = png_extent(bytes);
+    // assert
+    EXPECT_TRUE(png);
+    EXPECT_FALSE(extent.has_value());
+}
+
+TEST(IconEmbedChecks, TheCliRefusesAWriteFailure) {
+    // arrange a valid icon and a directory where the generated header belongs (§14.2)
+    constexpr std::uint8_t PNG_2X2[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xB6, 0x0D, 0x24, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xDF, 0xE0, 0xD0, 0xC0, 0x00, 0x02, 0x5C, 0x22, 0x72, 0xFF, 0x81, 0x80, 0x11, 0x00, 0x33, 0x44, 0x06, 0x79, 0x51, 0x43, 0x97, 0x6C, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    };
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "albor-icon-embed-cli-write-failure";
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    std::filesystem::create_directories(directory / "generated" / "albor_embedded_icons.h");
+    const std::filesystem::path source = directory / "app-2.png";
+    {
+        std::ofstream file(source, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(PNG_2X2), sizeof PNG_2X2);
+    }
+    const std::string output_text = (directory / "generated").string();
+    const std::string id_text = "org.albor.tests.icons";
+    const std::string file_text = source.string();
+    const std::vector<std::string_view> arguments = {"--output", output_text, "--application-id", id_text, "--icon", "2", file_text};
+    // act
+    const int result = run_icon_embed(arguments);
+    // assert the failed write stops the run (§14.2)
+    EXPECT_EQ(result, 1);
+    std::filesystem::remove_all(directory, ignored);
+}

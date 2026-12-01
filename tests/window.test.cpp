@@ -204,6 +204,24 @@ TEST(IconSet, DropsNullHandlesAndKeepsTheDeclaredOrder) {
     EXPECT_EQ(icons.largest(), large);
 }
 
+TEST(IconSet, DropsMalformedImages) {
+    // arrange a valid image beside a zero extent and a buffer shorter than its extent (§6.4)
+    ResourceFactory factory;
+    const std::vector<std::uint8_t> valid_pixels(2u * 2u * 4u, 0);
+    const std::vector<std::uint8_t> short_pixels(4u, 0);
+    const std::shared_ptr<const ImageResource> valid = factory.create_image(2, 2, ImageFormat::RGBA8, valid_pixels);
+    const std::shared_ptr<const ImageResource> empty_extent = std::make_shared<const ImageResource>(1u, 0u, 2u, ImageFormat::RGBA8, short_pixels);
+    const std::shared_ptr<const ImageResource> short_buffer = std::make_shared<const ImageResource>(2u, 2u, 2u, ImageFormat::RGBA8, short_pixels);
+    ASSERT_NE(valid, nullptr);
+    ASSERT_NE(empty_extent, nullptr);
+    ASSERT_NE(short_buffer, nullptr);
+    // act
+    const IconSet icons({valid, empty_extent, short_buffer});
+    // assert
+    ASSERT_EQ(icons.sizes().size(), 1u);
+    EXPECT_EQ(icons.sizes()[0], valid);
+}
+
 TEST(IconSet, ClosestToSelectsTheNearestExtent) {
     // arrange
     ResourceFactory factory;
