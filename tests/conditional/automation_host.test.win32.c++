@@ -104,3 +104,33 @@ TEST(AutomationHostWindows, AHostServesMcpOverANamedPipe) {
     host.unbind(&root);
     EXPECT_FALSE(host.running());
 }
+
+TEST(AutomationHostWindows, AQueuedReplySurvivesTheStopOfTheLastWindow) {
+    // arrange a root the host observes, which is the window a close ends (§10.3)
+    int root = 0;
+    automation::AutomationHost& host = automation::AutomationHost::instance();
+    host.bind(dev::WindowBinding{.root = &root});
+    ASSERT_TRUE(host.running());
+    // the token the client presents is the one the transport published (§10.3, AD-10)
+    std::ifstream token_file(host.paths().token);
+    std::string token;
+    std::getline(token_file, token);
+    ASSERT_FALSE(token.empty());
+    const HANDLE client = connect_to(host.paths().socket);
+    ASSERT_NE(client, INVALID_HANDLE_VALUE);
+    // the handshake is answered before the window closes, so the conversation is live (§10.3, AD-20)
+    const std::string handshake = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"_meta\":{\"albor/token\":" + core::Json(token).to_string() + "}}}";
+    write_line(client, handshake);
+    (void)read_line(host, client);
+    // act the last request is served, and the last window closes before the client reads the reply (§10.3)
+    write_line(client, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+    host.pump();
+    host.unbind(&root);
+    // assert the reply outlived the stop, because a disconnect would have discarded it (§10.3)
+    const std::optional<core::Json> reply = core::Json::parse(read_line(host, client));
+    ASSERT_TRUE(reply.has_value());
+    const core::Json* result = reply->member("result");
+    ASSERT_NE(result, nullptr);
+    EXPECT_NE(result->member("tools"), nullptr);
+    ::CloseHandle(client);
+}

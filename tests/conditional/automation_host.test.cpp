@@ -322,3 +322,32 @@ TEST(AutomationHost, AScreenshotCrossesTheSocketAsAnImage) {
     // cleanup the binding releases the endpoint, which the next test starts again (§10.3)
     host.unbind(&root);
 }
+
+TEST(AutomationHost, AQueuedReplySurvivesTheStopOfTheLastWindow) {
+    // arrange a root the host observes, which is the window a close ends (§10.3)
+    int root = 0;
+    albor::automation::AutomationHost& host = albor::automation::AutomationHost::instance();
+    host.bind(albor::dev::WindowBinding{.root = &root});
+    ASSERT_TRUE(host.running());
+    // the token the client presents is the one the transport published (§10.3, AD-10)
+    std::ifstream token_file(host.paths().token);
+    std::string token;
+    std::getline(token_file, token);
+    ASSERT_FALSE(token.empty());
+    HostClient client = HostClient::connect_to(host.paths().socket);
+    ASSERT_GE(client.fd, 0);
+    // the handshake is answered before the window closes, so the conversation is live (§10.3, AD-20)
+    const std::string handshake = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"_meta\":{\"albor/token\":" + albor::core::Json(token).to_string() + "}}}";
+    client.send(handshake);
+    (void)client.read_line(host);
+    // act the last request is served, and the last window closes before the client reads the reply (§10.3)
+    client.send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
+    host.pump();
+    host.unbind(&root);
+    // assert the reply outlived the stop, because the closed socket still delivers what it buffered (§10.3)
+    const std::optional<albor::core::Json> reply = albor::core::Json::parse(client.read_line(host));
+    ASSERT_TRUE(reply.has_value());
+    const albor::core::Json* result = reply->member("result");
+    ASSERT_NE(result, nullptr);
+    EXPECT_NE(result->member("tools"), nullptr);
+}

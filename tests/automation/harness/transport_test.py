@@ -1,5 +1,4 @@
 import errno
-import queue
 import threading
 import unittest
 from unittest import mock
@@ -18,7 +17,7 @@ class LinePumpReadyChecks(unittest.TestCase):
             probed.set()
             return False
         read = mock.MagicMock(return_value=b"")
-        pump = _LinePump(read, queue.Queue(), not_ready)
+        pump = _LinePump(read, not_ready)
         pump.start()
         # act
         self.assertTrue(probed.wait(1.0))
@@ -32,7 +31,7 @@ class LinePumpReadyChecks(unittest.TestCase):
         def broken() -> bool:
             probed.set()
             raise OSError("the pipe is gone")
-        pump = _LinePump(mock.MagicMock(), queue.Queue(), broken)
+        pump = _LinePump(mock.MagicMock(), broken)
         pump.start()
         # act
         self.assertTrue(probed.wait(1.0))
@@ -41,6 +40,66 @@ class LinePumpReadyChecks(unittest.TestCase):
         # assert
         self.assertIn("the pipe is gone", str(context.exception))
         pump.stop()
+
+
+class LinePumpFailureChecks(unittest.TestCase):
+
+    def test_a_closed_peer_wakes_a_waiting_read(self) -> None:
+        # arrange a reader that stays blocked until the caller is already waiting
+        release = threading.Event()
+        def blocked_read(size: int) -> bytes:
+            release.wait(1.0)
+            return b""
+        pump = _LinePump(blocked_read)
+        pump.start()
+        waiting = threading.Event()
+        queued_get = pump._lines.get
+        def observed_get(block: bool = True, timeout: float | None = None) -> str | BaseException:
+            waiting.set()
+            return queued_get(block=block, timeout=timeout)
+        pump._lines.get = observed_get
+        failures: list[McpError] = []
+        def read() -> None:
+            try:
+                pump.read_line(5.0)
+            except McpError as error:
+                failures.append(error)
+        caller = threading.Thread(target=read, daemon=True)
+        caller.start()
+        self.assertTrue(waiting.wait(1.0))
+        # act the peer closes, which the reader reports while the caller waits
+        release.set()
+        caller.join(timeout=1.0)
+        # assert the transport failure arrived instead of a timeout
+        pump.stop()
+        self.assertFalse(caller.is_alive())
+        self.assertEqual(len(failures), 1)
+        self.assertIn("closed by the server", str(failures[0]))
+
+    def test_a_queued_line_is_returned_before_a_latched_failure(self) -> None:
+        # arrange a pump that queued a reply before the peer closed
+        pump = _LinePump(mock.MagicMock())
+        pump._lines.put("reply")
+        # act the reader fails after the reply arrived
+        pump._fail(McpError("the connection was closed by the server"))
+        # assert the reply is delivered first, because it arrived first
+        self.assertEqual(pump.read_line(0.5), "reply")
+        # assert the failure follows on the next read
+        with self.assertRaises(McpError) as context:
+            pump.read_line(0.5)
+        self.assertIn("closed by the server", str(context.exception))
+
+    def test_a_read_after_the_queued_failure_reports_it_at_once(self) -> None:
+        # arrange a pump whose reader already failed
+        pump = _LinePump(mock.MagicMock())
+        pump._fail(McpError("the connection was closed by the server"))
+        # act the first read consumes the queued failure
+        with self.assertRaises(McpError):
+            pump.read_line(0.5)
+        # assert the next read reports the same failure rather than waiting for a reply
+        with self.assertRaises(McpError) as context:
+            pump.read_line(0.5)
+        self.assertIn("closed by the server", str(context.exception))
 
 
 class NamedPipeConnectChecks(unittest.TestCase):

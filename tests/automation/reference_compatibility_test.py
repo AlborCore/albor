@@ -142,6 +142,16 @@ class AutomationCompatibilityChecks(unittest.TestCase):
                 client.call_tool("semantic.find", {"id": "form_missing"})
             self.assertIn("no node with id: form_missing", str(context.exception))
 
+    def test_a_command_that_closes_the_last_window_answers_before_the_host_stops(self) -> None:
+        # arrange: launch the fixture, whose shell declares the command that closes its only window
+        with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:
+            # act: invoke the command that closes the last window
+            answer = app.client().call_tool("command.invoke", {"id": "test.exit"})
+            # assert: the reply arrived before the host stopped serving
+            self.assertEqual(answer, "")
+            # assert: the window closed, so the fixture exited with it
+            app.wait_for_condition(lambda: not app.is_running(), timeout=5.0, message="expected the exit command to close the application")
+
 
 if __name__ == "__main__":
     unittest.main()
