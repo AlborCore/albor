@@ -8,6 +8,8 @@
 
 #include <gtest/gtest.h>
 
+#include <vulkan/vulkan.h>
+
 #include "albor/core/geometry.h"
 #include "albor/core/paint.h"
 #include "albor/render/draw_command.h"
