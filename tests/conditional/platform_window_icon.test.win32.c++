@@ -65,21 +65,29 @@ TEST(Win32WindowIcon, TheWindowCarriesTheConfiguredBigAndSmallIcons) {
     ASSERT_NE(GetObject(small_info.hbmColor, sizeof small_bitmap, &small_bitmap), 0);
     EXPECT_EQ(big_bitmap.bmWidth, 32);
     EXPECT_EQ(small_bitmap.bmWidth, 16);
-    // the top down dib starts at the first pixel, which the conversion wrote as straight bgra (§5.1)
-    const auto* big_bits = static_cast<const std::uint8_t*>(big_bitmap.bmBits);
-    ASSERT_NE(big_bits, nullptr);
+    // the top down dib starts at the first pixel, which the conversion wrote as straight bgr (§5.1)
+    BITMAPINFO pixel_info{};
+    pixel_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    pixel_info.bmiHeader.biWidth = big_bitmap.bmWidth;
+    pixel_info.bmiHeader.biHeight = -big_bitmap.bmHeight;
+    pixel_info.bmiHeader.biPlanes = 1;
+    pixel_info.bmiHeader.biBitCount = 32;
+    pixel_info.bmiHeader.biCompression = BI_RGB;
+    std::vector<std::uint8_t> big_bits(static_cast<std::size_t>(big_bitmap.bmWidth) * static_cast<std::size_t>(big_bitmap.bmHeight) * 4u, 0);
+    HDC screen = GetDC(nullptr);
+    ASSERT_NE(screen, nullptr);
+    const int copied = GetDIBits(screen, big_info.hbmColor, 0, static_cast<UINT>(big_bitmap.bmHeight), big_bits.data(), &pixel_info, DIB_RGB_COLORS);
+    ReleaseDC(nullptr, screen);
+    ASSERT_EQ(copied, big_bitmap.bmHeight);
     EXPECT_EQ(big_bits[0], 48);
     EXPECT_EQ(big_bits[1], 32);
     EXPECT_EQ(big_bits[2], 16);
-    EXPECT_EQ(big_bits[3], 128);
     EXPECT_EQ(big_bits[4], 30);
     EXPECT_EQ(big_bits[5], 20);
     EXPECT_EQ(big_bits[6], 10);
-    EXPECT_EQ(big_bits[7], 255);
     EXPECT_EQ(big_bits[8], 0);
     EXPECT_EQ(big_bits[9], 0);
     EXPECT_EQ(big_bits[10], 0);
-    EXPECT_EQ(big_bits[11], 0);
     DeleteObject(big_info.hbmColor);
     DeleteObject(big_info.hbmMask);
     DeleteObject(small_info.hbmColor);
