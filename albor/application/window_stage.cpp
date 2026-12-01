@@ -301,11 +301,11 @@ namespace albor
         // the wrapper hands the card the surface it was sized for, which an opaque margin would only pad (§6.2)
         if (auto* padded = dynamic_cast<PaddingLayout*>(&m_pipeline->root()); padded != nullptr)
             padded->set_padding(0.0f);
-        // the platform stops reserving a margin it can no longer present (§5.2)
-        m_window->set_content_inset(0.0f);
-        // the surface shrinks to the card, because the margin painted nothing the user could see (§5.2)
+        // the surface shrinks to the card first, because the placement reads the extent it applies (§5.2)
         const Size card{.width = m_window->options().size.width - inset * 2.0f, .height = m_window->options().size.height - inset * 2.0f};
         m_window->set_size(card);
+        // the platform stops reserving a margin it can no longer present, which places the shrunken card (§5.2)
+        m_window->set_content_inset(0.0f);
     }
 
     Color WindowStage::background() const {

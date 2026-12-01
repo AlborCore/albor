@@ -761,7 +761,7 @@ namespace albor
         }
 
         // the dismissal a popup shares between its outside click monitor and its deactivation observer (§5.1, §8.4)
-        void dismiss_popup(const std::shared_ptr<MacosWindowState>& state) {
+        void dismiss_popup_state(const std::shared_ptr<MacosWindowState>& state) {
             // an already hidden popup is not dismissed, so its hook never fires a second time (§5.1, §5.2)
             if (state->window == nil || !state->visible)
                 return;
@@ -916,7 +916,7 @@ namespace albor
                   return event;
               // a press in the popup's transparent margin is an outside press, which the popup consumes (§5.2)
               const bool on_popup = event.window == state->window;
-              dismiss_popup(state);
+              dismiss_popup_state(state);
               // the click is returned for another window, so it still reaches whatever the user actually clicked (§5.1)
               return on_popup ? nil : event;
             };
@@ -928,7 +928,7 @@ namespace albor
                                                               queue:nil
                                                          usingBlock:^(NSNotification*) {
                                                            // the deactivation dismisses through the shared path (§5.1)
-                                                           dismiss_popup(state);
+                                                           dismiss_popup_state(state);
                                                          }];
         }
         // a new window moves the cascade along, so a later window does not stack on this one (§5.3)
@@ -1126,7 +1126,7 @@ namespace albor
 
     void MacosPlatformWindow::dismiss_popup() {
         // the shared dismissal orders the panel out and tells the framework, which is the monitor's path (§5.1)
-        albor::dismiss_popup(m_state);
+        dismiss_popup_state(m_state);
     }
 
     void MacosPlatformWindow::set_content_inset(float inset) {

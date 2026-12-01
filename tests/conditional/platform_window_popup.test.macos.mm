@@ -3,11 +3,22 @@
 #import <AppKit/AppKit.h>
 
 #include <memory>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
+#include "albor/application/window_stage.h"
+#include "albor/layout/column_layout.h"
+#include "albor/layout/padding_layout.h"
 #include "albor/platform/macos/platform_window.h"
 #include "albor/render/render-blend2d/blend2d_renderer_backend.h"
+#include "albor/render/render_context.h"
+#include "albor/render/renderer_backend.h"
+#include "albor/text/text_engine.h"
+#include "albor/ui/scene_builder.h"
+#include "albor/window/window.h"
 #include "albor/window/window_options.h"
 
 using namespace albor;
@@ -1132,6 +1143,112 @@ TEST(MacosPopupWindow, AReleasedMarginPlacesTheCardOnTheAnchor) {
     EXPECT_NEAR(popup_window.frame.origin.y + popup_window.frame.size.height, anchor_screen.origin.y, 0.5);
     // cleanup the windows leave the screen, so a later suite starts with no stray surface (§5.3)
     platform->hide();
+    owner->hide();
+}
+
+TEST(MacosPopupWindow, ARefusedGrantPlacesTheShrunkenCardOnTheAnchor) {
+    // arrange an owner and a popup whose surface refuses the grant its margin was sized for (§5.2)
+    WindowOptions owner_options;
+    owner_options.title = "popup-refused-owner";
+    owner_options.size = albor::Size{320.0f, 240.0f};
+    std::unique_ptr<MacosPlatformWindow> owner = MacosPlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    owner->show();
+    NSWindow* owner_window = (__bridge NSWindow*)owner->native_window_handle().object();
+    ASSERT_NE(owner_window, nil);
+    // the owner sits near the bottom, so the margin-sized placement flips before the release (§5.2)
+    NSScreen* screen = NSScreen.mainScreen;
+    ASSERT_NE(screen, nil);
+    const NSRect work = screen.visibleFrame;
+    [owner_window setFrameOrigin:NSMakePoint(work.origin.x + 100.0, work.origin.y + 40.0)];
+    const albor::Rect anchor = albor::Rect::from_origin_size(albor::Point{20.0f, 150.0f}, albor::Size{100.0f, 24.0f});
+    const float inset = 20.0f;
+    const albor::Size card{180.0f, 80.0f};
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-refused";
+    options.size = albor::Size{card.width + inset * 2.0f, card.height + inset * 2.0f};
+    options.content_inset = inset;
+    options.native_parent = owner->native_window_handle();
+    options.anchor = anchor;
+    std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    ASSERT_NE(platform, nullptr);
+    MacosPlatformWindow* native = platform.get();
+    // the stage owns the window, which the platform adapter is borrowed by (§5.3)
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    // the engine double measures nothing, because the stage is only constructed in this check (§9.1)
+    class Text final : public albor::TextEngine
+    {
+    public:
+        [[nodiscard]] albor::TextLayout measure(std::string_view, float) const override { return {}; }
+        [[nodiscard]] albor::TextLayout measure(std::string_view, float, float) const override { return {}; }
+        [[nodiscard]] bool ready() const override { return true; }
+    };
+    // the surface reports no alpha, which is the refusal the stage reconciles (§5.2)
+    class OpaqueSurface final : public albor::RenderSurface
+    {
+    public:
+        explicit OpaqueSurface(albor::WindowMetrics metrics) :
+            m_metrics(std::move(metrics)), m_recorder(m_metrics) {}
+
+        [[nodiscard]] bool valid() const override { return true; }
+
+        [[nodiscard]] const albor::WindowMetrics& metrics() const override { return m_metrics; }
+
+        void resize(const albor::WindowMetrics& metrics) override { m_metrics = metrics; }
+
+        albor::RenderContext& begin_frame() override { return m_recorder; }
+
+        void end_frame() override {}
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override { return {}; }
+
+        [[nodiscard]] bool translucent() const override { return false; }
+
+    private:
+        albor::WindowMetrics m_metrics;
+        albor::SceneRecorder m_recorder;
+    };
+    class OpaqueBackend final : public albor::RendererBackend
+    {
+    public:
+        [[nodiscard]] bool ready() const override { return true; }
+
+        [[nodiscard]] std::unique_ptr<albor::RenderSurface> create_surface(albor::NativeWindowHandle, const albor::WindowMetrics& metrics) override { return std::make_unique<OpaqueSurface>(metrics); }
+
+        void resize_surface(albor::RenderSurface& surface, const albor::WindowMetrics& metrics) override { surface.resize(metrics); }
+
+        albor::FrameOutcome execute_frame(albor::RenderSurface&, const albor::FrameScene&) override { return albor::FrameOutcome::Presented; }
+    };
+    OpaqueBackend backend;
+    Text text;
+    // the popup root carries the margin the builder authored, which the stage releases when the grant is refused (§5.2)
+    const albor::RootBuilder builder = [inset](albor::BindingEngine&, albor::TextEngine&) -> std::unique_ptr<albor::UiNode> {
+        auto padded = std::make_unique<albor::PaddingLayout>();
+        padded->set_padding(inset);
+        padded->add_child(std::make_unique<albor::ColumnLayout>());
+        return padded;
+    };
+    // act
+    albor::WindowStage stage(window, backend, text, builder, albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    // assert the window shrank to the card the surface can present (§5.2)
+    NSWindow* popup_window = (__bridge NSWindow*)native->native_window_handle().object();
+    ASSERT_NE(popup_window, nil);
+    EXPECT_NEAR(popup_window.frame.size.width, static_cast<double>(card.width), 0.5);
+    EXPECT_NEAR(popup_window.frame.size.height, static_cast<double>(card.height), 0.5);
+    // assert the shrunken card still lands on the anchor, because the release happens before the placement (§5.2)
+    const NSRect content_bounds = owner_window.contentView.bounds;
+    const NSRect anchor_content = NSMakeRect(anchor.x, content_bounds.size.height - anchor.y - anchor.height, anchor.width, anchor.height);
+    const NSRect anchor_screen = [owner_window convertRectToScreen:[owner_window.contentView convertRect:anchor_content toView:nil]];
+    EXPECT_NEAR(popup_window.frame.origin.x, anchor_screen.origin.x, 0.5);
+    EXPECT_NEAR(popup_window.frame.origin.y + popup_window.frame.size.height, anchor_screen.origin.y, 0.5);
+    // assert the root releases its authored padding and the opaque surface keeps the plate clear (§6.1, §6.2)
+    auto* padded = dynamic_cast<albor::PaddingLayout*>(&stage.root());
+    ASSERT_NE(padded, nullptr);
+    EXPECT_TRUE(padded->padding().empty());
+    EXPECT_FLOAT_EQ(stage.background().alpha, 1.0f);
+    // cleanup the windows leave the screen, so a later suite starts with no stray surface (§5.3)
     owner->hide();
 }
 
