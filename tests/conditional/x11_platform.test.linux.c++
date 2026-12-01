@@ -13,6 +13,8 @@
 #include "albor/platform/linux/x11/event_dispatch.linux.h"
 #include "albor/platform/linux/x11/native_surface.linux.h"
 #include "albor/platform/linux/x11/platform_window.linux.h"
+#include "albor/render/icon_set.h"
+#include "albor/render/resource_factory.h"
 #include "albor/ui/ui_event.h"
 #include "albor/window/platform_window.h"
 #include "albor/window/window_metrics.h"
@@ -98,6 +100,156 @@ TEST(X11Platform, CreatesShowsResizesAndClosesAWindow) {
     window->close();
     // assert the handle reports the closed window
     EXPECT_FALSE(window->native_handle().valid());
+}
+
+TEST(X11Platform, AWindowCarriesTheApplicationIdAndIcon) {
+    // arrange a display, which the x11 runner provides and a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    ResourceFactory factory;
+    std::vector<std::uint8_t> pixels(4u * 4u * 4u, 0);
+    // the first pixel is premultiplied translucent, which the converter must recover to straight argb (§5.1)
+    pixels[0] = 8;
+    pixels[1] = 16;
+    pixels[2] = 24;
+    pixels[3] = 128;
+    // the second pixel is opaque, so the unchanged channel path is covered too (§5.1)
+    pixels[4] = 10;
+    pixels[5] = 20;
+    pixels[6] = 30;
+    pixels[7] = 255;
+    const std::shared_ptr<const ImageResource> image = factory.create_image(4, 4, ImageFormat::RGBA8, pixels);
+    ASSERT_NE(image, nullptr);
+    const std::shared_ptr<const IconSet> icons = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{image});
+    WindowOptions options;
+    options.title = "albor-x11-icon";
+    options.size = Size{120.0f, 80.0f};
+    options.application_id = "org.albor.tests.x11";
+    options.icon = icons;
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    // the class carries the instance and the class name, which the launcher matches (§5.3)
+    const xcb_get_property_cookie_t class_cookie = xcb_get_property(connection, 0, native->state->window, XCB_ATOM_WM_CLASS, XCB_GET_PROPERTY_TYPE_ANY, 0, 256);
+    xcb_get_property_reply_t* class_reply = xcb_get_property_reply(connection, class_cookie, nullptr);
+    ASSERT_NE(class_reply, nullptr);
+    ASSERT_NE(class_reply->type, XCB_ATOM_NONE);
+    const char* class_data = static_cast<const char*>(xcb_get_property_value(class_reply));
+    const std::string expected_class = std::string("org.albor.tests.x11") + '\0' + "org.albor.tests.x11" + '\0';
+    EXPECT_EQ(std::string(class_data, static_cast<std::size_t>(xcb_get_property_value_length(class_reply))), expected_class);
+    std::free(class_reply);
+    // the icon carries the extent and the argb pixel, which the manager reads (§5.1)
+    const std::uint16_t icon_length = static_cast<std::uint16_t>(std::strlen("_NET_WM_ICON"));
+    const xcb_intern_atom_cookie_t icon_atom_cookie = xcb_intern_atom(connection, 0, icon_length, "_NET_WM_ICON");
+    xcb_intern_atom_reply_t* icon_atom = xcb_intern_atom_reply(connection, icon_atom_cookie, nullptr);
+    ASSERT_NE(icon_atom, nullptr);
+    const xcb_get_property_cookie_t icon_cookie = xcb_get_property(connection, 0, native->state->window, icon_atom->atom, XCB_ATOM_CARDINAL, 0, 1024);
+    xcb_get_property_reply_t* icon_reply = xcb_get_property_reply(connection, icon_cookie, nullptr);
+    ASSERT_NE(icon_reply, nullptr);
+    ASSERT_NE(icon_reply->type, XCB_ATOM_NONE);
+    ASSERT_EQ(icon_reply->format, 32);
+    ASSERT_GE(xcb_get_property_value_length(icon_reply), static_cast<int>(4u * sizeof(std::uint32_t)));
+    const auto* values = static_cast<const std::uint32_t*>(xcb_get_property_value(icon_reply));
+    EXPECT_EQ(values[0], 4u);
+    EXPECT_EQ(values[1], 4u);
+    // the translucent pixel is recovered to 8/16/24 straight channels under alpha 128 (§5.1)
+    EXPECT_EQ(values[2], 0x80102030u);
+    // the opaque pixel keeps its channels under alpha 255 (§5.1)
+    EXPECT_EQ(values[3], 0xFF0A141Eu);
+    std::free(icon_atom);
+    std::free(icon_reply);
+}
+
+TEST(X11Platform, AWindowWithoutAnIdentityOrIconSetsNoProperties) {
+    // arrange a display, which the x11 runner provides and a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.title = "albor-x11-default-identity";
+    options.size = Size{120.0f, 80.0f};
+    // an empty set is no icon, which writes no property (§5.1)
+    options.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{});
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    // the class is absent, because no identity was configured (§5.3)
+    const xcb_get_property_cookie_t class_cookie = xcb_get_property(connection, 0, native->state->window, XCB_ATOM_WM_CLASS, XCB_GET_PROPERTY_TYPE_ANY, 0, 256);
+    xcb_get_property_reply_t* class_reply = xcb_get_property_reply(connection, class_cookie, nullptr);
+    ASSERT_NE(class_reply, nullptr);
+    EXPECT_EQ(class_reply->type, XCB_ATOM_NONE);
+    std::free(class_reply);
+    // the icon is absent, because no icon was configured (§5.1)
+    const std::uint16_t icon_length = static_cast<std::uint16_t>(std::strlen("_NET_WM_ICON"));
+    const xcb_intern_atom_cookie_t icon_atom_cookie = xcb_intern_atom(connection, 0, icon_length, "_NET_WM_ICON");
+    xcb_intern_atom_reply_t* icon_atom = xcb_intern_atom_reply(connection, icon_atom_cookie, nullptr);
+    ASSERT_NE(icon_atom, nullptr);
+    const xcb_get_property_cookie_t icon_cookie = xcb_get_property(connection, 0, native->state->window, icon_atom->atom, XCB_ATOM_CARDINAL, 0, 1024);
+    xcb_get_property_reply_t* icon_reply = xcb_get_property_reply(connection, icon_cookie, nullptr);
+    ASSERT_NE(icon_reply, nullptr);
+    EXPECT_EQ(icon_reply->type, XCB_ATOM_NONE);
+    std::free(icon_atom);
+    std::free(icon_reply);
+}
+
+TEST(X11Platform, APopupCarriesNoApplicationIdOrIcon) {
+    // arrange a display, which the x11 runner provides and a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // an owner is what a transient surface anchors to (§5.1)
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-popup-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    // an identity and an icon a menu must not write, because a popup is never grouped (§5.1, §5.3)
+    ResourceFactory factory;
+    const std::vector<std::uint8_t> pixels(4u * 4u * 4u, 0);
+    const std::shared_ptr<const ImageResource> image = factory.create_image(4, 4, ImageFormat::RGBA8, pixels);
+    ASSERT_NE(image, nullptr);
+    const std::shared_ptr<const IconSet> icons = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{image});
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "albor-x11-popup-icon";
+    options.size = Size{120.0f, 80.0f};
+    options.native_parent = owner->native_window_handle();
+    options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    options.application_id = "org.albor.tests.popup";
+    options.icon = icons;
+    // act
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(popup, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    // the class is absent, because a popup is never grouped (§5.3)
+    const xcb_get_property_cookie_t class_cookie = xcb_get_property(connection, 0, native->state->window, XCB_ATOM_WM_CLASS, XCB_GET_PROPERTY_TYPE_ANY, 0, 256);
+    xcb_get_property_reply_t* class_reply = xcb_get_property_reply(connection, class_cookie, nullptr);
+    ASSERT_NE(class_reply, nullptr);
+    EXPECT_EQ(class_reply->type, XCB_ATOM_NONE);
+    std::free(class_reply);
+    // the icon is absent, because a borderless surface never shows one (§5.1)
+    const std::uint16_t icon_length = static_cast<std::uint16_t>(std::strlen("_NET_WM_ICON"));
+    const xcb_intern_atom_cookie_t icon_atom_cookie = xcb_intern_atom(connection, 0, icon_length, "_NET_WM_ICON");
+    xcb_intern_atom_reply_t* icon_atom = xcb_intern_atom_reply(connection, icon_atom_cookie, nullptr);
+    ASSERT_NE(icon_atom, nullptr);
+    const xcb_get_property_cookie_t icon_cookie = xcb_get_property(connection, 0, native->state->window, icon_atom->atom, XCB_ATOM_CARDINAL, 0, 1024);
+    xcb_get_property_reply_t* icon_reply = xcb_get_property_reply(connection, icon_cookie, nullptr);
+    ASSERT_NE(icon_reply, nullptr);
+    EXPECT_EQ(icon_reply->type, XCB_ATOM_NONE);
+    std::free(icon_atom);
+    std::free(icon_reply);
 }
 
 TEST(X11Platform, ClosesOnTheWindowManagerDeleteProtocol) {
@@ -376,4 +528,36 @@ TEST(X11Platform, SelectsTheAdapterFromTheEnvironment) {
     // assert the x11 adapter is the one the environment selected, which carries no marker of its own (§5.3)
     ASSERT_NE(window, nullptr);
     EXPECT_NE(dynamic_cast<x11::X11PlatformWindow*>(window.get()), nullptr);
+}
+
+TEST(X11Platform, AWindowWithAMalformedIconWritesNoProperty) {
+    // arrange a display, which the x11 runner provides and a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // a direct resource whose buffer is shorter than its extent, which the set must drop (§6.4)
+    const std::shared_ptr<const ImageResource> malformed = std::make_shared<const ImageResource>(1, 2, 2, ImageFormat::RGBA8, std::vector<std::uint8_t>(4, 0));
+    const std::shared_ptr<const IconSet> icons = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{malformed});
+    WindowOptions options;
+    options.title = "albor-x11-malformed-icon";
+    options.size = Size{120.0f, 80.0f};
+    options.icon = icons;
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    // the icon is absent, because the only size carried no valid pixels (§5.1)
+    const std::uint16_t icon_length = static_cast<std::uint16_t>(std::strlen("_NET_WM_ICON"));
+    const xcb_intern_atom_cookie_t icon_atom_cookie = xcb_intern_atom(connection, 0, icon_length, "_NET_WM_ICON");
+    xcb_intern_atom_reply_t* icon_atom = xcb_intern_atom_reply(connection, icon_atom_cookie, nullptr);
+    ASSERT_NE(icon_atom, nullptr);
+    const xcb_get_property_cookie_t icon_cookie = xcb_get_property(connection, 0, native->state->window, icon_atom->atom, XCB_ATOM_CARDINAL, 0, 1024);
+    xcb_get_property_reply_t* icon_reply = xcb_get_property_reply(connection, icon_cookie, nullptr);
+    ASSERT_NE(icon_reply, nullptr);
+    EXPECT_EQ(icon_reply->type, XCB_ATOM_NONE);
+    std::free(icon_atom);
+    std::free(icon_reply);
 }

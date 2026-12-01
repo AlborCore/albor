@@ -12,6 +12,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include <xcb/xcb.h>
 #include <xkbcommon/xkbcommon.h>
@@ -20,6 +21,8 @@
 #include "albor/platform/linux/common/input_normalization.h"
 #include "albor/platform/linux/x11/connection.linux.h"
 #include "albor/platform/linux/x11/native_surface.linux.h"
+#include "albor/render/icon_set.h"
+#include "albor/render/image_resource.h"
 
 namespace albor::x11
 {
@@ -53,6 +56,9 @@ namespace albor::x11
 
         // the popup menu type, which a compositor draws without chrome or shadow (§5.1)
         xcb_atom_t net_wm_window_type_popup_menu = XCB_ATOM_NONE;
+
+        // the icon property, which the window manager and its switcher read (§5.1)
+        xcb_atom_t net_wm_icon = XCB_ATOM_NONE;
     };
 
     // one native window's state, which the event registry points at
@@ -169,6 +175,61 @@ namespace albor::x11
                 xcb_change_property(connection, XCB_PROP_MODE_REPLACE, state->window, state->atoms.net_wm_name, state->atoms.utf8_string, 8, static_cast<std::uint32_t>(title.size()), title.data());
             // the legacy property carries the same bytes, which a client without the modern property reads
             xcb_change_property(connection, XCB_PROP_MODE_REPLACE, state->window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, static_cast<std::uint32_t>(title.size()), title.data());
+        }
+
+        // recover a straight colour channel from a premultiplied one, which a window manager blends with (§5.1)
+        std::uint8_t straight_channel(std::uint8_t channel, std::uint8_t alpha) {
+            // a transparent pixel carries no colour, so every channel stays zero (§5.1)
+            if (alpha == 0)
+                return 0;
+            // the channel is divided back out, rounding to the nearest step (§5.1)
+            const std::uint32_t scaled = (static_cast<std::uint32_t>(channel) * 255u + alpha / 2u) / alpha;
+            // the rounded value saturates at the byte range, because a premultiplied channel may reach it (§5.1)
+            return static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, scaled));
+        }
+
+        // write the class the window manager groups the window and matches a desktop entry by (§5.3)
+        void write_application_id(X11WindowState* state, std::string_view id) {
+            // a window without an identity keeps the server default, which is today's behavior (§5.3)
+            if (id.empty())
+                return;
+            // the property carries the instance and the class, each terminated by a null (§5.3)
+            std::string wm_class;
+            wm_class.reserve(id.size() * 2u + 2u);
+            wm_class.append(id);
+            wm_class.push_back('\0');
+            wm_class.append(id);
+            wm_class.push_back('\0');
+            // the legacy class property is what every window manager reads (§5.3)
+            xcb_change_property(state->connection->connection(), XCB_PROP_MODE_REPLACE, state->window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, static_cast<std::uint32_t>(wm_class.size()), wm_class.data());
+        }
+
+        // write the icon set the window manager and its switcher read, in the argb cardinals it expects (§5.1)
+        void write_icon(X11WindowState* state, const IconSet& icons) {
+            // the property is one flat cardinal array, which the sizes fill in order (§5.1)
+            std::vector<std::uint32_t> data;
+            // every size the application supplied joins the array, because the manager picks one (§5.1)
+            for (const std::shared_ptr<const ImageResource>& image : icons.sizes()) {
+                // the extent is what the manager reads as the icon size (§5.1)
+                const std::size_t width = image->width();
+                const std::size_t height = image->height();
+                // the width and height lead the pixel block, which the protocol defines that way (§5.1)
+                data.push_back(static_cast<std::uint32_t>(width));
+                data.push_back(static_cast<std::uint32_t>(height));
+                // every premultiplied rgba pixel becomes one straight argb cardinal (§5.1)
+                for (std::size_t pixel = 0; pixel < width * height; pixel++) {
+                    const std::uint8_t* rgba = image->pixels().data() + pixel * 4u;
+                    const std::uint8_t alpha = rgba[3];
+                    // the straight channels are what a window manager blends, not the premultiplied ones (§5.1)
+                    const std::uint32_t red = straight_channel(rgba[0], alpha);
+                    const std::uint32_t green = straight_channel(rgba[1], alpha);
+                    const std::uint32_t blue = straight_channel(rgba[2], alpha);
+                    data.push_back((static_cast<std::uint32_t>(alpha) << 24) | (red << 16) | (green << 8) | blue);
+                }
+            }
+            // an empty set or a failed intern writes no property, which leaves the window manager default (§5.1)
+            if (!data.empty() && state->atoms.net_wm_icon != XCB_ATOM_NONE)
+                xcb_change_property(state->connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.net_wm_icon, XCB_ATOM_CARDINAL, 32, static_cast<std::uint32_t>(data.size()), data.data());
         }
 
         // send the window manager the message that raises a window
@@ -523,6 +584,7 @@ namespace albor::x11
         state->atoms.wm_transient_for = intern_atom(connection->connection(), "WM_TRANSIENT_FOR");
         state->atoms.net_wm_window_type = intern_atom(connection->connection(), "_NET_WM_WINDOW_TYPE");
         state->atoms.net_wm_window_type_popup_menu = intern_atom(connection->connection(), "_NET_WM_WINDOW_TYPE_POPUP_MENU");
+        state->atoms.net_wm_icon = intern_atom(connection->connection(), "_NET_WM_ICON");
         // a popup names its owner and its menu type, which a compositor draws without chrome or shadow (§5.1)
         if (state->popup) {
             // the transient relationship is what keeps the popup above the window it belongs to (§5.1)
@@ -538,6 +600,14 @@ namespace albor::x11
         // the title is written before the window is mapped, which the window manager reads
         if (!state->popup)
             write_title(state.get(), options.title);
+        // the identity and the icon are top level properties, because a popup is never grouped (§5.1)
+        if (!state->popup) {
+            // the class names the desktop entry the launcher associates with the window (§5.3)
+            write_application_id(state.get(), options.application_id);
+            // the icon set feeds the window manager, taskbar and switcher (§5.1)
+            if (options.icon)
+                write_icon(state.get(), *options.icon);
+        }
         // the surface state carries the connection and window a renderer presents through
         state->native.kind = linux_wsi::Kind::X11;
         // the state destroys the window when its last holder releases it, which keeps an in flight present valid (§10.5)

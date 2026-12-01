@@ -2,6 +2,9 @@
 
 add_subdirectory(hello-window)
 
+# the application icon example, which embeds sizes at build time and applies the identity before the first window (§5.1, §5.3)
+add_subdirectory(app-icon)
+
 # the compiled ui greeting, which shows a component generated from a ui file at build time (§14, phase 4)
 add_subdirectory(greeting)
 

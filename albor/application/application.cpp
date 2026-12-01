@@ -144,17 +144,19 @@ namespace albor
     }
 
     WindowHandle Application::create_window(const WindowOptions& options) {
+        // the application defaults are resolved before the platform sees the options (§5.1)
+        const WindowOptions resolved = resolve_window_options(options);
         // the registry builds the native window, and the hook binds the listeners before the window is shown (§5.3)
-        const WindowHandle handle = m_windows.create(options, [this](Window& created) {
+        const WindowHandle handle = m_windows.create(resolved, [this](Window& created) {
             // the application becomes the listener while the window is still off screen, so no event is missed (§5.3)
             bind_window(created.handle(), created, {}, false);
         });
         // a child names its owner, which is what the cascade and the modal gate walk (§5.1)
-        if (handle.valid() && options.parent.valid())
-            m_owned_windows[handle.id()] = options.parent;
+        if (handle.valid() && resolved.parent.valid())
+            m_owned_windows[handle.id()] = resolved.parent;
         // a dialog takes the interaction when it opens, whether or not it drives a tree (§5.1)
         if (handle.valid())
-            enter_dialog(handle, options);
+            enter_dialog(handle, resolved);
         return handle;
     }
 
@@ -166,8 +168,10 @@ namespace albor
     }
 
     WindowHandle Application::create_window_impl(const WindowOptions& options, RootBuilder builder, const MainWindowConfig& config, std::function<void()> on_native_closed, bool keep_on_native_close) {
+        // the application defaults are resolved before the platform sees the options (§5.1)
+        const WindowOptions resolved = resolve_window_options(options);
         // the window joins the registry with the listeners every window carries, which keeps its events routed (§5.3)
-        const WindowHandle handle = m_windows.create(options, [this, on_native_closed = std::move(on_native_closed), keep_on_native_close](Window& created) {
+        const WindowHandle handle = m_windows.create(resolved, [this, on_native_closed = std::move(on_native_closed), keep_on_native_close](Window& created) {
             // the application becomes the listener while the window is still off screen, so no event is missed (§5.3)
             bind_window(created.handle(), created, on_native_closed, keep_on_native_close);
         });
@@ -175,8 +179,8 @@ namespace albor
         if (!handle.valid())
             return handle;
         // a child names its owner, which is what the cascade and the modal gate walk (§5.1)
-        if (options.parent.valid())
-            m_owned_windows[handle.id()] = options.parent;
+        if (resolved.parent.valid())
+            m_owned_windows[handle.id()] = resolved.parent;
         // the renderer and the engine come from the installed selection, which the first main window builds (§6.3, §9.1)
         if (!ensure_engines()) {
             // the selection failed, so the window that could draw or measure nothing never shows (§6.3)
@@ -205,7 +209,7 @@ namespace albor
         // the stage lives as long as its window, which the closed notification drops (§6.1)
         m_stages[handle.id()] = std::move(stage);
         // a dialog takes the interaction when it opens, after its tree is wired and seeded (§5.1)
-        enter_dialog(handle, options);
+        enter_dialog(handle, resolved);
         return handle;
     }
 
@@ -455,6 +459,38 @@ namespace albor
     CommandRegistry& Application::commands() {
         // the registry is one per application, so every window and every control reads the same object (§18.1)
         return m_commands;
+    }
+
+    void Application::set_application_icon(std::shared_ptr<const IconSet> icon) {
+        // the icon is what a window created later inherits, because a native window copies it at creation (§5.1)
+        m_application_icon = std::move(icon);
+    }
+
+    const std::shared_ptr<const IconSet>& Application::application_icon() const {
+        // the installed icon is what every window without one inherits (§5.1)
+        return m_application_icon;
+    }
+
+    void Application::set_application_id(std::string id) {
+        // the identity is what a window created later carries, because a native window adopts it at creation (§5.3)
+        m_application_id = std::move(id);
+    }
+
+    const std::string& Application::application_id() const {
+        // the installed identity is what every window carries (§5.3)
+        return m_application_id;
+    }
+
+    WindowOptions Application::resolve_window_options(const WindowOptions& options) const {
+        // the copy is what the platform receives, so the caller's option set stays untouched (§5.1)
+        WindowOptions resolved = options;
+        // a window that names no icon inherits the application icon, which is the null rule of §5.1
+        if (!resolved.icon)
+            resolved.icon = m_application_icon;
+        // a configured application identity wins, because every window of the run carries it (§5.3)
+        if (!m_application_id.empty())
+            resolved.application_id = m_application_id;
+        return resolved;
     }
 
     Window* Application::window(WindowHandle handle) {

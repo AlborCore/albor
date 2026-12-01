@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <string>
 
 #include "albor/core/geometry.h"
@@ -8,6 +9,9 @@
 
 namespace albor
 {
+    // the raster sizes a window icon carries, which the platform picks from (§5.1)
+    class IconSet;
+
     // the immutable creation time OS window style of a window (AD-08, §5.1)
     enum class WindowRole
     {
@@ -58,6 +62,12 @@ namespace albor
     {
         // the window title, which the window manager and assistive technology announce (§5.1)
         std::string title = "Albor Application";
+
+        // the window icon, where null inherits the application icon (§5.1)
+        std::shared_ptr<const IconSet> icon;
+
+        // the reverse-DNS identity the platform associates with the window, which the application id overrides (§5.3)
+        std::string application_id;
 
         // the logical size the window opens at
         Size size;

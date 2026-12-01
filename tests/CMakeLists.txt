@@ -148,6 +148,10 @@ if(APPLE)
     set_source_files_properties("./conditional/platform_window_popup.test.macos.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(albor-tests PRIVATE albor-platform-macos)
 
+    # the icon suite drives the appkit window factory, because the application image is the only native icon surface (§5.1, AD-16)
+    target_sources(albor-tests PRIVATE "./conditional/platform_window_icon.test.macos.mm")
+    set_source_files_properties("./conditional/platform_window_icon.test.macos.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+
     # the input suite drives the appkit window adapter's pointer path, because a button-less move and the
     # departure are native appkit surfaces a double cannot prove (§8.3, AD-16). it links the adapter plain for
     # the same reason the popup suite does: the create factory is all it calls, so no platform install collides
@@ -175,6 +179,8 @@ endif()
 if(WIN32)
     target_sources(albor-tests PRIVATE "./conditional/platform_window_popup.test.win32.c++")
     target_link_libraries(albor-tests PRIVATE albor-platform-windows)
+    # the icon suite drives the per window WM_SETICON images and the process identity, which a double cannot prove (§5.1, §5.3)
+    target_sources(albor-tests PRIVATE "./conditional/platform_window_icon.test.win32.c++")
     # the input suite drives the win32 window adapter's pointer path, because the move and the leave message are
     # native surfaces a double cannot prove; it mirrors the appkit suite one for one (§8.3, AD-16)
     target_sources(albor-tests PRIVATE "./conditional/platform_window_input.test.win32.c++")
@@ -293,6 +299,22 @@ if(WIN32)
     target_link_libraries(albor-generated-font-checks PRIVATE albor-platform-windows)
 endif()
 gtest_discover_tests(albor-generated-font-checks DISCOVERY_TIMEOUT 60)
+
+# the generated icon checks link a unit the embedding tool produced, which proves the helper and the registration end to end (§5.1, §6.4)
+#
+# the main test binary cannot carry the unit, because its suites clear the image registry and one generated set would then
+# answer a later test from bytes that suite removed. this second binary owns the generated unit and asserts the declared
+# identity and the decoded sizes against real png bytes
+add_executable(albor-generated-icon-checks "./conditional/generated_icons.test.cpp")
+target_include_directories(albor-generated-icon-checks PRIVATE ${ALBOR_SOURCE_DIR})
+target_compile_features(albor-generated-icon-checks PRIVATE cxx_std_20)
+albor_build_icon_assets(albor-generated-icon-checks
+    APP_ID org.albor.tests.icons
+    ICONS
+        16 "${CMAKE_CURRENT_SOURCE_DIR}/icons/app-16.png"
+        32 "${CMAKE_CURRENT_SOURCE_DIR}/icons/app-32.png")
+target_link_libraries(albor-generated-icon-checks PRIVATE GTest::gtest_main albor-resources)
+gtest_discover_tests(albor-generated-icon-checks DISCOVERY_TIMEOUT 60)
 
 # the blend2d load time install checks need the whole archive link, which the main test binary cannot take (§6.3, AD-26)
 #

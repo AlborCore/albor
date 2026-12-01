@@ -1,5 +1,7 @@
 #include <chrono>
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -8,6 +10,8 @@
 #include "albor/application/task_queue.h"
 #include "albor/application/timer.h"
 #include "albor/application/ui_timer.h"
+#include "albor/render/icon_set.h"
+#include "albor/render/resource_factory.h"
 #include "albor/ui/ui_event.h"
 #include "albor/window/platform_window_factory.h"
 #include "albor/window/popup_host.h"
@@ -1053,6 +1057,140 @@ TEST(Application, CountsTheWindowsItOwns) {
     // assert
     EXPECT_EQ(application.window_count(), 2u);
     set_platform_window_factory(nullptr);
+}
+
+TEST(Application, AWindowInheritsTheApplicationIconAndIdentity) {
+    // arrange a factory that records the options the application resolved (§5.1)
+    WindowOptions resolved;
+    set_platform_window_factory([&resolved](const WindowOptions& options) -> std::unique_ptr<PlatformWindow> {
+        resolved = options;
+        return std::make_unique<TestPlatformWindow>();
+    });
+    auto loop = std::make_unique<TestEventLoop>();
+    Application application(std::move(loop));
+    ResourceFactory factory;
+    const std::shared_ptr<const ImageResource> image = factory.create_image(2, 2, ImageFormat::RGBA8, std::vector<std::uint8_t>(2u * 2u * 4u, 0));
+    ASSERT_NE(image, nullptr);
+    const std::shared_ptr<const IconSet> icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{image});
+    application.set_application_icon(icon);
+    application.set_application_id("org.albor.tests.application");
+    // act
+    const WindowHandle handle = application.create_window(WindowOptions{});
+    set_platform_window_factory(nullptr);
+    // assert
+    ASSERT_TRUE(handle.valid());
+    EXPECT_EQ(resolved.icon, icon);
+    EXPECT_EQ(resolved.application_id, "org.albor.tests.application");
+    EXPECT_EQ(application.application_icon(), icon);
+    EXPECT_EQ(application.application_id(), "org.albor.tests.application");
+}
+
+TEST(Application, APerWindowIconOverridesTheApplicationIcon) {
+    // arrange an application icon and a window icon that must win over it (§5.1)
+    WindowOptions resolved;
+    set_platform_window_factory([&resolved](const WindowOptions& options) -> std::unique_ptr<PlatformWindow> {
+        resolved = options;
+        return std::make_unique<TestPlatformWindow>();
+    });
+    auto loop = std::make_unique<TestEventLoop>();
+    Application application(std::move(loop));
+    ResourceFactory factory;
+    const std::shared_ptr<const ImageResource> app_image = factory.create_image(2, 2, ImageFormat::RGBA8, std::vector<std::uint8_t>(2u * 2u * 4u, 0));
+    const std::shared_ptr<const ImageResource> window_image = factory.create_image(4, 4, ImageFormat::RGBA8, std::vector<std::uint8_t>(4u * 4u * 4u, 0));
+    ASSERT_NE(app_image, nullptr);
+    ASSERT_NE(window_image, nullptr);
+    const std::shared_ptr<const IconSet> app_icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{app_image});
+    const std::shared_ptr<const IconSet> window_icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{window_image});
+    application.set_application_icon(app_icon);
+    WindowOptions options;
+    options.icon = window_icon;
+    // act
+    const WindowHandle handle = application.create_window(options);
+    set_platform_window_factory(nullptr);
+    // assert
+    ASSERT_TRUE(handle.valid());
+    EXPECT_EQ(resolved.icon, window_icon);
+}
+
+TEST(Application, AWindowWithoutAnApplicationIconCarriesNone) {
+    // arrange an application that sets no icon or identity, which is today's behavior (§5.1)
+    WindowOptions resolved;
+    set_platform_window_factory([&resolved](const WindowOptions& options) -> std::unique_ptr<PlatformWindow> {
+        resolved = options;
+        return std::make_unique<TestPlatformWindow>();
+    });
+    auto loop = std::make_unique<TestEventLoop>();
+    Application application(std::move(loop));
+    // act
+    const WindowHandle handle = application.create_window(WindowOptions{});
+    set_platform_window_factory(nullptr);
+    // assert
+    ASSERT_TRUE(handle.valid());
+    EXPECT_EQ(resolved.icon, nullptr);
+    EXPECT_TRUE(resolved.application_id.empty());
+}
+
+TEST(Application, TheApplicationIdOverridesAPerWindowId) {
+    // arrange an application id and a different per-window id (§5.3)
+    WindowOptions resolved;
+    set_platform_window_factory([&resolved](const WindowOptions& options) -> std::unique_ptr<PlatformWindow> {
+        resolved = options;
+        return std::make_unique<TestPlatformWindow>();
+    });
+    auto loop = std::make_unique<TestEventLoop>();
+    Application application(std::move(loop));
+    application.set_application_id("org.albor.tests.application");
+    WindowOptions options;
+    options.application_id = "org.albor.tests.window";
+    // act
+    const WindowHandle handle = application.create_window(options);
+    set_platform_window_factory(nullptr);
+    // assert
+    ASSERT_TRUE(handle.valid());
+    EXPECT_EQ(resolved.application_id, "org.albor.tests.application");
+}
+
+TEST(Application, APerWindowIdAppliesWhenTheApplicationNamesNone) {
+    // arrange a per-window identity and no application identity (§5.3)
+    WindowOptions resolved;
+    set_platform_window_factory([&resolved](const WindowOptions& options) -> std::unique_ptr<PlatformWindow> {
+        resolved = options;
+        return std::make_unique<TestPlatformWindow>();
+    });
+    auto loop = std::make_unique<TestEventLoop>();
+    Application application(std::move(loop));
+    WindowOptions options;
+    options.application_id = "org.albor.tests.window";
+    // act
+    const WindowHandle handle = application.create_window(options);
+    set_platform_window_factory(nullptr);
+    // assert
+    ASSERT_TRUE(handle.valid());
+    EXPECT_EQ(resolved.application_id, "org.albor.tests.window");
+}
+
+TEST(Application, TheBuilderFormInheritsTheApplicationIconAndIdentity) {
+    // arrange an application icon and identity (§5.1)
+    ResourceFactory factory;
+    const std::shared_ptr<const ImageResource> image = factory.create_image(2, 2, ImageFormat::RGBA8, std::vector<std::uint8_t>(2u * 2u * 4u, 0));
+    ASSERT_NE(image, nullptr);
+    const std::shared_ptr<const IconSet> icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{image});
+    WindowOptions resolved;
+    set_platform_window_factory([&resolved](const WindowOptions& options) -> std::unique_ptr<PlatformWindow> {
+        resolved = options;
+        return nullptr;
+    });
+    auto loop = std::make_unique<TestEventLoop>();
+    Application application(std::move(loop));
+    application.set_application_icon(icon);
+    application.set_application_id("org.albor.tests.builder");
+    // act the builder path is the documented form, which creates through the second call site (§5.1)
+    const WindowHandle handle = application.create_window(WindowOptions{}, RootBuilder{});
+    set_platform_window_factory(nullptr);
+    // assert the platform refused the window after the application resolved its defaults (§5.1)
+    EXPECT_FALSE(handle.valid());
+    EXPECT_EQ(resolved.icon, icon);
+    EXPECT_EQ(resolved.application_id, "org.albor.tests.builder");
 }
 
 TEST(Application, TwoWindowsGetDistinctHandles) {

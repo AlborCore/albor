@@ -50,6 +50,7 @@ nav:
       - Layout: concepts/layout.md
       - Rendering: concepts/rendering.md
       - Style and theming: concepts/theming.md
+      - Application icons and identity: concepts/application-identity.md
       - Internationalization: concepts/i18n.md
       - Native components: concepts/native-components.md
   - Components:

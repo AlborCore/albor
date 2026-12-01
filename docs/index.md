@@ -34,6 +34,7 @@ every new feature lands here alongside its code.
   [layout](concepts/layout.md),
   [rendering](concepts/rendering.md),
   [style and theming](concepts/theming.md),
+  [application icons and identity](concepts/application-identity.md),
   [internationalization](concepts/i18n.md),
   [native components](concepts/native-components.md).
 - **Components** — one section per element the language ships: containers

@@ -1,12 +1,17 @@
 #include "albor/platform/macos/platform_window.h"
 
 #import <AppKit/AppKit.h>
+#import <CoreFoundation/CoreFoundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <string>
+
+#include "albor/render/icon_set.h"
+#include "albor/render/image_resource.h"
 
 // the delegate the native window consults before it closes, which is the veto point of §5.2
 @interface AlborWindowDelegate : NSObject <NSWindowDelegate>
@@ -624,6 +629,47 @@ namespace albor
             return mask;
         }
 
+        // the core foundation object a conversion owns, which the scope releases (§5.1)
+        template <typename T>
+        struct CFHandle
+        {
+            // the object the conversion created, which is null until the system answers (§5.1)
+            T ref = nullptr;
+
+            // the object is released when the scope ends, because every consumer retains it (§5.1)
+            ~CFHandle() {
+                // a created object is released, which a null handle has no work for (§5.1)
+                if (ref != nullptr)
+                    CFRelease(ref);
+            }
+        };
+
+        // convert the largest image to the app icon, which appkit shows in the dock and switcher (§5.1)
+        void apply_application_icon(const std::shared_ptr<const ImageResource>& image) {
+            // a set with no usable image leaves the current app icon alone (§5.1)
+            if (!image)
+                return;
+            // the extent and the pixels are what the image is built from (§6.4)
+            const std::size_t width = image->width();
+            const std::size_t height = image->height();
+            const auto pixels = image->pixels();
+            // the data copies the pixels, because core graphics reads it after the resource is gone (§5.1)
+            CFHandle<CFDataRef> data{CFDataCreate(nullptr, pixels.data(), static_cast<CFIndex>(pixels.size()))};
+            // the provider reads the immutable bytes, which a null data leaves absent (§5.1)
+            CFHandle<CGDataProviderRef> provider{data.ref != nullptr ? CGDataProviderCreateWithCFData(data.ref) : nullptr};
+            // the device rgb space is what an app icon is drawn in (§5.1)
+            CFHandle<CGColorSpaceRef> space{CGColorSpaceCreateDeviceRGB()};
+            // the resource carries premultiplied rgba, which the bitmap info names (§6.4)
+            const CGBitmapInfo bitmap_info = static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
+            // an image is built only from a provider and a space, which a failed allocation leaves absent (§5.1)
+            CFHandle<CGImageRef> generated{(provider.ref != nullptr && space.ref != nullptr) ? CGImageCreate(width, height, 8, 32, width * 4u, space.ref, bitmap_info, provider.ref, nullptr, false, kCGRenderingIntentDefault) : nullptr};
+            // the appkit image carries the pixel extent, which the dock draws at its largest size (§5.1)
+            NSImage* icon = generated.ref != nullptr ? [[NSImage alloc] initWithCGImage:generated.ref size:NSMakeSize(static_cast<CGFloat>(width), static_cast<CGFloat>(height))] : nil;
+            // an appkit image the system refused leaves the app icon alone (§5.1)
+            if (icon != nil)
+                [[NSApplication sharedApplication] setApplicationIconImage:icon];
+        }
+
         WindowMetrics metrics_of(NSWindow* window) {
             // the window a resize arrived on is measured, and one with no content view has no area to report (§5.3)
             NSView* content = window.contentView;
@@ -743,6 +789,9 @@ namespace albor
         // arc owns the window, so appkit must not release it when it closes, which is the over release of #150 (§5.3)
         window.releasedWhenClosed = NO;
         window.title = [NSString stringWithUTF8String:options.title.c_str()];
+        // the resolved icon becomes the application icon, because appkit has no per window title bar icon (§5.1)
+        if (!popup && options.icon)
+            apply_application_icon(options.icon->largest());
         // the content view carries the requested content extent, which appkit frames with the title bar (§5.3, AD-27)
         const NSRect content_frame = NSMakeRect(0.0, 0.0, static_cast<double>(options.size.width), static_cast<double>(options.size.height));
         AlborContentView* content = [[AlborContentView alloc] initWithFrame:content_frame];

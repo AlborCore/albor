@@ -12,5 +12,8 @@ add_subdirectory(albor-manifest-glue)
 # the font embedding driver, which turns declared font faces into generated registration units (§11.3, AD-34)
 add_subdirectory(albor-font-embed)
 
+# the icon embedding driver, which turns declared icon sizes into generated registration units (§5.1, §6.4)
+add_subdirectory(albor-icon-embed)
+
 # the allocation probe the test binary links, which a shipping build never carries (§2.3, AD-04)
 add_subdirectory(alloc-probe)

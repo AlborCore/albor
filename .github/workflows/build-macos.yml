@@ -107,7 +107,7 @@ jobs:
       - name: unit tests
         if: matrix.enable
         working-directory: .build-${{ matrix.preset }}/tests
-        run: ./albor-tests && ./albor-generated-font-checks
+        run: ./albor-tests && ./albor-generated-font-checks && ./albor-generated-icon-checks
 
       - name: python automation compatibility
         if: matrix.enable && matrix.preset == 'debug'
@@ -122,7 +122,7 @@ jobs:
         run: |
           xcrun llvm-profdata merge -sparse coverage-*.profraw -o coverage.profdata
           objects=()
-          for name in albor-tests albor-generated-font-checks albor-render-blend2d-auto-checks albor-render-albor-auto-checks albor-automation-host-tests; do
+          for name in albor-tests albor-generated-font-checks albor-generated-icon-checks albor-render-blend2d-auto-checks albor-render-albor-auto-checks albor-automation-host-tests; do
             path="./.build-coverage/tests/$name"
             if [ ! -f "$path" ] && [ -f "$path.exe" ]; then
               path="$path.exe"

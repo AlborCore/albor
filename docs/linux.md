@@ -46,6 +46,9 @@ from 2027-04-17, and a floor package built there would be rejected by the symbol
   portal refuses the panel and keeps the portable dark scheme.
 - `xdg-activation-v1` window activation, with a no-op fallback where the compositor does not
   offer it.
+- The Wayland toplevel `app_id` and the X11 `WM_CLASS` follow `Application::set_application_id`,
+  and X11 writes `_NET_WM_ICON` from the application icon set. The launcher icon itself comes from
+  the installed `.desktop` entry and its hicolor PNG, which stay application packaging.
 - `text-input-v3` IME with the candidate anchor; surrounding text is not sent yet.
 - A printable key press commits its character as a `TextInput` event, which is what a text field
   inserts. The text comes from the xkb keymap under the held modifiers, so shift, caps lock and the

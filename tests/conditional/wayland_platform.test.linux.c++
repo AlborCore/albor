@@ -147,6 +147,31 @@ TEST(WaylandPlatform, CreatesShowsResizesAndClosesAWindow) {
     EXPECT_GT(listener.resizes, 0u);
 }
 
+TEST(WaylandPlatform, TheAdapterAppliesTheConfiguredApplicationId) {
+    // arrange a normal window with the identity a desktop entry names (§5.3)
+    WindowOptions options;
+    options.title = "albor-wayland-app-id";
+    options.size = Size{200.0f, 120.0f};
+    options.application_id = "org.albor.tests.window";
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert the client cannot query a toplevel's app id, so this asserts the value the adapter applied (§5.3)
+    ASSERT_NE(window, nullptr);
+    EXPECT_EQ(window->application_id(), "org.albor.tests.window");
+}
+
+TEST(WaylandPlatform, AWindowWithoutAnApplicationIdKeepsTheDefault) {
+    // arrange a normal window that names no identity (§5.3)
+    WindowOptions options;
+    options.title = "albor-wayland-default-app-id";
+    options.size = Size{200.0f, 120.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    EXPECT_EQ(window->application_id(), "albor");
+}
+
 TEST(WaylandPlatform, ShowsARendererOwnedSurfaceWithoutAPlaceholderBuffer) {
     // arrange a window whose surface a renderer presents through, which owns every commit it makes (§6.3)
     WindowOptions options;

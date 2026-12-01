@@ -194,6 +194,9 @@ namespace albor
         // the logical size the window asked for, which the compositor may adjust (§5.1)
         Size requested_size;
 
+        // the app id the adapter applied to the toplevel, which the compositor matches a desktop entry by (§5.3)
+        std::string application_id;
+
         // the scale the compositor prefers, which separates logical pixels from physical ones (AD-27)
         float scale_factor = 1.0f;
 
@@ -1150,7 +1153,7 @@ namespace albor
             state->toplevel = libdecor_frame_get_xdg_toplevel(state->frame);
             // the title and the app id are frame state, which the decoration draws (§5.3)
             libdecor_frame_set_title(state->frame, options.title.c_str());
-            libdecor_frame_set_app_id(state->frame, "albor");
+            libdecor_frame_set_app_id(state->frame, state->application_id.c_str());
             // a dialog or tool names its parent frame, which the compositor uses for stacking and focus (§5.1)
             if (options.native_parent.valid()) {
                 // the parent state is cast back from the opaque handle, which only the adapter reads (§3.5, AD-05)
@@ -1788,6 +1791,8 @@ namespace albor
         state->connection = connection;
         state->activation = connection->activation();
         state->requested_size = options.size;
+        // the application id names the desktop entry the compositor associates the window with (§5.3)
+        state->application_id = options.application_id.empty() ? "albor" : options.application_id;
         state->popup_role = options.role == WindowRole::Popup;
         // the desktop's scheme is what the window mirrors, which a host without a portal leaves at the default (§8.4)
         state->portal = PortalClient::shared();
@@ -1891,7 +1896,7 @@ namespace albor
                 // the title is xdg state the initial commit applies (§5.3)
                 xdg_toplevel_set_title(state->toplevel, options.title.c_str());
                 // the app id names the application to the compositor, which the window list reads (§5.3)
-                xdg_toplevel_set_app_id(state->toplevel, "albor");
+                xdg_toplevel_set_app_id(state->toplevel, state->application_id.c_str());
                 // a dialog or tool window names its parent, which the compositor uses for stacking and focus (§5.1)
                 if (options.native_parent.valid()) {
                     // the parent state is cast back from the opaque handle, which only the adapter reads (§3.5, AD-05)
@@ -2294,6 +2299,11 @@ namespace albor
         // a build without the private frame draws no client-side chrome (§5.3)
         return false;
 #endif
+    }
+
+    std::string WaylandPlatformWindow::application_id() const {
+        // the id is what the adapter applied when the window was created (§5.3)
+        return m_state->application_id;
     }
 
     WaylandPlatformWindow::WaylandPlatformWindow(std::shared_ptr<WaylandWindowState> state) :
