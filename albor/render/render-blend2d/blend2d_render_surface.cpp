@@ -68,6 +68,11 @@ namespace albor::blend2d
         return m_state->metrics;
     }
 
+    bool Blend2DRenderSurface::translucent() const {
+        // the raster keeps the alpha the scene writes, so the grant is the request the metrics carry (§6.2)
+        return m_state->metrics.translucent;
+    }
+
     void Blend2DRenderSurface::resize(const WindowMetrics& metrics) {
         // a resize of an unusable surface is a no operation rather than an error (§6.2)
         if (!valid())

@@ -106,9 +106,9 @@ namespace albor::automation
             // an invocation names the command and its optional argument (§10.3, §18.3)
             if (command == "command.invoke")
                 return {"id", "argument"};
-            // a capture names the format it wants, which the layer defaults and refuses by name (§6.3)
+            // a capture names the format and whether the popup is the target, which the layer defaults (§6.3, §5.2)
             if (command == SCREENSHOT_COMMAND)
-                return {"format"};
+                return {"format", "popup"};
             // a command this adapter does not know takes nothing by name (§10.3)
             return {};
         }
@@ -130,6 +130,17 @@ namespace albor::automation
                 return std::nullopt;
             // the token is copied, because the request outlives this call only until the route returns (§10.3)
             return token->as_string();
+        }
+
+        // the default a named argument takes when a client omits it, which keeps a later optional slot placeable (§10.3)
+        std::string default_argument(const std::string& command, const std::string& parameter) {
+            // a capture defaults the format to the picture and the target to the main window (§6.3, §5.2)
+            if (command == SCREENSHOT_COMMAND && parameter == "format")
+                return std::string(PNG_FORMAT);
+            if (command == SCREENSHOT_COMMAND && parameter == "popup")
+                return std::string("false");
+            // every other parameter is required, so an omission still ends the positional tail (§10.3)
+            return {};
         }
 
         // place a named argument object into the positional order the layer wire needs (§10.3)
@@ -164,6 +175,12 @@ namespace albor::automation
                 const core::Json* value = given.member(parameter);
                 // an omitted parameter is the tail the wire can carry, because a later one cannot name its slot (§10.3)
                 if (value == nullptr) {
+                    // an optional parameter fills its slot with its default, so a later one stays placeable (§10.3)
+                    const std::string fallback = default_argument(command, parameter);
+                    if (!fallback.empty()) {
+                        arguments.push_back(fallback);
+                        continue;
+                    }
                     // the omission is remembered, because a parameter after it would be read as the one before (§10.3)
                     ended = true;
                     continue;
@@ -290,7 +307,10 @@ namespace albor::automation
                     core::Json property;
                     // the type is a string, which is the only shape the wire carries (§10.3)
                     property.set("type", core::Json(std::string("string")));
-                    // the capture formats are the two this build carries, which a client picks by name (§6.3)
+                    // the popup target is the two states the flag carries, which a client picks by name (§5.2)
+                    if (name == SCREENSHOT_COMMAND && parameter == "popup")
+                        property.set("enum", core::Json(std::vector<core::Json>{core::Json(std::string("false")), core::Json(std::string("true"))}));
+                    // the capture format is the two this build carries, which the enum states (§6.3)
                     if (name == SCREENSHOT_COMMAND && parameter == "format")
                         property.set("enum", core::Json(std::vector<core::Json>{core::Json(std::string(PNG_FORMAT)), core::Json(std::string(RAW_FORMAT))}));
                     // the pointer actions are the four events the command delivers, which a client picks by name (§10.3)

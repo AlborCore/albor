@@ -663,7 +663,7 @@ TEST(McpServer, ASetValueNamedCallCarriesASpaceToTheLayer) {
 TEST(McpServer, AnUnsupportedCaptureFormatReachesTheClientAsTheLayersRefusal) {
     // arrange the real capture command behind the adapter, which is the path AD-20 describes (§10.3)
     AutomationRegistry registry;
-    register_capture_commands(registry, [] { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; });
+    register_capture_commands(registry, [](bool) { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; });
     registry.allow(std::string(SCREENSHOT_COMMAND));
     McpRoute route;
     route.permitted_commands = [&registry] { return registry.allowed_commands(); };
@@ -678,6 +678,29 @@ TEST(McpServer, AnUnsupportedCaptureFormatReachesTheClientAsTheLayersRefusal) {
     ASSERT_NE(error, nullptr);
     EXPECT_EQ(error->member("code")->as_number(), -32000.0);
     EXPECT_EQ(error->member("message")->as_string(), "the capture format is not available: tiff");
+}
+
+TEST(McpServer, APopupOnlyCaptureCallPlacesTheDefaultFormat) {
+    // arrange a layer that records the arguments it received, which is how the adapter's placement is observed (§10.3)
+    AutomationRegistry registry;
+    std::vector<std::string> received;
+    registry.register_command(std::string(SCREENSHOT_COMMAND), [&received](const AutomationRequest& request) {
+        received = request.arguments;
+        return AutomationResult::answered("");
+    });
+    registry.allow(std::string(SCREENSHOT_COMMAND));
+    McpRoute route;
+    route.permitted_commands = [&registry] { return registry.allowed_commands(); };
+    route.run = [&registry](std::string_view line) { return registry.dispatch(decode_request(line)); };
+    McpServer server(std::move(route));
+    // act a client names the popup and omits the optional format, which the adapter must fill (§6.3)
+    (void)server.handle_line(R"({"jsonrpc":"2.0","id":35,"method":"tools/call","params":{"name":"capture.screenshot","arguments":{"popup":"true"}}})");
+    // assert the default format filled the first slot, so the popup flag kept its place (§10.3)
+    EXPECT_EQ(received, (std::vector<std::string>{"png", "true"}));
+    // act the positional form reaches the same two slots (§10.3)
+    (void)server.handle_line(R"({"jsonrpc":"2.0","id":36,"method":"tools/call","params":{"name":"capture.screenshot","arguments":["raw","true"]}})");
+    // assert the positional form is carried as written (§10.3)
+    EXPECT_EQ(received, (std::vector<std::string>{"raw", "true"}));
 }
 
 TEST(McpServer, AnEmptyByteAnswerCarriesAnEmptyBlob) {

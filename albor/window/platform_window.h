@@ -88,6 +88,23 @@ namespace albor
             return 0.0f;
         }
 
+        // report whether a popup can present per pixel alpha, which the card margin depends on (§5.2)
+        [[nodiscard]] virtual bool popup_presents_alpha() const {
+            // a platform that has no transparent popup visual cannot show a card margin (§5.2)
+            return false;
+        }
+
+        // report whether the window server draws a popup shadow, which the card then leaves to it (§5.2)
+        [[nodiscard]] virtual bool popup_shadow_from_window_server() const {
+            // a platform that draws no window shadow leaves the cast to the card (§5.2)
+            return false;
+        }
+
+        // recompute the popup shadow from the frame the window server last presented (§5.2)
+        virtual void invalidate_popup_shadow() {
+            // a platform that draws no window shadow has nothing to recompute (§5.2)
+        }
+
         // read the appearance the system renders with, which a theme follows (§5.3, §8.4)
         [[nodiscard]] virtual SystemAppearance system_appearance() const {
             // a backend that does not query the system reports the portable default, which is a dark scheme (§5.3)

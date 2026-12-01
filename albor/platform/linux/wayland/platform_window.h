@@ -94,6 +94,9 @@ namespace albor
         // override: a wayland popup reserves the cast inset, because no compositor draws a client shadow (§5.2)
         [[nodiscard]] float popup_shadow_inset() const override;
 
+        // override: the popup buffer carries the frame alpha (§5.2)
+        [[nodiscard]] bool popup_presents_alpha() const override;
+
         // report the decoration the window ended up with, which a test asserts on (§5.3)
         [[nodiscard]] WaylandDecorationMode decoration_mode() const;
 

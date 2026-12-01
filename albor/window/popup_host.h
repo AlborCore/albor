@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "albor/core/geometry.h"
@@ -26,6 +27,13 @@ namespace albor
 
         // open a popup owned by the window that holds the anchor, with the content the builder returns (§5.1)
         [[nodiscard]] virtual WindowHandle open_popup(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed) = 0;
+
+        // open a popup that reserves at least the cast reach its card paints, which a self shadowed card asks for (§5.2)
+        [[nodiscard]] virtual WindowHandle open_popup_with_inset(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed, float content_inset) {
+            // a host that does not distinguish the request keeps the platform margin, which is the default (§5.2)
+            (void)content_inset;
+            return open_popup(anchor, anchor_rect, size, std::move(builder), background, std::move(on_closed));
+        }
 
         // hide a popup without destroying its tree, which is what an outside dismissal means (§5.1)
         virtual void close_popup(WindowHandle popup) = 0;

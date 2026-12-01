@@ -218,6 +218,12 @@ namespace albor
         // hand out the shadow the node casts, which is empty while none is set (§6.1)
         [[nodiscard]] const Shadow& drop_shadow() const;
 
+        // suppress the casts of this node and its subtree, because a window server draws them instead (§5.2)
+        void set_shadow_suppressed(bool suppressed);
+
+        // report whether the window server draws the cast this node would paint (§5.2)
+        [[nodiscard]] bool shadow_suppressed() const;
+
         // report whether the node refuses input, which a focus traversal and a hit test rely on (§8.3)
         [[nodiscard]] virtual bool disabled() const;
 
@@ -361,6 +367,9 @@ namespace albor
 
         // the shadow the node casts, which is empty while none is set (§6.1)
         Shadow m_drop_shadow;
+
+        // whether the window server draws the cast instead, which a popup sets on its root (§5.2)
+        bool m_shadow_suppressed = false;
 
         // how the node sits on the horizontal axis, which a parent reads when it arranges (§8.2)
         Align m_horizontal_align = Align::Inherit;

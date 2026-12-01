@@ -119,6 +119,11 @@ namespace albor
         return m_damage_refused.exchange(false);
     }
 
+    bool RenderExecutor::consume_stale_drop() {
+        // the flag is exchanged rather than read, so one drop asks for exactly one rebuild (§6.1)
+        return m_stale_dropped.exchange(false);
+    }
+
     void RenderExecutor::run() {
         // the loop ends only when the ui thread asked it to, so a pending frame never keeps it alive (§6.1)
         while (true) {
@@ -160,6 +165,8 @@ namespace albor
             // the drop is counted and the flush waiters released under the lock (§6.1)
             const std::lock_guard<std::mutex> lock(m_mutex);
             m_dropped++;
+            // the ui thread is told to rebuild, because the built scene cannot present at these metrics (§6.1)
+            m_stale_dropped.store(true);
             m_busy = false;
             m_condition.notify_all();
             return;

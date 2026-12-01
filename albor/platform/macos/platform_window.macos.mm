@@ -599,6 +599,9 @@ namespace albor
         // the cast inset the popup card leaves, which the placement and the dismissal both read (§5.2)
         float content_inset = 0.0f;
 
+        // how many times the window shadow was recomputed, which a test reads (§5.2)
+        std::uint64_t shadow_invalidations = 0;
+
         // the local monitor that dismisses the popup on an outside click, which is removed before the state dies (§5.1)
         id dismiss_monitor = nil;
 
@@ -1080,6 +1083,9 @@ namespace albor
             return;
         // the requested size is the content area, which is what metrics reports and layout measures (AD-27)
         [m_state->window setContentSize:NSMakeSize(static_cast<double>(size.width), static_cast<double>(size.height))];
+        // a popup that was resized remembers the new extent, because every show reapplies it (§5.1)
+        if (m_state->popup)
+            m_state->popup_size = size;
     }
 
     WindowMetrics MacosPlatformWindow::metrics() const {
@@ -1095,6 +1101,31 @@ namespace albor
             return NativeWindowHandle{};
         // the layer crosses into the framework as an opaque pointer, which no appkit type may name (§3.5, AD-05)
         return NativeWindowHandle::from_object((__bridge const void*)m_state->layer);
+    }
+
+    bool MacosPlatformWindow::popup_presents_alpha() const {
+        // a popup panel is non opaque, so its layer presents the frame alpha (§5.2)
+        return true;
+    }
+
+    bool MacosPlatformWindow::popup_shadow_from_window_server() const {
+        // appkit shadows a popup panel itself, so the card leaves the cast to the window server (§5.2)
+        return true;
+    }
+
+    void MacosPlatformWindow::invalidate_popup_shadow() {
+        // a window with no native window has no shadow to recompute (§5.2)
+        if (m_state->window == nil || !m_state->popup)
+            return;
+        // the shadow shape is read from the content the window server last presented (§5.2)
+        [m_state->window invalidateShadow];
+        // the recompute is counted, because a test proves it happens after the first frame (§5.2)
+        m_state->shadow_invalidations++;
+    }
+
+    std::uint64_t MacosPlatformWindow::shadow_invalidation_count() const {
+        // the counter reports how often the window server was asked to recompute (§5.2)
+        return m_state->shadow_invalidations;
     }
 
     NativeWindowHandle MacosPlatformWindow::native_window_handle() const {

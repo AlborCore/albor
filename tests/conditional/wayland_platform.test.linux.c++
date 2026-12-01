@@ -17,6 +17,7 @@
 #include "albor/platform/linux/wayland/native_surface.linux.h"
 #include "albor/platform/linux/wayland/platform_window.h"
 #include "albor/platform/linux/wayland/wayland_connection.linux.h"
+#include "albor/render/render-blend2d/blend2d_renderer_backend.h"
 #include "albor/ui/ui_event.h"
 #include "albor/window/platform_window.h"
 #include "albor/window/window_metrics.h"
@@ -232,6 +233,7 @@ TEST(WaylandPlatform, CreatesAPopupAgainstItsParent) {
     EXPECT_GT(popup->metrics().logical_size.width, 0.0f);
     // assert the popup presents alpha and reserves the cast inset, while the parent owns its pixels (§5.2, §6.2)
     EXPECT_TRUE(popup->metrics().translucent);
+    EXPECT_TRUE(popup->popup_presents_alpha());
     EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), POPUP_CONTENT_INSET);
     EXPECT_FALSE(parent->metrics().translucent);
     // act the popup and the parent are closed, which takes both surfaces down (§5.2)
@@ -239,6 +241,67 @@ TEST(WaylandPlatform, CreatesAPopupAgainstItsParent) {
     parent->close();
     // assert the parent is off screen after its close (§5.2)
     EXPECT_FALSE(parent->visible());
+}
+
+TEST(WaylandPlatform, AResizedPopupReopensAtTheLastExtent) {
+    // arrange a parent and a shown popup whose card the control resized (§5.1)
+    WindowOptions parent_options;
+    parent_options.title = "albor-wayland-resize-parent";
+    parent_options.size = Size{320.0f, 240.0f};
+    const std::unique_ptr<PlatformWindow> parent = PlatformWindow::create(parent_options);
+    ASSERT_NE(parent, nullptr);
+    parent->show();
+    WindowOptions popup_options;
+    popup_options.title = "albor-wayland-resize-popup";
+    popup_options.size = Size{200.0f, 160.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.native_parent = parent->native_window_handle();
+    popup_options.anchor = Rect{.x = 20.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    popup->show();
+    // act
+    popup->set_size(Size{140.0f, 100.0f});
+    popup->hide();
+    popup->show();
+    // assert the reopened popup builds its role at the requested extent (§5.1)
+    EXPECT_NEAR(popup->metrics().logical_size.width, 140.0f, 1.0f);
+    EXPECT_NEAR(popup->metrics().logical_size.height, 100.0f, 1.0f);
+    // cleanup both windows leave the compositor (§5.2)
+    popup->close();
+    parent->close();
+}
+
+TEST(WaylandPlatform, AWindowedBlend2DPopupReportsTheAlphaItPresents) {
+    // arrange a parent window and a popup, which the cpu renderer presents through its shared memory buffer (§5.2, §6.3)
+    WindowOptions parent_options;
+    parent_options.title = "albor-wayland-blend2d-parent";
+    parent_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> parent = PlatformWindow::create(parent_options);
+    ASSERT_NE(parent, nullptr);
+    parent->show();
+    WindowOptions popup_options;
+    popup_options.title = "albor-wayland-blend2d-popup";
+    popup_options.size = Size{120.0f, 80.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.native_parent = parent->native_window_handle();
+    popup_options.anchor = Rect{.x = 20.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    popup->show();
+    // act
+    albor::blend2d::Blend2DRendererBackend backend;
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(popup->native_handle(), popup->metrics());
+    // assert the cpu surface reports the grant the popup buffer carries (§5.2, §6.2)
+    ASSERT_NE(surface, nullptr);
+    EXPECT_TRUE(surface->translucent());
+    const std::unique_ptr<RenderSurface> parent_surface = backend.create_surface(parent->native_handle(), parent->metrics());
+    ASSERT_NE(parent_surface, nullptr);
+    // assert an ordinary window reports no alpha (§5.3)
+    EXPECT_FALSE(parent_surface->translucent());
+    // cleanup both surfaces leave the compositor (§5.2)
+    popup->close();
+    parent->close();
 }
 
 TEST(WaylandPlatform, MetricsFollowTheCompositorScale) {

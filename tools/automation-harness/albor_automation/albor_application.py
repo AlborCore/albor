@@ -71,9 +71,9 @@ class AlborApplication:
         # poll until a caller supplied condition holds
         wait_for(condition, timeout=timeout, poll_interval=poll_interval, timeout_message=message, observe=self._tree_text)
 
-    def screenshot(self, path: str) -> None:
-        # capture the presented frame into a file
-        Path(path).write_bytes(self._client.screenshot())
+    def screenshot(self, path: str, popup: bool = False) -> None:
+        # capture the presented frame into a file, naming the popup surface when the test asks for it
+        Path(path).write_bytes(self._client.screenshot(popup=popup))
 
     def tree_text(self) -> str:
         # read the raw tree dump for diagnostics

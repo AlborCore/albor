@@ -85,7 +85,7 @@ namespace albor
         // override: hand out the menu face (§6.1)
         [[nodiscard]] Color background() const override;
 
-        // replace the corner radius, where a negative value follows the theme (§6.2)
+        // replace the corner radius, where a negative value draws the hard edge (§6.2)
         void set_corner_radius(float radius);
 
         // override: hand out the radius the menu face draws (§6.2)
@@ -109,6 +109,9 @@ namespace albor
         // hand out the cast the menu throws, which the popup sizes its margin from (§6.2)
         [[nodiscard]] Shadow shadow() const;
 
+        // hand out how far the cast paints past the card, which the popup reserves as its margin (§5.2)
+        [[nodiscard]] float shadow_reach() const;
+
     private:
         // move the focus one visible enabled row forward or backward, wrapping at the ends (§8.3)
         void focus_relative(int direction, Event& event);
@@ -128,8 +131,11 @@ namespace albor
         // whether the author wrote the face, because an explicit value wins over the theme role (§8.4)
         bool m_background_set = false;
 
-        // the radius the menu face draws, where a negative value follows the theme (§6.2)
+        // the radius the menu face draws, where a negative value draws the hard edge (§6.2)
         float m_radius = -1.0f;
+
+        // whether the author wrote the radius, because an explicit value wins over the theme role (§6.2)
+        bool m_radius_set = false;
 
         // the cast the menu throws, which the theme replaces while no author wrote one (§6.2)
         Shadow m_shadow{};

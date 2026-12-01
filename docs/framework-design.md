@@ -232,10 +232,16 @@ queue, timers, command registry, renderer backend, text engine and window stages
   activates the parent and restores that control.
 - A `Popup` surface presents per-pixel alpha where the platform grants it (`WindowMetrics::translucent`,
   reported by `RenderSurface::translucent()`) and clears its scene transparent so the scene draws the
-  card and its cast. The platform names the cast inset a popup reserves
-  (`PlatformWindow::popup_shadow_inset`): a window server that shadows the panel itself reserves none,
-  while a composition that draws no popup shadow reserves room for the card's own cast. The card lands
-  on the anchor, the inset is an outside press for dismissal, and an ordinary window is unchanged.
+  card and its cast. The platform names the minimum cast inset a popup reserves
+  (`PlatformWindow::popup_shadow_inset`), and a card that paints a wider cast requests its reach
+  (`PopupHost::open_popup_with_inset`), so the larger margin is used. A platform whose window server
+  shadows the panel reports `popup_shadow_from_window_server()`: the root then suppresses the card's
+  own cast (`UiNode::set_shadow_suppressed`), reserves no margin, and recomputes the shadow after the
+  first presented frame (`PlatformWindow::invalidate_popup_shadow`). A platform that cannot present
+  popup alpha (`popup_presents_alpha()`) reserves no card margin, because an opaque surface would show
+  it as a plate. A composition that draws no popup shadow reserves room for the card's own cast. The
+  card lands on the anchor, the inset is an outside press for dismissal, and an ordinary window is
+  unchanged.
 - A `WindowHandle` is non-owning. Application code never holds an owning raw `Window*`.
 
 ### 5.3 Platform HAL
@@ -285,11 +291,13 @@ distinguishes presentation from refusal for stale metrics or missing retention.
 `GlyphOutline`, `Shadow`, `LayerPush`, `LayerPop`. Every backend and the software reference replay
 the same list in order; none may reorder, reinterpret a clip, or skip a non-empty command.
 
-`RenderContext` is the single drawing contract for widgets and custom nodes. It includes primitives
-for rectangles, rounded rectangles, polylines, shadows, text, layers and opacity, plus retained
-resources (`LineBatch`, `PathResource`, `PictureResource`, `ImageResource`, `MeshResource`,
-`GlyphOutline`). A new primitive must be added to the HAL, every recorder, all three native backends,
-the Blend2D reference and the parity suite in the same change.
+`RenderSurface` reports the alpha its presentation actually carries
+(`RenderSurface::translucent()`), so a surface that falls back to an opaque composite mode never
+claims a grant the compositor refused. `RenderContext` is the single drawing contract for widgets and
+custom nodes. It includes primitives for rectangles, rounded rectangles, polylines, shadows, text,
+layers and opacity, plus retained resources (`LineBatch`, `PathResource`, `PictureResource`,
+`ImageResource`, `MeshResource`, `GlyphOutline`). A new primitive must be added to the HAL, every
+recorder, all three native backends, the Blend2D reference and the parity suite in the same change.
 
 ### 6.3 Backends
 

@@ -27,6 +27,9 @@ namespace albor::dev
 
         // whether the tree is the window's own, because a hand drawn window carries none a reload could patch (§6.1)
         bool has_tree = false;
+
+        // whether the surface is a popup, which the automation host captures separately (§5.2, §10.3)
+        bool popup = false;
     };
 
     // what an extension does with the tree a window drives, which is opaque because the core names no ui type (§12.1)

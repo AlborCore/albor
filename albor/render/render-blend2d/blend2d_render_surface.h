@@ -33,6 +33,9 @@ namespace albor::blend2d
         // override: hand out the metrics the surface rasterizes at
         [[nodiscard]] const WindowMetrics& metrics() const override;
 
+        // override: report whether the raster carries the alpha a popup presents (§6.2)
+        [[nodiscard]] bool translucent() const override;
+
         // override: replace the raster extent, which a window resize requires (§6.2)
         void resize(const WindowMetrics& metrics) override;
 

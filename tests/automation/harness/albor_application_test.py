@@ -61,7 +61,7 @@ class FakeClient:
     def call_tool(self, name: str, arguments: dict | None = None) -> str:
         return "group - \nbutton ok OK\n"
 
-    def screenshot(self) -> bytes:
+    def screenshot(self, popup: bool = False) -> bytes:
         return b"png-bytes"
 
 

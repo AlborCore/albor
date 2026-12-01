@@ -52,6 +52,7 @@ Beyond control metrics, a preset decides the surfaces a form is built from:
 | surface | token | macOS | Windows (fluent) | derived |
 | --- | --- | --- | --- | --- |
 | panel / card plate | `panel_background` + `panel_border_width` | grey group plate on a white pane, no border | fluent face with its one point line | neutral plate stepped off the surface, with a hairline |
+| floating card cast | `panel_shadow` | empty — the window server shadows the panel | soft cast under the card | soft cast under the card |
 | button plate | `button_plate` | neutral face of the pane | neutral face of the surface | neutral face of the surface |
 | field well | `text_field_plate` | white or lifted well, hairline | white or lifted well, hairline | white or lifted well, outline edge |
 | scrollbar | `scrollbar_overlay`, `scrollbar_hover_extent`, `scrollbar_overlay_inset` | 7px overlay, 11px hovered | 12px gutter | 10px gutter |

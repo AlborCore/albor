@@ -90,7 +90,8 @@ previous window.
 - `semantic.*` and `input.*` read the active tree.
 - `command.*` reads the application's command registry, which is shared by the
   windows.
-- `capture.screenshot` reads the active window's last presented frame, which can
+- `capture.screenshot` reads the active window's last presented frame, or the
+  newest popup's when the request names it, which can
   be a hand-drawn window without a semantic tree.
 - A popup belongs to its owner and does not replace the active main window.
 
@@ -797,13 +798,16 @@ Shift and control together:
 
 ### capture.screenshot
 
-Reads the active window's last presented frame.
+Reads the active window's last presented frame, or the newest popup's frame when
+the request names one.
 
-- **Arguments:** `format` (optional; `png` default or `raw`).
+- **Arguments:** `format` (optional; `png` default or `raw`) and `popup` (optional;
+  `false` default or `true`). A popup capture reads the newest popup surface, so a
+  client can inspect a card's alpha and margin without capturing the owner.
 - **Answer:** `image` for `png`, `binary` for `raw`.
 - **Refused when:** the host supplied no capture source, the format is neither
-  `png` nor `raw`, no window is bound, the window has not presented a frame at its
-  current size, or the PNG encoder fails.
+  `png` nor `raw`, no window (or no popup, for `popup: true`) is bound, the window
+  has not presented a frame at its current size, or the PNG encoder fails.
 
 The capture reads the last presented frame after the render executor settles. It
 does not rebuild a frame. A mutation issued in the same transport pass is visible
@@ -813,6 +817,12 @@ PNG request:
 
 ```json
 { "jsonrpc": "2.0", "id": 31, "method": "tools/call", "params": { "name": "capture.screenshot", "arguments": {} } }
+```
+
+Popup request:
+
+```json
+{ "jsonrpc": "2.0", "id": 33, "method": "tools/call", "params": { "name": "capture.screenshot", "arguments": { "format": "png", "popup": "true" } } }
 ```
 
 PNG response:

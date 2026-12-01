@@ -87,6 +87,12 @@ namespace albor::blend2d
                 return m_metrics;
             }
 
+            // override: report whether the layer carries the alpha a popup presents (§6.2)
+            [[nodiscard]] bool translucent() const override {
+                // the layer is non opaque for a popup, so the grant is the request the metrics carry (§5.2, §6.2)
+                return m_metrics.translucent;
+            }
+
             // override: resize the layer and the raster together, which a backing scale change drives (AD-27)
             void resize(const WindowMetrics& metrics) override {
                 // metrics with no area cannot be presented, so the previous size is kept (§6.2)

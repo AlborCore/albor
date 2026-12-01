@@ -130,6 +130,9 @@ namespace albor
         // open the native transient surface a control anchors, which is how a popup leaves the owner surface (§5.1)
         [[nodiscard]] WindowHandle open_popup(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed) override;
 
+        // open a popup with the cast margin its card paints, which a self shadowed card asks for (§5.2)
+        [[nodiscard]] WindowHandle open_popup_with_inset(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed, float content_inset) override;
+
         // hide a native transient surface without dropping its tree (§5.1)
         void close_popup(WindowHandle popup) override;
 

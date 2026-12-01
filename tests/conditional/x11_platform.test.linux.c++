@@ -468,6 +468,7 @@ TEST(X11Platform, CreatesAPopupAsAnUndecoratedTransientAtItsAnchor) {
     ASSERT_NE(popup, nullptr);
     // assert the x11 popup stays opaque and reserves no cast inset until the ARGB visual lands in #290 (§5.2)
     EXPECT_FALSE(popup->metrics().translucent);
+    EXPECT_FALSE(popup->popup_presents_alpha());
     EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), 0.0f);
     X11TestListener listener;
     popup->set_listener(&listener);

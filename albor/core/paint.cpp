@@ -1,6 +1,7 @@
 #include "albor/core/paint.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace albor
 {
@@ -42,6 +43,22 @@ namespace albor
     bool Shadow::casts() const {
         // a clear colour casts nothing, and a negative blur is not a blur (§6.2)
         return color.alpha > 0.0f && blur >= 0.0f;
+    }
+
+    float Shadow::blur_reach() const {
+        // a cast that puts no ink down has no blur fringe, so it reaches nowhere (§6.2)
+        if (!casts())
+            return 0.0f;
+        // the blur paints three radii past the caster, which every backend's kernel matches (§6.2, AD-26)
+        return blur * 3.0f;
+    }
+
+    float Shadow::reach() const {
+        // a cast that puts no ink down reaches nowhere, because there is no fringe to reserve (§6.2)
+        if (!casts())
+            return 0.0f;
+        // the uniform margin is the blur fringe plus the larger offset, which a popup reserves (§5.2)
+        return std::max(std::max(std::fabs(offset.x), std::fabs(offset.y)), 0.0f) + blur_reach();
     }
 
     bool Shadow::empty() const {

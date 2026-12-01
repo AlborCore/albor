@@ -59,8 +59,8 @@ namespace albor::automation
         // tear down the transport, registry, timer, and directory in the order each borrows the next (§10.3)
         void stop();
 
-        // read the last frame the active window presented, which is the window most recently bound (§6.3, §10.3)
-        [[nodiscard]] CapturedFrame capture_frame();
+        // read the last frame the named surface presented, where the flag selects the newest popup (§6.3, §10.3)
+        [[nodiscard]] CapturedFrame capture_frame(bool popup);
 
         // hand out the tree of the active window, which the typing command focuses through (§8.3, §10.3)
         [[nodiscard]] UiNode* active_root();
