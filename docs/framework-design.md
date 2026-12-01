@@ -230,6 +230,12 @@ queue, timers, command registry, renderer backend, text engine and window stages
   dialogs, deepest first. A vetoed close leaves the subtree open.
 - Opening a dialog activates it and remembers the focused parent control by author `id`; closing it
   activates the parent and restores that control.
+- A `Popup` surface presents per-pixel alpha where the platform grants it (`WindowMetrics::translucent`,
+  reported by `RenderSurface::translucent()`) and clears its scene transparent so the scene draws the
+  card and its cast. The platform names the cast inset a popup reserves
+  (`PlatformWindow::popup_shadow_inset`): a window server that shadows the panel itself reserves none,
+  while a composition that draws no popup shadow reserves room for the card's own cast. The card lands
+  on the anchor, the inset is an outside press for dismissal, and an ordinary window is unchanged.
 - A `WindowHandle` is non-owning. Application code never holds an owning raw `Window*`.
 
 ### 5.3 Platform HAL

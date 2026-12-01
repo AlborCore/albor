@@ -73,6 +73,11 @@ namespace albor::headless
         return NativeWindowHandle{};
     }
 
+    float HeadlessPlatformWindow::popup_shadow_inset() const {
+        // a headless display draws no popup shadow, so the popup reserves the cast inset its card paints (§5.2, §6.2)
+        return POPUP_CONTENT_INSET;
+    }
+
     void HeadlessPlatformWindow::request_frame() {
         // the request is recorded rather than scheduled, because there is no display link to schedule on (§4.3, AD-18b)
         m_frame_requested = true;

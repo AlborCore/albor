@@ -26,6 +26,9 @@ namespace albor
         // the dialog conventions describe a dialog, so no other role carries a non default set (§5.1, §8.3)
         if (role != WindowRole::Dialog && dialog != DialogConventions{})
             return "dialog conventions apply to a dialog window";
+        // an inset the window cannot hold leaves no content area, which the platform would have to refuse (§5.2)
+        if (!(content_inset >= 0.0f) || content_inset * 2.0f >= size.width || content_inset * 2.0f >= size.height)
+            return "window content inset must leave a positive content area";
         // every creatable option set is valid once the rules above hold
         return nullptr;
     }

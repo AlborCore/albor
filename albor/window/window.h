@@ -72,6 +72,9 @@ namespace albor
         // hand out the native window itself, which an owned popup uses as its parent (§5.1)
         [[nodiscard]] NativeWindowHandle native_window_handle() const;
 
+        // hand out the cast inset a popup owned by this window reserves, which the platform decides (§5.2)
+        [[nodiscard]] float popup_shadow_inset() const;
+
         // read the appearance the system renders with, which the platform is the authority on (§5.3, §8.4)
         [[nodiscard]] SystemAppearance system_appearance() const;
 

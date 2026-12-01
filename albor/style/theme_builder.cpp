@@ -217,6 +217,8 @@ namespace albor
         theme.set_panel_border(ControlState::Pressed, card_line);
         theme.set_panel_border(ControlState::Disabled, Color::rgba(on_surface.red, on_surface.green, on_surface.blue, scheme == ColorScheme::Dark ? 0.06f : 0.10f));
         theme.set_panel_border(ControlState::Focused, card_line);
+        // a floating card lifts off the surface with a soft cast, which is what a popup reads as (§6.2)
+        theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.32f), Point{.x = 0.0f, .y = 2.0f}, 6.0f});
 
         // the surface is offered so an application can read it back, which a frame background needs (§6.1)
         theme.set_surface(surface);

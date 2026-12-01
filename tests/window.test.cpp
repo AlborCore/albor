@@ -309,6 +309,18 @@ TEST(WindowOptions, ANegativeSizeIsRefused) {
     EXPECT_FALSE(options.valid());
 }
 
+TEST(WindowOptions, AContentInsetThatLeavesNoContentIsRefused) {
+    // arrange a window whose cast inset covers its whole height (§5.2)
+    WindowOptions options;
+    options.size = Size{100.0f, 80.0f};
+    options.content_inset = 40.0f;
+    // act, assert the inset is refused, because no content area is left (§5.2)
+    EXPECT_FALSE(options.valid());
+    // assert a smaller inset leaves a content area, which the platform accepts (§5.2)
+    options.content_inset = 39.0f;
+    EXPECT_TRUE(options.valid());
+}
+
 TEST(WindowOptions, ValidationErrorNamesTheOffendingField) {
     // arrange
     WindowOptions options;

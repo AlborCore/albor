@@ -219,6 +219,59 @@ TEST(Win32PopupWindow, AClickOnTheAnchorIsForwardedWithoutDismissingThePopup) {
     EXPECT_TRUE(platform->visible());
 }
 
+TEST(Win32PopupWindow, AClickOnTheAnchorOverTheCastMarginIsForwardedToTheOwnerOnce) {
+    // arrange an owner and a popup whose cast margin overlaps the trigger (§5.2)
+    WindowOptions owner_options;
+    owner_options.title = "popup-anchor-inset-owner";
+    owner_options.size = Size{320.0f, 240.0f};
+    std::unique_ptr<Win32PlatformWindow> owner = Win32PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    HWND owner_window = static_cast<HWND>(const_cast<void*>(owner->native_window_handle().object()));
+    ASSERT_NE(owner_window, nullptr);
+    RecordingListener owner_listener;
+    int presses = 0;
+    owner_listener.on_event = [&presses](const Event& event) {
+        // the forwarded trigger press is counted, because a second one is the re-post loop (§5.2)
+        if (event.kind == EventKind::PointerDown)
+            presses++;
+    };
+    owner->set_listener(&owner_listener);
+    owner->show();
+    SetWindowPos(owner_window, nullptr, 100, 100, 320, 240, SWP_NOZORDER | SWP_NOACTIVATE);
+    const Rect anchor = Rect::from_origin_size(Point{20.0f, 30.0f}, Size{100.0f, 24.0f});
+    WindowOptions popup_options;
+    popup_options.role = WindowRole::Popup;
+    popup_options.title = "popup-anchor-inset";
+    popup_options.size = Size{180.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = anchor;
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(popup_options);
+    ASSERT_NE(platform, nullptr);
+    HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(popup, nullptr);
+    RecordingListener listener;
+    platform->set_listener(&listener);
+    platform->show();
+    // act a press lands on the trigger inside the margin the popup covers (§5.2)
+    const float scale = static_cast<float>(GetDpiForWindow(owner_window)) / 96.0f;
+    POINT trigger{static_cast<LONG>(std::lround(static_cast<double>(anchor.x + anchor.width * 0.5f) * scale)), static_cast<LONG>(std::lround(static_cast<double>(anchor.y + anchor.height * 0.5f) * scale))};
+    ASSERT_NE(ClientToScreen(owner_window, &trigger), 0);
+    POINT in_popup = trigger;
+    ASSERT_NE(ScreenToClient(popup, &in_popup), 0);
+    (void)SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(in_popup.x, in_popup.y));
+    MSG message{};
+    while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != 0) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+    // assert the trigger received exactly one press, because a re-post would feed the popup again (§5.2)
+    EXPECT_EQ(presses, 1);
+    // assert the popup stayed open, because the trigger owns the toggle rather than the dismissal (§5.1)
+    EXPECT_EQ(listener.closed, 0);
+    EXPECT_TRUE(platform->visible());
+}
+
 TEST(Win32PopupWindow, ADialogIsOwnedByItsParent) {
     // arrange an owner window and a dialog that names it as parent (§5.1)
     WindowOptions owner_options;
@@ -285,7 +338,8 @@ TEST(Win32PopupWindow, MovingTheOwnerMovesThePopupWithIt) {
     WindowOptions popup_options;
     popup_options.role = WindowRole::Popup;
     popup_options.title = "popup-follow";
-    popup_options.size = Size{180.0f, 80.0f};
+    popup_options.size = Size{180.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.content_inset = POPUP_CONTENT_INSET;
     popup_options.native_parent = owner->native_window_handle();
     popup_options.anchor = Rect::from_origin_size(Point{20.0f, 30.0f}, Size{100.0f, 24.0f});
     std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(popup_options);
@@ -773,4 +827,113 @@ TEST(Win32PopupWindow, TheMenuKeyArrivesAsTheMenuKey) {
     EXPECT_EQ(listener.last_event.key, Key::Menu);
     // cleanup the window hides, so a later suite starts with no stray surface (§5.3)
     platform->hide();
+}
+
+TEST(Win32PopupWindow, ThePopupCarriesTheAlphaCapableStyleAndReportsTranslucentMetrics) {
+    // arrange a popup, which presents its card over the desktop (§5.2, §6.2)
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-alpha";
+    options.size = Size{200.0f, 300.0f};
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(options);
+    ASSERT_NE(platform, nullptr);
+    HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(popup, nullptr);
+    // act
+    const DWORD popup_style = static_cast<DWORD>(GetWindowLongPtrW(popup, GWL_EXSTYLE));
+    // assert the popup drops its redirection bitmap, which is what lets the composition present alpha (§5.2)
+    EXPECT_TRUE((popup_style & WS_EX_NOREDIRECTIONBITMAP) != 0);
+    // assert the popup reports a translucent surface and reserves the cast inset (§5.2, §6.2)
+    EXPECT_TRUE(platform->metrics().translucent);
+    EXPECT_FLOAT_EQ(platform->popup_shadow_inset(), POPUP_CONTENT_INSET);
+    // arrange a normal window, which owns its pixels (§5.3)
+    WindowOptions normal_options;
+    normal_options.title = "popup-alpha-normal";
+    normal_options.size = Size{200.0f, 200.0f};
+    std::unique_ptr<Win32PlatformWindow> normal = Win32PlatformWindow::create(normal_options);
+    ASSERT_NE(normal, nullptr);
+    HWND window = static_cast<HWND>(const_cast<void*>(normal->native_window_handle().object()));
+    ASSERT_NE(window, nullptr);
+    // assert an ordinary window keeps its redirection bitmap and its opaque metrics (§5.3)
+    EXPECT_EQ(static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE)) & WS_EX_NOREDIRECTIONBITMAP, 0u);
+    EXPECT_FALSE(normal->metrics().translucent);
+}
+
+TEST(Win32PopupWindow, TheCardSitsOneInsetInsideThePopupWindow) {
+    // arrange an owner placed at a known screen point and a popup that reserves the cast inset (§5.2)
+    WindowOptions owner_options;
+    owner_options.title = "popup-inset-owner";
+    owner_options.size = Size{320.0f, 240.0f};
+    std::unique_ptr<Win32PlatformWindow> owner = Win32PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    HWND owner_window = static_cast<HWND>(const_cast<void*>(owner->native_window_handle().object()));
+    ASSERT_NE(owner_window, nullptr);
+    owner->show();
+    SetWindowPos(owner_window, nullptr, 100, 100, 320, 240, SWP_NOZORDER | SWP_NOACTIVATE);
+    const Rect anchor = Rect::from_origin_size(Point{20.0f, 30.0f}, Size{100.0f, 24.0f});
+    const float inset = POPUP_CONTENT_INSET;
+    // act create and show a popup whose window carries the card plus the cast margin (§5.2, §6.2)
+    WindowOptions popup_options;
+    popup_options.role = WindowRole::Popup;
+    popup_options.title = "popup-inset";
+    popup_options.size = Size{180.0f + inset * 2.0f, 80.0f + inset * 2.0f};
+    popup_options.content_inset = inset;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = anchor;
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(popup_options);
+    ASSERT_NE(platform, nullptr);
+    HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(popup, nullptr);
+    platform->show();
+    // assert the card hangs at the anchor while the window starts one inset above and left of it (§5.2)
+    const float scale = static_cast<float>(GetDpiForWindow(owner_window)) / 96.0f;
+    const LONG inset_pixels = static_cast<LONG>(std::lround(static_cast<double>(inset) * scale));
+    POINT anchor_screen{static_cast<LONG>(std::lround(static_cast<double>(anchor.x) * scale)), static_cast<LONG>(std::lround(static_cast<double>(anchor.y) * scale))};
+    ASSERT_NE(ClientToScreen(owner_window, &anchor_screen), 0);
+    RECT frame{};
+    ASSERT_NE(GetWindowRect(popup, &frame), 0);
+    EXPECT_EQ(frame.left, anchor_screen.x - inset_pixels);
+    EXPECT_EQ(frame.top, anchor_screen.y + static_cast<LONG>(std::lround(static_cast<double>(anchor.height) * scale)) - inset_pixels);
+    EXPECT_EQ(frame.right - frame.left, static_cast<LONG>(std::lround(static_cast<double>(popup_options.size.width) * scale)));
+}
+
+TEST(Win32PopupWindow, APressInTheCastMarginDismissesThePopup) {
+    // arrange a shown popup whose card is inset, under a listener (§5.2)
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-margin";
+    options.size = Size{200.0f, 300.0f};
+    options.content_inset = POPUP_CONTENT_INSET;
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(options);
+    ASSERT_NE(platform, nullptr);
+    RecordingListener listener;
+    platform->set_listener(&listener);
+    platform->show();
+    HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_handle().object()));
+    // act a press lands in the transparent margin, which is outside the card (§5.2)
+    (void)SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(2, 2));
+    // assert the margin press dismissed the popup, which is what an outside press means (§5.2)
+    EXPECT_EQ(listener.closed, 1);
+    EXPECT_FALSE(platform->visible());
+}
+
+TEST(Win32PopupWindow, APressInsideTheCardDoesNotDismissThePopup) {
+    // arrange a shown popup whose card is inset, under a listener (§5.2)
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-card-press";
+    options.size = Size{200.0f, 300.0f};
+    options.content_inset = POPUP_CONTENT_INSET;
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(options);
+    ASSERT_NE(platform, nullptr);
+    RecordingListener listener;
+    platform->set_listener(&listener);
+    platform->show();
+    HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_handle().object()));
+    // act a press lands on the card, which is the popup content (§5.2)
+    (void)SendMessageW(popup, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(60, 60));
+    // assert the card press reached the popup rather than dismissing it (§5.2)
+    EXPECT_EQ(listener.closed, 0);
+    EXPECT_EQ(listener.last_event.kind, EventKind::PointerDown);
+    EXPECT_TRUE(platform->visible());
 }

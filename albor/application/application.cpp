@@ -1,5 +1,6 @@
 #include "albor/application/application.h"
 
+#include "albor/layout/padding_layout.h"
 #include "albor/render/renderer_backend.h"
 #include "albor/text/text_engine.h"
 
@@ -221,11 +222,14 @@ namespace albor
         const Window* owner_window = m_windows.find(owner);
         if (owner_window == nullptr)
             return WindowHandle{};
+        // the platform names the cast inset its popups reserve, which a window server with a shadow leaves empty (§5.2)
+        const float inset = owner_window->popup_shadow_inset();
         // the popup is a borderless transient owned by the trigger window, which is the native role of §5.1
         WindowOptions options;
         options.role = WindowRole::Popup;
         options.title = "Albor Popup";
-        options.size = size;
+        options.size = Size{.width = size.width + inset * 2.0f, .height = size.height + inset * 2.0f};
+        options.content_inset = inset;
         options.visible = false;
         options.resizable = false;
         options.parent = owner;
@@ -233,8 +237,21 @@ namespace albor
         // the surface clears with the control's plate colour, because the popup owns no window background (§6.1, §8.4)
         MainWindowConfig config;
         config.background = background;
+        // the card is inset so the cast it paints stays inside the surface, which is what a floating popup reads as (§6.2)
+        RootBuilder inset_root = [builder = std::move(builder), inset](BindingEngine& engine, TextEngine& text) -> std::unique_ptr<UiNode> {
+            // a builder that produced no content leaves the popup with an empty tree (§8.1)
+            std::unique_ptr<UiNode> content = builder ? builder(engine, text) : nullptr;
+            // a popup that reserves no cast margin hands its content the whole surface (§6.2)
+            if (!content || inset <= 0.0f)
+                return content;
+            // the wrapper is what keeps the cast inside the surface and the card on the anchor (§6.2)
+            auto padded = std::make_unique<PaddingLayout>();
+            padded->set_padding(inset);
+            padded->add_child(std::move(content));
+            return padded;
+        };
         // a popup keeps its tree when the native surface dismisses itself, so the control can reopen it (§5.1)
-        const WindowHandle popup = create_window_impl(options, std::move(builder), config, std::move(on_closed), true);
+        const WindowHandle popup = create_window_impl(options, std::move(inset_root), config, std::move(on_closed), true);
         if (!popup.valid())
             return popup;
         // the owner is remembered, because a window teardown has to destroy the surfaces it anchors (§5.1)

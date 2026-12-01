@@ -45,6 +45,9 @@ namespace albor::headless
         // override: there is no native object, so the handle is empty rather than fabricated (§3.5, AD-05)
         [[nodiscard]] NativeWindowHandle native_handle() const override;
 
+        // override: a headless display draws no popup shadow, so a popup reserves the cast inset (§5.2)
+        [[nodiscard]] float popup_shadow_inset() const override;
+
         // override: record that a frame was asked for, which a test then pumps (§4.3, AD-18b)
         void request_frame() override;
 

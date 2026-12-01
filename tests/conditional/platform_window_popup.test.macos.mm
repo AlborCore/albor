@@ -996,3 +996,37 @@ TEST(MacosPopupWindow, AChordedButtonLeavesThePrimaryGestureIntact) {
     // cleanup the window leaves the screen, so a later suite starts with no stray surface (§5.3)
     platform->hide();
 }
+
+TEST(MacosPopupWindow, ThePopupReportsATranslucentSurfaceAndReservesNoCastInset) {
+    // arrange a popup, whose panel the window server shadows (§5.2, §6.2)
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-alpha";
+    options.size = albor::Size{120.0f, 90.0f};
+    std::unique_ptr<MacosPlatformWindow> popup = MacosPlatformWindow::create(options);
+    ASSERT_NE(popup, nullptr);
+    // act assert the panel presents alpha while the window server owns the shadow (§5.2, §6.2)
+    EXPECT_TRUE(popup->metrics().translucent);
+    EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), 0.0f);
+    // arrange a listener, because the resize observes the report the platform raises (§5.3)
+    RecordingListener listener;
+    popup->set_listener(&listener);
+    popup->show();
+    // act a resize reports new metrics, which must keep the alpha the panel carries (§5.3, §6.2)
+    popup->set_size(albor::Size{140.0f, 100.0f});
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    // assert the reported metrics kept the alpha, which the listener is the only observer of (§6.2)
+    EXPECT_GE(listener.resizes, 1);
+    EXPECT_TRUE(listener.resize.translucent);
+    // arrange an ordinary window, which owns its pixels (§5.3)
+    WindowOptions normal_options;
+    normal_options.title = "popup-alpha-normal";
+    normal_options.size = albor::Size{120.0f, 90.0f};
+    std::unique_ptr<MacosPlatformWindow> normal = MacosPlatformWindow::create(normal_options);
+    ASSERT_NE(normal, nullptr);
+    // assert an ordinary window reports no alpha (§5.3)
+    EXPECT_FALSE(normal->metrics().translucent);
+    // cleanup the windows leave the screen, so a later suite starts with no stray surface (§5.3)
+    popup->hide();
+    normal->hide();
+}

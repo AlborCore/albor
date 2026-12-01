@@ -230,6 +230,10 @@ TEST(WaylandPlatform, CreatesAPopupAgainstItsParent) {
     EXPECT_TRUE(popup->visible());
     EXPECT_TRUE(popup->native_handle().valid());
     EXPECT_GT(popup->metrics().logical_size.width, 0.0f);
+    // assert the popup presents alpha and reserves the cast inset, while the parent owns its pixels (§5.2, §6.2)
+    EXPECT_TRUE(popup->metrics().translucent);
+    EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), POPUP_CONTENT_INSET);
+    EXPECT_FALSE(parent->metrics().translucent);
     // act the popup and the parent are closed, which takes both surfaces down (§5.2)
     popup->close();
     parent->close();

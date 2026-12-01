@@ -137,6 +137,43 @@ TEST(AlborVulkanBackendChecks, RasterizesAnOpaqueRectangleOverTheBackground) {
     EXPECT_EQ(pixels[corner + 2u], 255u);
 }
 
+TEST(AlborVulkanBackendChecks, AnOrdinaryOffscreenSurfaceReportsNoAlpha) {
+    // arrange an offscreen surface whose metrics name no alpha (§5.3)
+    AlborRendererBackend backend;
+    if (!backend.ready())
+        GTEST_SKIP() << "no vulkan device on this host";
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    // act assert the opaque default the platform did not override (§6.2)
+    EXPECT_FALSE(surface->translucent());
+}
+
+TEST(AlborVulkanBackendChecks, ATranslucentSurfaceKeepsTheCardCornerTransparent) {
+    // arrange a translucent surface and a rounded card over a transparent clear (§5.2, §6.2)
+    AlborRendererBackend backend;
+    if (!backend.ready())
+        GTEST_SKIP() << "no vulkan device on this host";
+    WindowMetrics metrics = WindowMetrics::from_logical(Size{16.0f, 16.0f}, 1.0f);
+    metrics.translucent = true;
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    // assert an offscreen target carries the requested alpha, which the frame writes (§6.2)
+    EXPECT_TRUE(surface->translucent());
+    FrameScene scene(metrics, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    DrawCommand card = DrawCommand::rounded_rectangle(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{16.0f, 16.0f}), 6.0f, Paint{.fill = Color::rgb(0.2f, 0.3f, 0.4f)});
+    card.set_clip(Rect::from_origin_size(Point{0.0f, 0.0f}, metrics.logical_size));
+    scene.add_command(std::move(card));
+    // act
+    backend.execute_frame(*surface, scene);
+    const std::vector<std::uint8_t> pixels = surface->read_pixels();
+    // assert the rounded corner carries no alpha and the centre stays opaque (§6.2)
+    ASSERT_EQ(pixels.size(), 16u * 16u * 4u);
+    EXPECT_EQ(pixels[3], 0u);
+    const std::size_t centre = (8u * 16u + 8u) * 4u;
+    EXPECT_EQ(pixels[centre + 3u], 255u);
+}
+
 TEST(AlborVulkanBackendChecks, ReadsBackInCanonicalRgbaOrder) {
     // arrange a red background, which names red in the first byte only when the channels are canonical
     AlborRendererBackend backend;

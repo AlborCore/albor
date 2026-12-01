@@ -119,6 +119,8 @@ namespace albor
             theme.set_panel_radius(6.0f);
             // a native card separates through its plate and its whitespace, so it strokes no border (§8.4)
             theme.set_panel_border_width(0.0f);
+            // the window server draws a panel shadow on this platform, so the card casts none of its own (§6.2)
+            theme.set_panel_shadow(Shadow{});
             // a native scrollbar is a seven point overlay thumb, which widens while the pointer is on it (§6.1)
             theme.set_scrollbar_extent(7.0f);
             theme.set_scrollbar_overlay(true);
@@ -1011,6 +1013,11 @@ namespace albor
     void Theme::set_panel_border_width(float value) {
         // the width is one value because a panel strokes evenly on every side (§8.4)
         m_metrics.panel_border_width = value;
+    }
+
+    void Theme::set_panel_shadow(Shadow shadow) {
+        // the cast is one value because a floating card throws one shadow (§6.2)
+        m_metrics.panel_shadow = shadow;
     }
 
     void Theme::set_combo_box_item_height(float value) {

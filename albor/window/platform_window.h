@@ -82,6 +82,12 @@ namespace albor
         // hand out the native window itself, which an owned popup uses as its parent (§5.1)
         [[nodiscard]] virtual NativeWindowHandle native_window_handle() const { return NativeWindowHandle{}; }
 
+        // hand out the cast inset a popup this window owns reserves, which the window server does not draw (§5.2)
+        [[nodiscard]] virtual float popup_shadow_inset() const {
+            // a platform whose window server draws the popup shadow reserves no inset (§5.2)
+            return 0.0f;
+        }
+
         // read the appearance the system renders with, which a theme follows (§5.3, §8.4)
         [[nodiscard]] virtual SystemAppearance system_appearance() const {
             // a backend that does not query the system reports the portable default, which is a dark scheme (§5.3)

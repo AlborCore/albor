@@ -109,6 +109,9 @@ namespace albor::x11
         // the trigger rectangle a popup is placed against, in the owner's logical units (§5.1)
         Rect anchor{};
 
+        // the cast inset the popup card leaves, which the placement and the outside press both read (§5.2)
+        float content_inset = 0.0f;
+
         // whether the popup holds the pointer grab it dismisses an outside press with (§5.1)
         bool grabbed = false;
 
@@ -336,12 +339,14 @@ namespace albor::x11
             const int screen_height = static_cast<int>(state->connection->screen()->height_in_pixels);
             const int width = static_cast<int>(state->metrics.pixel_size.width);
             const int height = static_cast<int>(state->metrics.pixel_size.height);
+            // the card starts one inset inside the window, so the card hangs at the anchor (§5.2)
+            const int inset = static_cast<int>(std::round(state->content_inset * scale));
             // the popup hangs under the trigger's bottom edge, which leaves the current selection visible (§5.1)
-            int x = reply->dst_x + static_cast<int>(std::round(state->anchor.x * scale));
-            int y = reply->dst_y + static_cast<int>(std::round((state->anchor.y + state->anchor.height) * scale));
+            int x = reply->dst_x + static_cast<int>(std::round(state->anchor.x * scale)) - inset;
+            int y = reply->dst_y + static_cast<int>(std::round((state->anchor.y + state->anchor.height) * scale)) - inset;
             // a popup that would run past the screen bottom flips above the trigger, like the wayland positioner (§5.1)
             if (y + height > screen_height)
-                y = reply->dst_y + static_cast<int>(std::round(state->anchor.y * scale)) - height;
+                y = reply->dst_y + static_cast<int>(std::round(state->anchor.y * scale)) - height + inset;
             // a popup that would run past the screen edge slides back onto it, which keeps it reachable (§5.1)
             if (x + width > screen_width)
                 x = screen_width - width;
@@ -381,11 +386,13 @@ namespace albor::x11
         [[nodiscard]] bool outside_popup(X11WindowState* state, std::int16_t x, std::int16_t y) {
             const auto width = static_cast<std::int16_t>(state->metrics.pixel_size.width);
             const auto height = static_cast<std::int16_t>(state->metrics.pixel_size.height);
+            // a popup that reserves a cast margin is tested against its card, which the pointer query reports (§5.2)
+            const bool card_test = state->content_inset > 0.0f;
             // a point beyond the window is outside it, which the server reports without clamping (§5.1)
-            if (x < 0 || y < 0 || x > width || y > height)
+            if (!card_test && (x < 0 || y < 0 || x > width || y > height))
                 return true;
             // a point away from the edge is inside, because the server only clamps a press that left the window (§5.1)
-            if (x < width - 1 && y < height - 1)
+            if (!card_test && x < width - 1 && y < height - 1)
                 return false;
             // the popup is a child of the root, so its geometry names the origin the pointer is compared against (§5.1)
             const xcb_get_geometry_cookie_t geometry_cookie = xcb_get_geometry(state->connection->connection(), state->window);
@@ -402,7 +409,10 @@ namespace albor::x11
                 std::free(geometry);
                 return false;
             }
-            const bool outside = pointer->root_x < geometry->x || pointer->root_y < geometry->y || pointer->root_x >= geometry->x + geometry->width || pointer->root_y >= geometry->y + geometry->height;
+            // the inset is logical, so the scale turns it into the pixels the pointer is reported in (§5.3)
+            const int inset = static_cast<int>(std::round(state->content_inset * (state->scale_factor > 0.0f ? state->scale_factor : 1.0f)));
+            // the card is the window without its cast margin, which is the area the popup content covers (§6.2)
+            const bool outside = pointer->root_x < geometry->x + inset || pointer->root_y < geometry->y + inset || pointer->root_x >= geometry->x + geometry->width - inset || pointer->root_y >= geometry->y + geometry->height - inset;
             std::free(pointer);
             std::free(geometry);
             return outside;
@@ -565,6 +575,8 @@ namespace albor::x11
             state->parent = static_cast<xcb_window_t>(reinterpret_cast<std::uintptr_t>(const_cast<void*>(options.native_parent.object())));
         // the trigger rectangle the popup hangs under is kept, which a taskbar move re-applies (§5.1)
         state->anchor = options.anchor;
+        // the cast inset is what places the card and tells an outside press from a content one (§5.2, §6.2)
+        state->content_inset = options.content_inset;
         state->window = xcb_generate_id(connection->connection());
         const std::uint32_t event_mask = XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW | XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_PROPERTY_CHANGE;
         // a popup is override redirect, which keeps every window manager from decorating or placing it (§5.1)

@@ -215,6 +215,9 @@ namespace albor
         // how wide a panel strokes its border, where zero draws no border (§8.4)
         float panel_border_width = 1.0f;
 
+        // the cast a floating card throws, where a clear colour leaves the shadow to the window server (§6.2, §8.4)
+        Shadow panel_shadow{};
+
         // the height one combo box row takes in its popup (§8.2)
         float combo_box_item_height = 28.0f;
 
@@ -692,6 +695,9 @@ namespace albor
 
         // replace how wide a panel strokes its border (§8.4)
         void set_panel_border_width(float value);
+
+        // replace the cast a floating card throws, where an empty shadow leaves it to the window server (§6.2)
+        void set_panel_shadow(Shadow shadow);
 
         // replace the height one combo box row takes in its popup (§8.2)
         void set_combo_box_item_height(float value);

@@ -1082,7 +1082,8 @@ TEST(MainWindow, ANativelyDismissedPopupReopensWithNoHover) {
     ASSERT_NE(stage, nullptr);
     ASSERT_NE(hovered, nullptr);
     // act hover the popup's button, which a dismissal must not leave painted (§8.3)
-    albor::Event move{.kind = albor::EventKind::PointerMove, .position = albor::Point{5.0f, 5.0f}};
+    const albor::Rect button_bounds = hovered->bounds();
+    albor::Event move{.kind = albor::EventKind::PointerMove, .position = albor::Point{button_bounds.x + button_bounds.width * 0.5f, button_bounds.y + button_bounds.height * 0.5f}};
     stage->deliver(move);
     ASSERT_TRUE(hovered->hovered());
     // act dismiss the surface natively, which is the path a compositor and the system take (§5.1, §5.2)
@@ -1629,12 +1630,13 @@ TEST(MainWindow, ANativePopupOpensOverItsOwnerAndReopens) {
     const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{240.0f, 120.0f}, [](albor::BindingEngine&, albor::TextEngine&) { return std::make_unique<albor::ColumnLayout>(); }, albor::Color::rgb(0.1f, 0.1f, 0.1f), [&dismissals] { dismissals++; });
     ASSERT_TRUE(popup.valid());
     ASSERT_NE(application.window(popup), nullptr);
-    // assert the surface is a popup over the owner, sized and anchored as the control asked (§5.1)
+    // assert the surface is a popup over the owner, sized for the card plus its cast inset (§5.1, §6.2)
     EXPECT_EQ(application.window(popup)->options().role, albor::WindowRole::Popup);
     EXPECT_EQ(application.window(popup)->options().parent, handle);
     EXPECT_EQ(application.window(popup)->options().native_parent, application.window(handle)->native_window_handle());
-    EXPECT_FLOAT_EQ(application.window(popup)->options().size.width, 240.0f);
-    EXPECT_FLOAT_EQ(application.window(popup)->options().size.height, 120.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.width, 240.0f + albor::POPUP_CONTENT_INSET * 2.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.height, 120.0f + albor::POPUP_CONTENT_INSET * 2.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().content_inset, albor::POPUP_CONTENT_INSET);
     EXPECT_FLOAT_EQ(application.window(popup)->options().anchor.x, 10.0f);
     EXPECT_FLOAT_EQ(application.window(popup)->options().anchor.y, 20.0f);
     EXPECT_TRUE(application.window(popup)->visible());
@@ -1658,6 +1660,32 @@ TEST(MainWindow, ANativePopupOpensOverItsOwnerAndReopens) {
     EXPECT_EQ(application.window(popup), nullptr);
     EXPECT_TRUE(application.destroy_window(handle));
     EXPECT_EQ(application.window_count(), 0u);
+}
+
+TEST(MainWindow, APopupContentIsInsetByTheCastMargin) {
+    // arrange a popup opened over a window, whose content the card margin insets (§5.2, §6.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{240.0f, 120.0f}, [](albor::BindingEngine&, albor::TextEngine&) { return std::make_unique<albor::ColumnLayout>(); }, albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {});
+    ASSERT_TRUE(popup.valid());
+    // act the frame arranges the popup tree, which is what places the card inside the surface (§8.2)
+    application.pump();
+    albor::UiNode* wrapper = application.root(popup);
+    ASSERT_NE(wrapper, nullptr);
+    ASSERT_EQ(wrapper->children().size(), 1u);
+    // assert the wrapper fills the window while the card sits one inset inside it (§6.2)
+    EXPECT_FLOAT_EQ(wrapper->bounds().width, 240.0f + albor::POPUP_CONTENT_INSET * 2.0f);
+    EXPECT_FLOAT_EQ(wrapper->bounds().height, 120.0f + albor::POPUP_CONTENT_INSET * 2.0f);
+    const albor::Rect card = wrapper->children().front()->bounds();
+    EXPECT_FLOAT_EQ(card.x, albor::POPUP_CONTENT_INSET);
+    EXPECT_FLOAT_EQ(card.y, albor::POPUP_CONTENT_INSET);
+    EXPECT_FLOAT_EQ(card.width, 240.0f);
+    EXPECT_FLOAT_EQ(card.height, 120.0f);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
 }
 
 TEST(MainWindow, DestroyingAWindowDestroysThePopupsItOwns) {

@@ -9689,6 +9689,104 @@ TEST(MenuChecks, ASeparatorIsAbsentFromTheSemanticTree) {
     EXPECT_EQ(tree.count_role(SemanticRole::None), 0U);
 }
 
+TEST(MenuChecks, ACardTakesItsRadiusBorderAndCastFromTheTheme) {
+    // arrange a themed menu whose panel tokens name a distinct card (§6.2, §8.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_radius(9.0f);
+    theme.set_panel_border_width(2.0f);
+    theme.set_panel_border(Color::rgb(0.4f, 0.5f, 0.6f));
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    // act assert every card token resolves from the theme, which is the panel contract (§6.2, §8.4)
+    EXPECT_FLOAT_EQ(menu.corner_radius(), 9.0f);
+    EXPECT_FLOAT_EQ(menu.border_width(), 2.0f);
+    EXPECT_EQ(menu.border_color(), Color::rgb(0.4f, 0.5f, 0.6f));
+    EXPECT_EQ(menu.shadow(), (Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f}));
+}
+
+TEST(MenuChecks, AnAuthoredCardWinsOverTheTheme) {
+    // arrange a themed menu whose author names a radius, a border and a cast (§8.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_radius(9.0f);
+    theme.set_panel_border_width(2.0f);
+    theme.set_panel_border(Color::rgb(0.4f, 0.5f, 0.6f));
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    // act the author writes each token, which outranks the theme role (§8.4)
+    menu.set_corner_radius(2.0f);
+    menu.set_border_width(1.0f);
+    menu.set_border_color(Color::rgb(0.1f, 0.2f, 0.3f));
+    menu.set_shadow(Shadow{});
+    // assert the authored tokens win, which is what an explicit write means (§8.4)
+    EXPECT_FLOAT_EQ(menu.corner_radius(), 2.0f);
+    EXPECT_FLOAT_EQ(menu.border_width(), 1.0f);
+    EXPECT_EQ(menu.border_color(), Color::rgb(0.1f, 0.2f, 0.3f));
+    EXPECT_FALSE(menu.shadow().casts());
+}
+
+TEST(MenuChecks, TheCardPaintsItsCastUnderThePlate) {
+    // arrange a themed menu with a visible cast, arranged on a surface (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_background(Color::rgb(0.2f, 0.3f, 0.4f));
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert the cast is recorded before the plate, so it sits behind the card (§6.2)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_GE(scene->commands().size(), 2U);
+    EXPECT_EQ(scene->commands()[0].kind(), DrawCommandKind::Shadow);
+    EXPECT_EQ(scene->commands()[1].kind(), DrawCommandKind::RoundedRect);
+    EXPECT_EQ(scene->commands()[1].paint().fill, Color::rgb(0.2f, 0.3f, 0.4f));
+    // assert the damage covers the cast, because it paints outside the card (§6.1)
+    const Rect visual = menu.visual_bounds();
+    EXPECT_LT(visual.x, menu.bounds().x);
+    EXPECT_GT(visual.width, menu.bounds().width);
+}
+
+TEST(MenuChecks, AnAuthoredDropShadowPaintsTheCast) {
+    // arrange a menu whose author names the generic shadow property, which `.ui` emits (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.set_drop_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert the authored cast is the one painted, before the plate (§6.2)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_GE(scene->commands().size(), 2U);
+    EXPECT_EQ(scene->commands()[0].kind(), DrawCommandKind::Shadow);
+    EXPECT_EQ(scene->commands()[1].kind(), DrawCommandKind::RoundedRect);
+}
+
+TEST(MenuChecks, AHiddenMenuReportsNoVisualBounds) {
+    // arrange a menu with a cast, which is hidden after it was arranged (§6.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    // act
+    menu.set_visible(false);
+    // assert a hidden menu paints nothing, so its cast is not damage either (§6.1)
+    EXPECT_TRUE(menu.visual_bounds().empty());
+}
+
 TEST(SemanticWalkChecks, AContainerWithoutAProviderWalksItsSubtree) {
     // arrange a panel whose only child is a plain layout holding a button, which is how a composed page is built (§10.1)
     BindingEngine engine;

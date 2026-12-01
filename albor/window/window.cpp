@@ -126,6 +126,14 @@ namespace albor
         return m_platform->native_window_handle();
     }
 
+    float Window::popup_shadow_inset() const {
+        // a window without a native window reserves no cast margin, because nothing will draw one (§5.2)
+        if (!m_platform)
+            return 0.0f;
+        // the platform is the authority on whether its popups need an app drawn cast (§5.2)
+        return m_platform->popup_shadow_inset();
+    }
+
     SystemAppearance Window::system_appearance() const {
         // a window without a native window has no system to ask, so it reports the portable default (§5.3)
         if (!m_platform)

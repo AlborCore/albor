@@ -69,6 +69,9 @@ namespace albor
         // the logical extent the popup presents, which every placement scales into the frame (§5.1)
         Size popup_size{};
 
+        // the cast inset the popup card leaves, which the placement and the outside press both read (§5.2)
+        float content_inset = 0.0f;
+
         // the caret rect the framework pushed, which the candidate window is placed by (§8.3)
         Rect text_anchor;
 
@@ -128,7 +131,7 @@ namespace albor
         }
 
         // the metrics a window reports, which the platform is the authority for (§5.3, AD-27)
-        WindowMetrics metrics_of(HWND window) {
+        WindowMetrics metrics_of(HWND window, bool translucent) {
             // the client rect is the drawable area, which is what the options and the layout size (§5.3)
             RECT client{};
             // a window that cannot be measured has no metrics to report, which the invalid default carries (§5.3)
@@ -138,7 +141,10 @@ namespace albor
             const float scale = scale_of(window);
             // the client size arrives in physical pixels, while the layout measures logical ones (AD-27)
             const Size pixel{static_cast<float>(client.right - client.left), static_cast<float>(client.bottom - client.top)};
-            return WindowMetrics::from_logical(Size{pixel.width / scale, pixel.height / scale}, scale);
+            WindowMetrics metrics = WindowMetrics::from_logical(Size{pixel.width / scale, pixel.height / scale}, scale);
+            // a popup presents per pixel alpha, which the swap chain and the scene clear both follow (§5.2, §6.2)
+            metrics.translucent = translucent;
+            return metrics;
         }
 
         // the portable key each virtual key names, where an unmapped key carries none (§8.3)
@@ -266,7 +272,7 @@ namespace albor
         DWORD ex_style_for(const WindowOptions& options) {
             // a popup floats above the ordinary windows and never takes the foreground of its own show (§5.1)
             if (options.role == WindowRole::Popup)
-                return WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE;
+                return WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_NOREDIRECTIONBITMAP;
             return 0;
         }
 
@@ -280,7 +286,7 @@ namespace albor
         }
 
         // place a popup under its owner's anchor and keep it inside the monitor work area (§5.1)
-        void position_popup(HWND popup, HWND owner, Rect anchor, Size size);
+        void position_popup(HWND popup, HWND owner, Rect anchor, Size size, float content_inset);
 
         // reposition every shown popup an owner anchors, because a moved owner must not leave its list behind (§5.1)
         void reposition_owned_popups(HWND owner);
@@ -294,6 +300,25 @@ namespace albor
             RECT frame{};
             GetWindowRect(window, &frame);
             return PtInRect(&frame, point) == FALSE;
+        }
+
+        // report whether a client point falls outside the card a popup inset leaves, which is an outside press (§5.2)
+        bool point_is_outside_card(const Win32WindowState* state, HWND window, int x, int y) {
+            // a popup that reserves no cast margin is tested against its whole frame (§5.2)
+            if (state == nullptr || state->content_inset <= 0.0f)
+                return point_is_outside(window, x, y);
+            // the point is opened up to the screen space the card is measured in (§5.1)
+            POINT point{x, y};
+            ClientToScreen(window, &point);
+            // the frame is the window the card sits inside, which the client rect already bounds (§5.1)
+            RECT frame{};
+            GetWindowRect(window, &frame);
+            // the inset is logical, so the owner dpi turns it into the frame the point is tested against (§5.3, AD-27)
+            const float scale = static_cast<float>(GetDpiForWindow(window)) / 96.0f;
+            const LONG inset = static_cast<LONG>(std::lround(static_cast<double>(state->content_inset) * scale));
+            // the card is the frame without the cast margin, which is what the popup content covers (§6.2)
+            RECT card{frame.left + inset, frame.top + inset, frame.right - inset, frame.bottom - inset};
+            return PtInRect(&card, point) == FALSE;
         }
 
         // report whether a screen point lands on the trigger an owned popup hangs from (§5.1)
@@ -377,7 +402,7 @@ namespace albor
             // only a shown popup anchored to this owner follows it, because a hidden surface is placed on show (§5.1)
             for (const std::weak_ptr<Win32WindowState>& weak : popups) {
                 if (std::shared_ptr<Win32WindowState> locked = weak.lock(); locked && locked->popup && locked->visible && locked->owner == owner)
-                    position_popup(locked->window, owner, locked->anchor, locked->popup_size);
+                    position_popup(locked->window, owner, locked->anchor, locked->popup_size, locked->content_inset);
             }
         }
 
@@ -411,14 +436,18 @@ namespace albor
 
         // forward a click on the trigger instead of dismissing, so the trigger can toggle its own surface (§5.1)
         bool forward_anchor_press(Win32WindowState* state, HWND popup, const POINT& screen, UINT code, WPARAM wparam) {
-            // only a shown popup with a matching anchor takes this path (§5.1)
-            if (!state->popup || !state->visible || !point_in_anchor(state, screen))
+            // only a shown popup with an owner and a matching anchor takes this path (§5.1)
+            if (!state->popup || !state->visible || state->owner == nullptr || !point_in_anchor(state, screen))
                 return false;
             // the capture is released first, because the owner must receive the forwarded press (§5.1)
             if (GetCapture() == popup)
                 ReleaseCapture();
-            // the press is posted to the trigger, which is the control that owns the open list (§5.1)
-            forward_press(screen, code, wparam);
+            // the owner holds the trigger, so the press is posted there rather than to the popup it covers (§5.1)
+            POINT owner_point = screen;
+            if (!ScreenToClient(state->owner, &owner_point))
+                return true;
+            // the translated point is what the owner's hit test reads, because the original was popup space (§5.1)
+            (void)PostMessageW(state->owner, code, wparam, MAKELPARAM(owner_point.x, owner_point.y));
             return true;
         }
 
@@ -622,7 +651,7 @@ namespace albor
                 if (wparam == SIZE_MINIMIZED)
                     return 0;
                 // the framework receives the metrics the platform now reports (§5.3)
-                state->listener->on_platform_resize(metrics_of(window));
+                state->listener->on_platform_resize(metrics_of(window, state->popup));
                 return 0;
             }
             case WM_DPICHANGED: {
@@ -631,7 +660,7 @@ namespace albor
                 // the window is moved and resized in one call, because two of them would flash a frame (AD-27)
                 SetWindowPos(window, nullptr, suggested->left, suggested->top, suggested->right - suggested->left, suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
                 // the scale change is a metrics change, because the pixel size moved with it (AD-27)
-                state->listener->on_platform_resize(metrics_of(window));
+                state->listener->on_platform_resize(metrics_of(window, state->popup));
                 return 0;
             }
             case WM_CLOSE: {
@@ -650,7 +679,7 @@ namespace albor
             case WM_LBUTTONDBLCLK:
             case WM_LBUTTONDOWN: {
                 // a press a shown popup receives dismisses it, which the click outside the frame is (§5.1)
-                if (state->popup && state->visible && point_is_outside(window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
+                if (state->popup && state->visible && point_is_outside_card(state, window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
                     // the screen point is opened before the dismissal, which may tear the window down (§5.1)
                     POINT screen{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
                     ClientToScreen(window, &screen);
@@ -682,7 +711,7 @@ namespace albor
             case WM_MBUTTONDOWN:
             case WM_RBUTTONDOWN: {
                 // the other buttons dismiss through the same monitor, which is the outside click of §5.1
-                if (state->popup && state->visible && point_is_outside(window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
+                if (state->popup && state->visible && point_is_outside_card(state, window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
                     // the screen point is opened before the dismissal, which may tear the window down (§5.1)
                     POINT screen{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
                     ClientToScreen(window, &screen);
@@ -752,7 +781,7 @@ namespace albor
             case WM_XBUTTONDBLCLK:
             case WM_XBUTTONDOWN: {
                 // the extra buttons dismiss through the same monitor, which is the outside click of §5.1
-                if (state->popup && state->visible && point_is_outside(window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
+                if (state->popup && state->visible && point_is_outside_card(state, window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
                     // the screen point is opened before the dismissal, which may tear the window down (§5.1)
                     POINT screen{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
                     ClientToScreen(window, &screen);
@@ -1001,12 +1030,14 @@ namespace albor
     namespace
     {
         // place a popup under its owner's anchor and keep it inside the monitor work area (§5.1)
-        void position_popup(HWND popup, HWND owner, Rect anchor_rect, Size size) {
+        void position_popup(HWND popup, HWND owner, Rect anchor_rect, Size size, float content_inset) {
             // an owner that is gone cannot place a child, so the cascade position stands (§5.1)
             if (owner == nullptr)
                 return;
             // the owner dpi turns the logical anchor and popup extent into the physical frame (§5.3, AD-27)
             const float scale = static_cast<float>(GetDpiForWindow(owner)) / 96.0f;
+            // the card starts one inset inside the window, so the card hangs at the anchor (§5.2)
+            const int inset = static_cast<int>(std::lround(static_cast<double>(content_inset) * scale));
             // the anchor is a client point, which the screen conversion needs before the popup is placed (§5.1)
             POINT anchor{static_cast<LONG>(std::lround(static_cast<double>(anchor_rect.x) * scale)), static_cast<LONG>(std::lround(static_cast<double>(anchor_rect.y) * scale))};
             // a failed conversion keeps the cascade position, which is a refused placement (§5.1)
@@ -1021,11 +1052,11 @@ namespace albor
             if (!GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &monitor))
                 return;
             // the popup hangs below the anchor first, which is the conventional dropdown position (§5.1)
-            int x = static_cast<int>(anchor.x);
-            int y = static_cast<int>(anchor.y) + static_cast<int>(std::lround(static_cast<double>(anchor_rect.height) * scale));
+            int x = static_cast<int>(anchor.x) - inset;
+            int y = static_cast<int>(anchor.y) + static_cast<int>(std::lround(static_cast<double>(anchor_rect.height) * scale)) - inset;
             // the popup flips above the anchor when the work area has no room below (§5.1)
             if (y + height > monitor.rcWork.bottom)
-                y = static_cast<int>(anchor.y) - height;
+                y = static_cast<int>(anchor.y) - height + inset;
             // the popup is clamped into the work area, so a trigger at an edge still shows the list (§5.1)
             x = std::clamp(x, static_cast<int>(monitor.rcWork.left), std::max(static_cast<int>(monitor.rcWork.left), static_cast<int>(monitor.rcWork.right) - width));
             y = std::clamp(y, static_cast<int>(monitor.rcWork.top), std::max(static_cast<int>(monitor.rcWork.top), static_cast<int>(monitor.rcWork.bottom) - height));
@@ -1063,6 +1094,8 @@ namespace albor
             state->anchor = options.anchor;
             // the popup extent is logical too, because every placement scales it by the owner dpi (§5.3, AD-27)
             state->popup_size = options.size;
+            // the cast inset is what places the card and tells an outside press from a content one (§5.2, §6.2)
+            state->content_inset = options.content_inset;
         }
         // a popup joins the registered set, which the deactivation message is forwarded across (§5.1, §8.4)
         if (state->popup)
@@ -1085,7 +1118,7 @@ namespace albor
             apply_icons(state.get(), options.icon);
         // a popup with an owner is placed under the anchor before it is ever shown (§5.1)
         if (state->popup && owner != nullptr)
-            position_popup(window, owner, state->anchor, state->popup_size);
+            position_popup(window, owner, state->anchor, state->popup_size, state->content_inset);
         // the framework shows the window itself, because the registry binds the listener before it appears (§5.3)
         return std::unique_ptr<Win32PlatformWindow>(new Win32PlatformWindow(std::move(state)));
     }
@@ -1121,7 +1154,7 @@ namespace albor
         // a popup is non activating, which is what the appkit show also avoids (§5.1)
         if (m_state->popup) {
             // the owner may have moved since the last show, so the anchor is placed again (§5.1)
-            position_popup(m_state->window, m_state->owner, m_state->anchor, m_state->popup_size);
+            position_popup(m_state->window, m_state->owner, m_state->anchor, m_state->popup_size, m_state->content_inset);
             ShowWindow(m_state->window, SW_SHOWNOACTIVATE);
             // the owner state tells whether this show lands inside the press that opened the popup (§5.1)
             bool owner_pressed = false;
@@ -1192,7 +1225,7 @@ namespace albor
         // a window that was destroyed has no metrics to report (§5.3)
         if (m_state->window == nullptr)
             return WindowMetrics{};
-        return metrics_of(m_state->window);
+        return metrics_of(m_state->window, m_state->popup);
     }
 
     NativeWindowHandle Win32PlatformWindow::native_window_handle() const {
@@ -1201,6 +1234,11 @@ namespace albor
             return NativeWindowHandle{};
         // the hwnd crosses as an opaque pointer, which no public header names (§3.5, AD-05)
         return NativeWindowHandle::from_object(reinterpret_cast<const void*>(m_state->window));
+    }
+
+    float Win32PlatformWindow::popup_shadow_inset() const {
+        // the composition draws the popup alpha but no shadow, so the card reserves room for its cast (§5.2, §6.2)
+        return POPUP_CONTENT_INSET;
     }
 
     NativeWindowHandle Win32PlatformWindow::native_handle() const {

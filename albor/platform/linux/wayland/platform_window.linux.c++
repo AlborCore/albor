@@ -147,6 +147,9 @@ namespace albor
         // the anchor rect a popup is placed against, which a dismissal rebuilds the positioner with (§5.1)
         Rect popup_anchor;
 
+        // the cast inset the popup card leaves, which the positioner offset and the press test read (§5.2)
+        float content_inset = 0.0f;
+
         // the decoration the compositor draws, which is null where no manager exists or a popup runs (§5.1, §5.3)
         zxdg_toplevel_decoration_v1* decoration = nullptr;
 
@@ -415,7 +418,9 @@ namespace albor
                 wl_surface_set_buffer_scale(state->surface, buffer_scale_of(state));
             }
             // the metrics are rebuilt at the new scale, which is what a scale change changes (AD-27)
-            const WindowMetrics metrics = WindowMetrics::from_logical(state->metrics.logical_size, effective_scale);
+            WindowMetrics metrics = WindowMetrics::from_logical(state->metrics.logical_size, effective_scale);
+            // a popup presents over the desktop, while an ordinary window owns its pixels (§5.2, §6.2)
+            metrics.translucent = state->popup_role;
             // the scale and the buffer scale already moved, so an unchanged pixel size raises nothing (§9.1, AD-27)
             if (metrics == state->metrics)
                 return;
@@ -440,7 +445,9 @@ namespace albor
             // a configure that names no size keeps the size the client asked for, which the request carries (§5.3)
             const Size logical = width > 0 && height > 0 ? Size{static_cast<float>(width), static_cast<float>(height)} : state->requested_size;
             // the metrics are rebuilt from the logical size and the scale, which is what the framework reads (§9.1, AD-27)
-            const WindowMetrics metrics = WindowMetrics::from_logical(logical, state->scale_factor);
+            WindowMetrics metrics = WindowMetrics::from_logical(logical, state->scale_factor);
+            // a popup presents over the desktop, while an ordinary window owns its pixels (§5.2, §6.2)
+            metrics.translucent = state->popup_role;
             // an unchanged configure raises nothing, which is what the comparison guards (§9.1)
             if (metrics == state->metrics)
                 return;
@@ -1222,6 +1229,18 @@ namespace albor
             // a button that arrived on another surface is not this window's (§8.3)
             if (!state->pointer_on_surface)
                 return;
+            // a press in the popup's transparent margin is an outside press, which dismisses it (§5.2)
+            if (state->popup_role && button_state == KEY_STATE_PRESSED && state->content_inset > 0.0f) {
+                // the card is the surface without its cast margin, which the pointer position is compared against (§6.2)
+                const float inset = state->content_inset;
+                const float width = state->metrics.logical_size.width;
+                const float height = state->metrics.logical_size.height;
+                // a point in the margin belongs to no row, so it dismisses rather than reaching the tree (§5.2)
+                if (state->pointer_position.x < inset || state->pointer_position.y < inset || state->pointer_position.x >= width - inset || state->pointer_position.y >= height - inset) {
+                    dismiss_popup(state.get());
+                    return;
+                }
+            }
             // the serial is remembered, which a popup grab is answered with (§5.1)
             state->last_input_serial = serial;
             // the connection shares the serial with the clipboard and the activation request (§3.5, §5.1)
@@ -1708,7 +1727,7 @@ namespace albor
             const int popup_width = std::max(1, static_cast<int>(state->requested_size.width));
             const int popup_height = std::max(1, static_cast<int>(state->requested_size.height));
             // the anchor rect places the popup against the parent, which an empty anchor replaces with a point (§5.1)
-            const Rect anchor = state->popup_anchor.width > 0.0f && state->popup_anchor.height > 0.0f ? state->popup_anchor : Rect{.x = 0.0f, .y = 0.0f, .width = 1.0f, .height = 1.0f};
+            const Rect anchor = state->popup_anchor.width > 0.0f && state->popup_anchor.height > 0.0f ? state->popup_anchor : Rect{.x = state->popup_anchor.x, .y = state->popup_anchor.y, .width = 1.0f, .height = 1.0f};
             // the size and the anchor rect are the two facts the positioner needs to place the surface (§5.1)
             xdg_positioner_set_size(state->positioner, popup_width, popup_height);
             xdg_positioner_set_anchor_rect(state->positioner, static_cast<std::int32_t>(anchor.x), static_cast<std::int32_t>(anchor.y), std::max(1, static_cast<int>(anchor.width)), std::max(1, static_cast<int>(anchor.height)));
@@ -1716,6 +1735,9 @@ namespace albor
             xdg_positioner_set_anchor(state->positioner, XDG_POSITIONER_ANCHOR_BOTTOM_LEFT);
             xdg_positioner_set_gravity(state->positioner, XDG_POSITIONER_GRAVITY_BOTTOM_RIGHT);
             xdg_positioner_set_constraint_adjustment(state->positioner, XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_SLIDE_X | XDG_POSITIONER_CONSTRAINT_ADJUSTMENT_FLIP_Y);
+            // the card sits one inset inside the surface, so the positioner shifts the surface by the cast margin (§5.2)
+            const int inset = static_cast<int>(std::lround(state->content_inset));
+            xdg_positioner_set_offset(state->positioner, -inset, -inset);
             // the popup role attaches to the parent shell surface the positioner names (§5.1)
             state->popup = xdg_surface_get_popup(state->shell_surface, role_shell_surface(state->parent), state->positioner);
             // a popup the compositor refused leaves the positioner destroyed here, which the caller does not own (§5.1)
@@ -1873,6 +1895,8 @@ namespace albor
                 }
                 state->parent = parent;
                 state->popup_anchor = options.anchor;
+                // the cast inset is what places the card and tells an outside press from a content one (§5.2, §6.2)
+                state->content_inset = options.content_inset;
                 // the popup role is created on the shell surface, which a dismissal later rebuilds (§5.1)
                 if (!create_popup_role(state.get())) {
                     destroy_native(state.get());
@@ -1981,6 +2005,8 @@ namespace albor
         // a compositor that proposed no size leaves the requested one, which the metrics carry now (§5.3)
         if (!state->metrics.valid())
             state->metrics = WindowMetrics::from_logical(state->requested_size, state->scale_factor);
+        // a popup presents over the desktop, while an ordinary window owns its pixels (§5.2, §6.2)
+        state->metrics.translucent = state->popup_role;
         // the pointer is taken where the seat announced one, which the capabilities name (§8.3)
         if (connection->seat() != nullptr && (connection->seat_capabilities() & WL_SEAT_CAPABILITY_POINTER) != 0) {
             // the pointer version is the seat's, which caps the release request and the events (§8.3)
@@ -2218,6 +2244,11 @@ namespace albor
     NativeWindowHandle WaylandPlatformWindow::native_window_handle() const {
         // the parent state crosses into the framework as an opaque pointer, which a popup casts back (§5.1)
         return NativeWindowHandle::from_object(m_state.get());
+    }
+
+    float WaylandPlatformWindow::popup_shadow_inset() const {
+        // no compositor draws a client shadow, so the card reserves room for the cast it paints (§5.2, §6.2)
+        return POPUP_CONTENT_INSET;
     }
 
     SystemAppearance WaylandPlatformWindow::system_appearance() const {

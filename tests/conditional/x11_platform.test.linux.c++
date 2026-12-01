@@ -466,6 +466,9 @@ TEST(X11Platform, CreatesAPopupAsAnUndecoratedTransientAtItsAnchor) {
     popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
     const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
     ASSERT_NE(popup, nullptr);
+    // assert the x11 popup stays opaque and reserves no cast inset until the ARGB visual lands in #290 (§5.2)
+    EXPECT_FALSE(popup->metrics().translucent);
+    EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), 0.0f);
     X11TestListener listener;
     popup->set_listener(&listener);
     const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());

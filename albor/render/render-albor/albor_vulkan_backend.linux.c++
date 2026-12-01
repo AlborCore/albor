@@ -869,6 +869,7 @@ namespace albor::render
             [[nodiscard]] const WindowMetrics& metrics() const override;
             void resize(const WindowMetrics& metrics) override;
             [[nodiscard]] bool retains_target() const override;
+            [[nodiscard]] bool translucent() const override;
             bool set_damage_region(const std::optional<Rect>& damage) override;
             RenderContext& begin_frame() override;
             void end_frame() override;
@@ -1001,6 +1002,9 @@ namespace albor::render
 
             // the surface the window presents through, which a null handle leaves empty (§6.3)
             VkSurfaceKHR m_surface = VK_NULL_HANDLE;
+
+            // whether the swapchain took a composite mode that carries alpha, which a popup card relies on (§5.2)
+            bool m_translucent = false;
 
             // the swapchain the window presents through (§5.3, §6.3)
             VkSwapchainKHR m_swapchain = VK_NULL_HANDLE;
@@ -1737,7 +1741,7 @@ namespace albor::render
 
         bool AlborRenderSurface::begin_slot(FrameSlot& slot) {
             DeviceState& state = device_state();
-            // the frame this slot submitted two frames ago is waited, which keeps the gpu one frame ahead of the cpu (§6.3)
+            // the frame this slot submitted two frames ago is waited, which keeps the gpu one frame ahead (§6.3)
             if (slot.submitted) {
                 const VkResult waited = vkWaitForFences(state.device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
                 if (waited != VK_SUCCESS) {
@@ -1948,15 +1952,13 @@ namespace albor::render
             std::uint32_t image_count = capabilities.minImageCount + 1u;
             if (capabilities.maxImageCount > 0 && image_count > capabilities.maxImageCount)
                 image_count = capabilities.maxImageCount;
-            // the composite alpha is opaque where the surface supports it, which the window owns its pixels (§6.3)
-            VkCompositeAlphaFlagBitsKHR composite = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
-            const VkCompositeAlphaFlagBitsKHR composites[] = {VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR};
-            for (VkCompositeAlphaFlagBitsKHR candidate : composites) {
-                if ((capabilities.supportedCompositeAlpha & static_cast<VkCompositeAlphaFlagsKHR>(candidate)) != 0) {
-                    composite = candidate;
-                    break;
-                }
-            }
+            // a translucent popup hands its frame alpha to the compositor, while an ordinary one keeps it (§5.2, §6.3)
+            VkCompositeAlphaFlagBitsKHR composite = extent.translucent ? VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR : VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            // a surface that refuses the requested mode falls back to opaque, which the surface reports (§6.3)
+            if ((capabilities.supportedCompositeAlpha & static_cast<VkCompositeAlphaFlagsKHR>(composite)) == 0)
+                composite = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+            // the mode the swapchain took is what the surface reports, so an opaque fallback never claims alpha (§6.2)
+            const bool translucent = composite != VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
             VkSwapchainCreateInfoKHR description{};
             description.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
             description.surface = m_surface;
@@ -1998,6 +2000,8 @@ namespace albor::render
             m_swapchain_format = chosen.format;
             m_swapchain_blittable = chosen_blittable;
             m_swapchain_extent = swapchain_extent;
+            // the mode is published with the swapchain it belongs to, so a refused recreate keeps it (§6.2)
+            m_translucent = translucent;
             return true;
         }
 
@@ -2050,6 +2054,11 @@ namespace albor::render
         bool AlborRenderSurface::retains_target() const {
             // the private target keeps its pixels between frames, which is what a partial frame loads (§6.1, §6.3)
             return true;
+        }
+
+        bool AlborRenderSurface::translucent() const {
+            // an offscreen target carries the requested alpha, while a window reports the mode its swapchain took (§6.2)
+            return m_surface != VK_NULL_HANDLE ? m_translucent : m_metrics.translucent;
         }
 
         bool AlborRenderSurface::set_damage_region(const std::optional<Rect>& damage) {
@@ -2153,7 +2162,7 @@ namespace albor::render
                 // a frame the present left unsubmitted still finishes its target, which a read back waits on (§6.3)
                 if (!presented && !slot.submitted && slot.command != VK_NULL_HANDLE) {
                     if (!submit_slot(slot, VK_NULL_HANDLE, 0, VK_NULL_HANDLE)) {
-                        // the frame never reached the queue, so its dropped textures wait for the next submit (§6.3, AD-06)
+                        // the frame never reached the queue, so its textures wait for the next submit (§6.3, AD-06)
                         for (Image& image : slot.retired_images) {
                             // the image moves back to the pending list, which the next submitted frame retires (AD-06)
                             m_pending_retired_images.push_back(std::move(image));

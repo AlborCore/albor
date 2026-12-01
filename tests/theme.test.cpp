@@ -670,4 +670,13 @@ namespace albor
         EXPECT_FLOAT_EQ(theme.metrics().tab_row_inset, 0.0f);
         EXPECT_FLOAT_EQ(theme.metrics().tab_row_radius, 0.0f);
     }
+
+    TEST(Theme, TheMacosPresetLeavesTheCardCastToTheWindowServer) {
+        // arrange the two native presets, which are the platforms that differ on a popup shadow (§8.4)
+        const Theme macos = Theme::macos(Accents{}, ColorScheme::Light);
+        const Theme fluent = Theme::fluent(Accents{}, ColorScheme::Light);
+        // act assert the window server shadows the macos panel while the fluent card casts its own (§6.2)
+        EXPECT_FALSE(macos.metrics().panel_shadow.casts());
+        EXPECT_TRUE(fluent.metrics().panel_shadow.casts());
+    }
 } // namespace albor

@@ -596,6 +596,9 @@ namespace albor
         // the logical size the popup presents, which the platform scales into its frame (§5.1)
         Size popup_size{};
 
+        // the cast inset the popup card leaves, which the placement and the dismissal both read (§5.2)
+        float content_inset = 0.0f;
+
         // the local monitor that dismisses the popup on an outside click, which is removed before the state dies (§5.1)
         id dismiss_monitor = nil;
 
@@ -670,7 +673,7 @@ namespace albor
                 [[NSApplication sharedApplication] setApplicationIconImage:icon];
         }
 
-        WindowMetrics metrics_of(NSWindow* window) {
+        WindowMetrics metrics_of(NSWindow* window, bool translucent) {
             // the window a resize arrived on is measured, and one with no content view has no area to report (§5.3)
             NSView* content = window.contentView;
             if (content == nil)
@@ -679,11 +682,14 @@ namespace albor
             const NSRect bounds = content.bounds;
             // the backing scale factor is what separates the logical size from the pixel size (AD-27)
             const CGFloat scale = window.backingScaleFactor;
-            return WindowMetrics::from_logical(Size{static_cast<float>(bounds.size.width), static_cast<float>(bounds.size.height)}, static_cast<float>(scale));
+            WindowMetrics metrics = WindowMetrics::from_logical(Size{static_cast<float>(bounds.size.width), static_cast<float>(bounds.size.height)}, static_cast<float>(scale));
+            // a popup presents over a clear panel, which is the alpha its layer and scene carry (§5.2, §6.2)
+            metrics.translucent = translucent;
+            return metrics;
         }
 
         // place a popup under its owner's anchor and keep it on the owner's screen (§5.1)
-        void position_popup(NSWindow* popup, NSWindow* owner, Rect anchor, Size size) {
+        void position_popup(NSWindow* popup, NSWindow* owner, Rect anchor, Size size, float content_inset) {
             // a popup without a parent keeps the cascade position, because there is no anchor to follow (§5.1)
             if (owner == nil || owner.contentView == nil)
                 return;
@@ -700,11 +706,13 @@ namespace albor
             // the popup hangs below the anchor first, which is the conventional dropdown position (§5.1)
             const CGFloat width = static_cast<CGFloat>(size.width);
             const CGFloat height = static_cast<CGFloat>(size.height);
-            CGFloat x = anchor_screen.origin.x;
-            CGFloat y = anchor_screen.origin.y - height;
+            // the card starts one inset inside the panel, so the card hangs at the anchor (§5.2)
+            const CGFloat inset = static_cast<CGFloat>(content_inset);
+            CGFloat x = anchor_screen.origin.x - inset;
+            CGFloat y = anchor_screen.origin.y - height + inset;
             // a popup that would leave the work area flips above the anchor (§5.1)
             if (y < work.origin.y)
-                y = anchor_screen.origin.y + anchor_screen.size.height;
+                y = anchor_screen.origin.y + anchor_screen.size.height - inset;
             // the popup is clamped into the work area, so a trigger at an edge still shows the list (§5.1)
             x = std::clamp(x, work.origin.x, std::max(work.origin.x, work.origin.x + work.size.width - width));
             y = std::clamp(y, work.origin.y, std::max(work.origin.y, work.origin.y + work.size.height - height));
@@ -731,6 +739,21 @@ namespace albor
             const CGFloat top = content.bounds.size.height - static_cast<CGFloat>(anchor.y) - static_cast<CGFloat>(anchor.height);
             // the anchor test is the same half open rectangle the control uses for a hit (§8.3)
             return point.x >= static_cast<CGFloat>(anchor.x) && point.x < static_cast<CGFloat>(anchor.x + anchor.width) && point.y >= top && point.y < top + static_cast<CGFloat>(anchor.height);
+        }
+
+        // report whether a press inside the popup landed on its card rather than the transparent cast margin (§5.2)
+        bool card_contains(const std::shared_ptr<MacosWindowState>& state, NSEvent* event) {
+            // a window without a content view has no card to compare against (§5.2)
+            if (state->window == nil || state->window.contentView == nil)
+                return false;
+            // the point is read in the window content space, where the card rect lives (§5.2)
+            const NSPoint point = [state->window.contentView convertPoint:event.locationInWindow fromView:nil];
+            const NSRect bounds = state->window.contentView.bounds;
+            // the inset is logical, which is the unit the content view measures in (§5.3)
+            const CGFloat inset = static_cast<CGFloat>(state->content_inset);
+            // the card is the content bounds without the cast margin, which is what the popup content covers (§6.2)
+            const NSRect card = NSMakeRect(bounds.origin.x + inset, bounds.origin.y + inset, bounds.size.width - inset * 2.0, bounds.size.height - inset * 2.0);
+            return NSPointInRect(point, card);
         }
 
         // the dismissal a popup shares between its outside click monitor and its deactivation observer (§5.1, §8.4)
@@ -829,7 +852,7 @@ namespace albor
                                                    if (state->listener == nullptr)
                                                        return;
                                                    // the framework receives the metrics the platform now reports (§9.1)
-                                                   state->listener->on_platform_resize(metrics_of(state->window));
+                                                   state->listener->on_platform_resize(metrics_of(state->window, state->popup));
                                                  }];
         // a backing scale change is a metrics change as well, because the pixel size moves with it (AD-27)
         state->backing_observer = [center addObserverForName:NSWindowDidChangeBackingPropertiesNotification
@@ -840,7 +863,7 @@ namespace albor
                                                     if (state->listener == nullptr)
                                                         return;
                                                     // the framework receives the metrics the platform now reports (§9.1)
-                                                    state->listener->on_platform_resize(metrics_of(state->window));
+                                                    state->listener->on_platform_resize(metrics_of(state->window, state->popup));
                                                   }];
         // a key status change ends the drag the lost window can never release, so the focus loss is raised (§5.1, §8.3)
         state->focus_observer = [center addObserverForName:NSWindowDidResignKeyNotification
@@ -874,16 +897,24 @@ namespace albor
             state->anchor = options.anchor;
             // the logical popup extent is kept, because the frame is set on every show (§5.1)
             state->popup_size = options.size;
+            // the cast inset is what places the card and tells an outside press from a content one (§5.2, §6.2)
+            state->content_inset = options.content_inset;
         }
         // a popup dismisses on a click outside its bounds, which is the outside dismissal of §5.1
         if (popup) {
             // the handler dismisses on a press that reached a window other than the popup (§5.1)
             NSEvent* (^dismiss)(NSEvent*) = ^NSEvent*(NSEvent* event) {
-              // a click that reached the popup itself is not an outside click, so it passes through (§5.1)
-              if (event.window != state->window && !anchor_contains(state->owner, state->anchor, event))
-                  dismiss_popup(state);
-              // the click is returned, so it still reaches whatever the user actually clicked (§5.1)
-              return event;
+              // a press inside the popup card belongs to the popup, which handles it (§5.1)
+              if (event.window == state->window && card_contains(state, event))
+                  return event;
+              // a press on the trigger belongs to the control, which toggles the popup itself (§5.1)
+              if (anchor_contains(state->owner, state->anchor, event))
+                  return event;
+              // a press in the popup's transparent margin is an outside press, which the popup consumes (§5.2)
+              const bool on_popup = event.window == state->window;
+              dismiss_popup(state);
+              // the click is returned for another window, so it still reaches whatever the user actually clicked (§5.1)
+              return on_popup ? nil : event;
             };
             // the monitor watches the press events, so a release or a drag never dismisses the popup (§5.1)
             state->dismiss_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown) handler:dismiss];
@@ -985,7 +1016,7 @@ namespace albor
         // a popup is non activating, so it is ordered front without taking key (§5.1)
         if (m_state->popup) {
             // the surface follows its owner's anchor on every show, because the owner may have moved (§5.1)
-            position_popup(m_state->window, m_state->owner, m_state->anchor, m_state->popup_size);
+            position_popup(m_state->window, m_state->owner, m_state->anchor, m_state->popup_size, m_state->content_inset);
             [m_state->window orderFront:nil];
         }
         else {
@@ -1055,7 +1086,7 @@ namespace albor
         // a window with no native window has no metrics to report (§5.3)
         if (m_state->window == nil)
             return WindowMetrics{};
-        return metrics_of(m_state->window);
+        return metrics_of(m_state->window, m_state->popup);
     }
 
     NativeWindowHandle MacosPlatformWindow::native_handle() const {

@@ -91,6 +91,9 @@ namespace albor
         // override: hand out the parent window state a popup attaches to (§5.1)
         [[nodiscard]] NativeWindowHandle native_window_handle() const override;
 
+        // override: a wayland popup reserves the cast inset, because no compositor draws a client shadow (§5.2)
+        [[nodiscard]] float popup_shadow_inset() const override;
+
         // report the decoration the window ended up with, which a test asserts on (§5.3)
         [[nodiscard]] WaylandDecorationMode decoration_mode() const;
 
