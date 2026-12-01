@@ -937,3 +937,41 @@ TEST(Win32PopupWindow, APressInsideTheCardDoesNotDismissThePopup) {
     EXPECT_EQ(listener.last_event.kind, EventKind::PointerDown);
     EXPECT_TRUE(platform->visible());
 }
+
+TEST(Win32PopupWindow, APopupNearTheWorkAreaBottomFlipsAboveTheAnchor) {
+    // arrange an owner near the work area bottom, which leaves no room below the trigger (§5.1)
+    WindowOptions owner_options;
+    owner_options.title = "popup-flip-owner";
+    owner_options.size = Size{320.0f, 200.0f};
+    std::unique_ptr<Win32PlatformWindow> owner = Win32PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    HWND owner_window = static_cast<HWND>(const_cast<void*>(owner->native_window_handle().object()));
+    ASSERT_NE(owner_window, nullptr);
+    owner->show();
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof monitor;
+    ASSERT_NE(GetMonitorInfoW(MonitorFromWindow(owner_window, MONITOR_DEFAULTTONEAREST), &monitor), 0);
+    SetWindowPos(owner_window, nullptr, monitor.rcWork.left + 100, monitor.rcWork.bottom - 220, 320, 200, SWP_NOZORDER | SWP_NOACTIVATE);
+    const Rect anchor = Rect::from_origin_size(Point{20.0f, 150.0f}, Size{100.0f, 24.0f});
+    WindowOptions popup_options;
+    popup_options.role = WindowRole::Popup;
+    popup_options.title = "popup-flip";
+    popup_options.size = Size{180.0f + POPUP_CONTENT_INSET * 2.0f, 220.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = anchor;
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(popup_options);
+    ASSERT_NE(platform, nullptr);
+    HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(popup, nullptr);
+    platform->show();
+    // act assert the popup flipped above the trigger, which the work area bottom forced (§5.1)
+    const float scale = static_cast<float>(GetDpiForWindow(owner_window)) / 96.0f;
+    POINT anchor_screen{static_cast<LONG>(std::lround(static_cast<double>(anchor.x) * scale)), static_cast<LONG>(std::lround(static_cast<double>(anchor.y) * scale))};
+    ASSERT_NE(ClientToScreen(owner_window, &anchor_screen), 0);
+    RECT frame{};
+    ASSERT_NE(GetWindowRect(popup, &frame), 0);
+    const LONG height = static_cast<LONG>(std::lround(static_cast<double>(popup_options.size.height) * scale));
+    const LONG inset = static_cast<LONG>(std::lround(static_cast<double>(POPUP_CONTENT_INSET) * scale));
+    EXPECT_EQ(frame.top, anchor_screen.y - height + inset);
+}

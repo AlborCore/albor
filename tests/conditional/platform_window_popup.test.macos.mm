@@ -1038,3 +1038,33 @@ TEST(MacosPopupWindow, ThePopupReportsATranslucentSurfaceAndReservesNoCastInset)
     popup->hide();
     normal->hide();
 }
+
+TEST(MacosPopupWindow, APopupNearTheVisibleFrameBottomFlipsAboveTheAnchor) {
+    // arrange an owner near the bottom of the visible frame, which leaves no room below the trigger (§5.1)
+    WindowOptions owner_options;
+    owner_options.title = "albor-popup-flip-owner";
+    owner_options.size = albor::Size{320.0f, 200.0f};
+    std::unique_ptr<MacosPlatformWindow> owner = MacosPlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    owner->show();
+    NSWindow* owner_window = (__bridge NSWindow*)owner->native_window_handle().object();
+    ASSERT_NE(owner_window, nil);
+    const NSRect work = NSScreen.mainScreen.visibleFrame;
+    [owner_window setFrameOrigin:NSMakePoint(work.origin.x + 100.0, work.origin.y + 40.0)];
+    WindowOptions popup_options;
+    popup_options.role = WindowRole::Popup;
+    popup_options.title = "albor-popup-flip";
+    popup_options.size = albor::Size{180.0f, 220.0f};
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect::from_origin_size(Point{20.0f, 150.0f}, Size{100.0f, 24.0f});
+    std::unique_ptr<MacosPlatformWindow> popup = MacosPlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    popup->show();
+    NSWindow* popup_window = (__bridge NSWindow*)popup->native_window_handle().object();
+    ASSERT_NE(popup_window, nil);
+    // act assert the panel flipped above the trigger, which the visible frame bottom forced (§5.1)
+    EXPECT_GE(popup_window.frame.origin.y, owner_window.frame.origin.y + 40.0);
+    // cleanup the windows leave the screen, so a later suite starts with no stray surface (§5.3)
+    popup->hide();
+    owner->hide();
+}

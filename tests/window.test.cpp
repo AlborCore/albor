@@ -839,6 +839,13 @@ TEST(Window, AWindowWithANativeWindowIsAlive) {
     EXPECT_TRUE(window.alive());
 }
 
+TEST(Window, ANativeWindowThatDrawsItsOwnShadowReservesNoPopupInset) {
+    // arrange a window whose platform keeps the default inset (§5.2)
+    Window window(WindowHandle::from_id(1u), WindowOptions{}, std::make_unique<TestPlatformWindow>());
+    // act assert the default is no inset, which a window server with a shadow leaves (§5.2)
+    EXPECT_FLOAT_EQ(window.popup_shadow_inset(), 0.0f);
+}
+
 TEST(Window, AWindowWithoutANativeWindowIsNotAlive) {
     // arrange, act
     Window window(WindowHandle::from_id(1u), WindowOptions{}, nullptr);

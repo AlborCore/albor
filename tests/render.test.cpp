@@ -499,6 +499,13 @@ namespace
     };
 } // namespace
 
+TEST(RenderSurface, ASurfaceWithoutAnOverridePresentsNoAlpha) {
+    // arrange a surface double that keeps the default grant (§6.2)
+    TestRenderSurface surface;
+    // act assert the base reports opaque, which is what a surface that owns its pixels does (§6.2)
+    EXPECT_FALSE(surface.translucent());
+}
+
 TEST(FontHandle, ADefaultHandleNamesNoFont) {
     // arrange, act
     const FontHandle handle;
