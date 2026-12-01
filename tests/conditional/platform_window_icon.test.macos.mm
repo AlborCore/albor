@@ -93,3 +93,29 @@ TEST(MacosWindowIcon, AWindowWithoutAnIconLeavesTheApplicationImageAlone) {
     ASSERT_NE(second, nullptr);
     EXPECT_EQ([NSApplication sharedApplication].applicationIconImage, before);
 }
+
+TEST(MacosWindowIcon, AnEmptyIconSetLeavesTheApplicationImageAlone) {
+    // arrange an application icon installed by a normal window (§5.1)
+    ResourceFactory factory;
+    const std::vector<std::uint8_t> pixels(16u * 16u * 4u, 0);
+    const std::shared_ptr<const ImageResource> image = factory.create_image(16, 16, ImageFormat::RGBA8, pixels);
+    ASSERT_NE(image, nullptr);
+    const std::shared_ptr<const IconSet> icons = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{image});
+    WindowOptions with_icon;
+    with_icon.title = "icon-before-empty-set";
+    with_icon.size = albor::Size{200.0f, 200.0f};
+    with_icon.icon = icons;
+    const std::unique_ptr<MacosPlatformWindow> first = MacosPlatformWindow::create(with_icon);
+    ASSERT_NE(first, nullptr);
+    NSImage* before = [NSApplication sharedApplication].applicationIconImage;
+    ASSERT_NE(before, nil);
+    // act a window names an empty set, which carries no image (§5.1)
+    WindowOptions empty;
+    empty.title = "icon-empty-set";
+    empty.size = albor::Size{200.0f, 200.0f};
+    empty.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{});
+    const std::unique_ptr<MacosPlatformWindow> second = MacosPlatformWindow::create(empty);
+    // assert
+    ASSERT_NE(second, nullptr);
+    EXPECT_EQ([NSApplication sharedApplication].applicationIconImage, before);
+}

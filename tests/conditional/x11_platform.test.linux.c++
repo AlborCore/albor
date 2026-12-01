@@ -172,6 +172,8 @@ TEST(X11Platform, AWindowWithoutAnIdentityOrIconSetsNoProperties) {
     WindowOptions options;
     options.title = "albor-x11-default-identity";
     options.size = Size{120.0f, 80.0f};
+    // an empty set is no icon, which writes no property (§5.1)
+    options.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{});
     // act
     const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
     // assert

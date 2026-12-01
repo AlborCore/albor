@@ -170,3 +170,134 @@ TEST(IconEmbedChecks, TheCliRefusesAMissingIcon) {
     EXPECT_FALSE(std::filesystem::exists(directory / "generated" / "albor_embedded_icons.cpp"));
     std::filesystem::remove_all(directory, ignored);
 }
+
+TEST(IconEmbedChecks, AnApplicationIdWithAControlByteIsRefused) {
+    // arrange a valid icon under an identity that carries a newline (§5.3)
+    constexpr std::uint8_t PNG_2X2[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xB6, 0x0D, 0x24, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xDF, 0xE0, 0xD0, 0xC0, 0x00, 0x02, 0x5C, 0x22, 0x72, 0xFF, 0x81, 0x80, 0x11, 0x00, 0x33, 0x44, 0x06, 0x79, 0x51, 0x43, 0x97, 0x6C, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    };
+    IconAssetSet set;
+    set.application_id = "org.albor.tests\nicons";
+    set.icons.push_back(IconAsset{.size = 2, .bytes = std::vector<std::uint8_t>(PNG_2X2, PNG_2X2 + sizeof PNG_2X2)});
+    // act
+    compiler::DiagnosticList diagnostics;
+    validate_icon_assets(set, diagnostics);
+    // assert
+    ASSERT_EQ(diagnostics.count(), 1u);
+    EXPECT_EQ(diagnostics.diagnostics().front().code, "E0902");
+}
+
+TEST(IconEmbedChecks, AnEmptyIconIsRefused) {
+    // arrange a declared size that carries no bytes (§5.1)
+    IconAssetSet set;
+    set.application_id = "org.albor.tests.icons";
+    set.icons.push_back(IconAsset{.size = 2, .bytes = {}});
+    // act
+    compiler::DiagnosticList diagnostics;
+    validate_icon_assets(set, diagnostics);
+    // assert
+    ASSERT_EQ(diagnostics.count(), 1u);
+    EXPECT_EQ(diagnostics.diagnostics().front().code, "E0907");
+}
+
+TEST(IconEmbedChecks, ASignatureWithoutAHeaderHasNoExtent) {
+    // arrange the eight signature bytes alone, which no png header follows (§6.4)
+    constexpr std::uint8_t SIGNATURE[] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    const std::vector<std::uint8_t> signature(SIGNATURE, SIGNATURE + sizeof SIGNATURE);
+    // act
+    const bool png = is_png(signature);
+    const std::optional<IconExtent> extent = png_extent(signature);
+    // assert
+    EXPECT_TRUE(png);
+    EXPECT_FALSE(extent.has_value());
+}
+
+TEST(IconEmbedChecks, AnIconWithASignatureButNoHeaderIsRefused) {
+    // arrange a declared icon whose bytes stop after the signature (§6.4)
+    constexpr std::uint8_t SIGNATURE[] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    IconAssetSet set;
+    set.application_id = "org.albor.tests.icons";
+    set.icons.push_back(IconAsset{.size = 2, .bytes = std::vector<std::uint8_t>(SIGNATURE, SIGNATURE + sizeof SIGNATURE)});
+    // act
+    compiler::DiagnosticList diagnostics;
+    validate_icon_assets(set, diagnostics);
+    // assert
+    ASSERT_EQ(diagnostics.count(), 1u);
+    EXPECT_EQ(diagnostics.diagnostics().front().code, "E0908");
+}
+
+TEST(IconEmbedChecks, EmitRefusesASetWithoutAnIdentityOrBytes) {
+    // arrange a set with no icons, one with no identity, and one with an empty icon (§5.1)
+    IconAssetSet no_icons;
+    no_icons.application_id = "org.albor.tests.icons";
+    IconAssetSet no_identity;
+    no_identity.icons.push_back(IconAsset{.size = 2, .bytes = {0x01}});
+    IconAssetSet no_bytes;
+    no_bytes.application_id = "org.albor.tests.icons";
+    no_bytes.icons.push_back(IconAsset{.size = 2, .bytes = {}});
+    // act
+    const std::vector<compiler::GeneratedFile> empty_set = emit_icon_assets(no_icons);
+    const std::vector<compiler::GeneratedFile> empty_identity = emit_icon_assets(no_identity);
+    const std::vector<compiler::GeneratedFile> empty_bytes = emit_icon_assets(no_bytes);
+    // assert
+    EXPECT_TRUE(empty_set.empty());
+    EXPECT_TRUE(empty_identity.empty());
+    EXPECT_TRUE(empty_bytes.empty());
+}
+
+TEST(IconEmbedChecks, TheCliRefusesMissingValuesUnknownFlagsAndNoIcon) {
+    // arrange the argument tails a broken build can pass (§5.1)
+    const std::vector<std::string_view> nothing;
+    const std::vector<std::string_view> output_only = {"--output"};
+    const std::vector<std::string_view> identity_only = {"--application-id"};
+    const std::vector<std::string_view> icon_without_file = {"--icon", "16"};
+    const std::vector<std::string_view> unknown = {"--unknown"};
+    const std::vector<std::string_view> no_icon = {"--output", "out", "--application-id", "org.albor.tests.icons"};
+    // act, assert
+    EXPECT_EQ(run_icon_embed(nothing), 2);
+    EXPECT_EQ(run_icon_embed(output_only), 2);
+    EXPECT_EQ(run_icon_embed(identity_only), 2);
+    EXPECT_EQ(run_icon_embed(icon_without_file), 2);
+    EXPECT_EQ(run_icon_embed(unknown), 2);
+    EXPECT_EQ(run_icon_embed(no_icon), 2);
+}
+
+TEST(IconEmbedChecks, TheCliRefusesANonNumericIconSize) {
+    // arrange a size a build script cannot have written as a number (§5.1)
+    const std::vector<std::string_view> arguments = {"--output", "out", "--application-id", "org.albor.tests.icons", "--icon", "wide", "missing.png"};
+    // act
+    const int result = run_icon_embed(arguments);
+    // assert the parse stops before the missing file is read (§5.1)
+    EXPECT_EQ(result, 2);
+}
+
+TEST(IconEmbedChecks, TheCliRefusesAnOutputThatIsAFile) {
+    // arrange a valid icon and an output path whose parent is already a file (§14.2)
+    constexpr std::uint8_t PNG_2X2[] = {
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x72, 0xB6, 0x0D, 0x24, 0x00, 0x00, 0x00, 0x16, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xDF, 0xE0, 0xD0, 0xC0, 0x00, 0x02, 0x5C, 0x22, 0x72, 0xFF, 0x81, 0x80, 0x11, 0x00, 0x33, 0x44, 0x06, 0x79, 0x51, 0x43, 0x97, 0x6C, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    };
+    const std::filesystem::path directory = std::filesystem::temp_directory_path() / "albor-icon-embed-cli-output-file";
+    std::error_code ignored;
+    std::filesystem::remove_all(directory, ignored);
+    std::filesystem::create_directories(directory);
+    const std::filesystem::path source = directory / "app-2.png";
+    {
+        std::ofstream file(source, std::ios::binary);
+        file.write(reinterpret_cast<const char*>(PNG_2X2), sizeof PNG_2X2);
+    }
+    const std::filesystem::path blocked = directory / "blocked";
+    {
+        std::ofstream file(blocked);
+        file << "not a directory";
+    }
+    const std::filesystem::path output = blocked / "generated";
+    const std::string output_text = output.string();
+    const std::string id_text = "org.albor.tests.icons";
+    const std::string file_text = source.string();
+    const std::vector<std::string_view> arguments = {"--output", output_text, "--application-id", id_text, "--icon", "2", file_text};
+    // act
+    const int result = run_icon_embed(arguments);
+    // assert the directory failure stops the run (§14.2)
+    EXPECT_EQ(result, 1);
+    std::filesystem::remove_all(directory, ignored);
+}

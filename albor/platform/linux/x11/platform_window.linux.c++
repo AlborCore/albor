@@ -213,9 +213,6 @@ namespace albor::x11
             std::vector<std::uint32_t> data;
             // every size the application supplied joins the array, because the manager picks one (§5.1)
             for (const std::shared_ptr<const ImageResource>& image : icons.sizes()) {
-                // a set with no usable image contributes nothing (§5.1)
-                if (!image)
-                    continue;
                 // the extent is what the manager reads as the icon size (§5.1)
                 const std::size_t width = image->width();
                 const std::size_t height = image->height();

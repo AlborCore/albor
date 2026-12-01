@@ -48,9 +48,6 @@ namespace albor
         std::shared_ptr<const ImageResource> best;
         // every size is measured, because the caller supplies the order rather than the area (§5.1)
         for (const std::shared_ptr<const ImageResource>& image : m_sizes) {
-            // a set with no usable image has no largest size (§5.1)
-            if (!image)
-                continue;
             // the first image and every larger one take the answer, because the area is the preference (§5.1)
             if (!best || image->width() * image->height() > best->width() * best->height())
                 best = image;
@@ -65,9 +62,6 @@ namespace albor
         std::shared_ptr<const ImageResource> best;
         // every size is measured against the requested extent, because the platform chooses by metric (§5.1)
         for (const std::shared_ptr<const ImageResource>& image : m_sizes) {
-            // a set with no usable image has no nearest size (§5.1)
-            if (!image)
-                continue;
             // the width is the advertised extent, which the resource validated at creation (§6.4)
             const std::size_t width = image->width();
             // the distance is absolute, because a size may sit either side of the request (§5.1)

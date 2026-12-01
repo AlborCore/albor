@@ -24,7 +24,17 @@ TEST(Win32WindowIcon, TheWindowCarriesTheConfiguredBigAndSmallIcons) {
     // arrange a 16 and a 32 pixel icon, which the title bar and the switcher read (§5.1)
     ResourceFactory factory;
     const std::vector<std::uint8_t> small_pixels(16u * 16u * 4u, 0);
-    const std::vector<std::uint8_t> big_pixels(32u * 32u * 4u, 0);
+    std::vector<std::uint8_t> big_pixels(32u * 32u * 4u, 0);
+    // the first pixel is premultiplied translucent, which the conversion must recover to straight bgra (§5.1)
+    big_pixels[0] = 8;
+    big_pixels[1] = 16;
+    big_pixels[2] = 24;
+    big_pixels[3] = 128;
+    // the second pixel is opaque, so the unchanged channel path is covered too (§5.1)
+    big_pixels[4] = 10;
+    big_pixels[5] = 20;
+    big_pixels[6] = 30;
+    big_pixels[7] = 255;
     const std::shared_ptr<const ImageResource> small_image = factory.create_image(16, 16, ImageFormat::RGBA8, small_pixels);
     const std::shared_ptr<const ImageResource> big_image = factory.create_image(32, 32, ImageFormat::RGBA8, big_pixels);
     ASSERT_NE(small_image, nullptr);
@@ -55,6 +65,21 @@ TEST(Win32WindowIcon, TheWindowCarriesTheConfiguredBigAndSmallIcons) {
     ASSERT_NE(GetObject(small_info.hbmColor, sizeof small_bitmap, &small_bitmap), 0);
     EXPECT_EQ(big_bitmap.bmWidth, 32);
     EXPECT_EQ(small_bitmap.bmWidth, 16);
+    // the top down dib starts at the first pixel, which the conversion wrote as straight bgra (§5.1)
+    const auto* big_bits = static_cast<const std::uint8_t*>(big_bitmap.bmBits);
+    ASSERT_NE(big_bits, nullptr);
+    EXPECT_EQ(big_bits[0], 48);
+    EXPECT_EQ(big_bits[1], 32);
+    EXPECT_EQ(big_bits[2], 16);
+    EXPECT_EQ(big_bits[3], 128);
+    EXPECT_EQ(big_bits[4], 30);
+    EXPECT_EQ(big_bits[5], 20);
+    EXPECT_EQ(big_bits[6], 10);
+    EXPECT_EQ(big_bits[7], 255);
+    EXPECT_EQ(big_bits[8], 0);
+    EXPECT_EQ(big_bits[9], 0);
+    EXPECT_EQ(big_bits[10], 0);
+    EXPECT_EQ(big_bits[11], 0);
     DeleteObject(big_info.hbmColor);
     DeleteObject(big_info.hbmMask);
     DeleteObject(small_info.hbmColor);
@@ -94,6 +119,23 @@ TEST(Win32WindowIcon, AWindowWithoutAnIconKeepsTheClassDefault) {
     WindowOptions options;
     options.title = "icon-default";
     options.size = Size{200.0f, 200.0f};
+    // act
+    const std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(platform, nullptr);
+    HWND window = static_cast<HWND>(const_cast<void*>(platform->native_handle().object()));
+    ASSERT_NE(window, nullptr);
+    EXPECT_EQ(reinterpret_cast<HICON>(SendMessageW(window, WM_GETICON, ICON_BIG, 0)), nullptr);
+    EXPECT_EQ(reinterpret_cast<HICON>(SendMessageW(window, WM_GETICON, ICON_SMALL, 0)), nullptr);
+}
+
+TEST(Win32WindowIcon, AWindowWithAnEmptyIconSetKeepsTheClassDefault) {
+    // arrange an empty set, which resolves to no image (§5.1)
+    const std::shared_ptr<const IconSet> icons = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{});
+    WindowOptions options;
+    options.title = "icon-empty-set";
+    options.size = Size{200.0f, 200.0f};
+    options.icon = icons;
     // act
     const std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(options);
     // assert
