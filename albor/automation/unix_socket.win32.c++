@@ -172,9 +172,9 @@ namespace albor::automation::platform
             }
 
             void stop() override {
-                // the client is released first, because its connection may still refer to the registry (§10.3, AD-20)
-                drop_client();
-                // the listener is closed, which is what makes serve_one report no listener thereafter (§4.1, §10.3)
+                // the client is released without a disconnect, because that would discard an unread reply (§10.3)
+                release_client();
+                // the close delivers the buffered reply, because only a disconnect discards it (§10.3)
                 if (m_pipe != INVALID_HANDLE_VALUE) {
                     ::CloseHandle(m_pipe);
                     m_pipe = INVALID_HANDLE_VALUE;
@@ -403,8 +403,8 @@ namespace albor::automation::platform
                 return true;
             }
 
-            // release the connected client and everything the conversation buffered (§10.3)
-            void drop_client() {
+            // release the conversation's state, which is what every path that ends a conversation shares (§10.3)
+            void release_client() {
                 // destroy connection before borrowed registry (§10.3, AD-20)
                 m_connection.reset();
                 // a partial request belongs to a client that is gone (§10.3)
@@ -412,11 +412,19 @@ namespace albor::automation::platform
                 // a partial reply belongs to a client that is gone (§10.3)
                 m_output.clear();
                 m_output_offset = 0;
-                // the pipe is disconnected, which is what tells the peer the conversation ended (§10.3)
-                if (m_connected) {
+                // the conversation is over, which is what the next accept reads (§10.3)
+                m_connected = false;
+            }
+
+            // end the conversation and disconnect the peer, which is what a client that went away is owed (§10.3)
+            void drop_client() {
+                // the pipe is disconnected only for a client that held it, because an idle listener has no peer (§10.3)
+                const bool connected = m_connected;
+                // the conversation's state is released first, because the disconnect concerns the pipe alone (§10.3)
+                release_client();
+                // the peer learns the conversation ended, which a sending client would never otherwise see (§10.3)
+                if (connected)
                     ::DisconnectNamedPipe(m_pipe);
-                    m_connected = false;
-                }
             }
 
             // the pipe the server listens on, which is invalid until the endpoint is bound (§10.3)

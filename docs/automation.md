@@ -100,6 +100,14 @@ The embedded host speaks newline-delimited JSON-RPC 2.0 over the local socket or
 named pipe. One connection is served at a time. The protocol version is
 `2024-11-05`; the server advertises tools only.
 
+When the last bound window closes, the host finishes the request that closed it
+before it stops. On Windows the pipe is then closed rather than disconnected, so
+a reply the client has not read yet stays in the pipe buffer and is delivered
+before the client sees the end of the stream (§10.3). A reply larger than what
+the pipe buffer still holds at that moment cannot be finished, so the client
+receives that prefix and then the end of the stream. A peer that goes away in the
+middle of a conversation is disconnected, because it has no reply left to read.
+
 ### Handshake
 
 The token is presented in `params._meta` under `albor/token`. A request without a
@@ -1182,7 +1190,9 @@ reader thread would stall the client's own write on that handle. The client peek
 before each read and polls while it is empty, which keeps every request able to reach the host
 (§10.3). A pipe that is briefly busy while the host finishes a previous conversation is retried
 until the connect deadline: Python reports that busy state as an invalid argument and drops the
-Win32 error code, so the retry recognizes both forms.
+Win32 error code, so the retry recognizes both forms. A reader failure wakes a caller waiting for
+a reply, so a pipe the host closed surfaces the transport error at once rather than after the
+reply timeout.
 
 ### Distributing the client to consumers
 
@@ -1231,8 +1241,10 @@ Two suites run under `unittest` (STYLE-GUIDE.md):
 
 The fixture app (`tests/automation/albor_automation_reference_app.cpp`) builds the same generated
 form as the in-process reference suite on the headless platform, so no window server is needed.
-The same Python suite runs in the debug CI jobs on macOS, Windows and Linux; the client selects
-the named-pipe transport on Windows and the Unix socket transport elsewhere.
+It also declares a `test.exit` command that closes its only window, which is the path the
+compatibility suite uses to prove that the command closing the last window still receives its
+reply. The same Python suite runs in the debug CI jobs on macOS, Windows and Linux; the client
+selects the named-pipe transport on Windows and the Unix socket transport elsewhere.
 
 ## The raw automation wire
 

@@ -174,7 +174,7 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | Manifest, glue generator and C++ codegen | Full | generated facades build on Windows |
 | Dev runtime and hot swap | Dev/Test | excluded from Release at link time |
 | LSP, preview host and inspector | Dev/Test | excluded from Release at link time |
-| Automation core and MCP server | Dev/Test | named-pipe transport; 10 transport tests and a host MCP exchange test; layout bounds, pointer/key input and typed value, state and range reads |
+| Automation core and MCP server | Dev/Test | named-pipe transport; 13 transport tests and two host MCP exchange tests, including a reply the last window's command wrote surviving the stop; layout bounds, pointer/key input and typed value, state and range reads |
 | Accessibility | Full with gaps | UI Automation; 25 suite tests including a client walk; range and text writes, expand/collapse and radio-group selection patterns exposed; a publish that changed the roots raises `ChildrenInvalidated` on the window; only structure is announced, so state, name, selection and focus changes raise no event |
 | Examples (`hello-world`, `form`, `vertical-slice`) | Full | all build on macOS; the vertical slice is driven end to end through the MCP automation host and captures PNG frames |
 

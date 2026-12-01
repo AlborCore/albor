@@ -286,6 +286,61 @@ TEST(AutomationTransport, ALargeReplyArrivesWholeAndTheNextOneFollowsIt) {
     transport->stop();
 }
 
+TEST(AutomationTransport, AReplyWrittenBeforeAStopIsStillReadable) {
+    // arrange a registry whose command answers, which is the reply the stop must not discard (§10.3)
+    std::size_t runs = 0;
+    AutomationRegistry registry = registry_with_probe(&runs);
+    const std::unique_ptr<AutomationTransport> transport = create_transport(registry);
+    ASSERT_NE(transport, nullptr);
+    const std::string pipe = pipe_name("closing");
+    ASSERT_TRUE(transport->listen(AutomationEndpoint{.socket_path = pipe, .token_path = {}}));
+    const HANDLE client = connect_to(pipe);
+    ASSERT_NE(client, INVALID_HANDLE_VALUE);
+    // the handshake is answered on this thread, because the transport never needs a second one (§10.3)
+    write_line(client, encode_handshake(transport->session_token()));
+    (void)transport->serve_one();
+    ASSERT_EQ(read_line(client), "!ok text ");
+    // act the command runs, and its reply is buffered, which is the moment a closing window stops the host (§10.3)
+    write_line(client, "probe");
+    (void)transport->serve_one();
+    transport->stop();
+    // assert the reply outlived the stop, because only a disconnect would have discarded it (§10.3)
+    EXPECT_EQ(read_line(client), "!ok text yes");
+    EXPECT_EQ(runs, 1U);
+    // assert the stopped conversation reads end of stream, because the reply was its last data (§10.3)
+    char byte = 0;
+    DWORD got = 0;
+    const BOOL drained = ::ReadFile(client, &byte, 1, &got, nullptr);
+    const DWORD error = ::GetLastError();
+    EXPECT_FALSE(drained);
+    EXPECT_EQ(got, 0U);
+    EXPECT_EQ(error, ERROR_BROKEN_PIPE);
+    ::CloseHandle(client);
+}
+
+TEST(AutomationTransport, AStopWithAConnectedClientLeavesTheEndpointUnavailable) {
+    // arrange a served conversation, which is the state the deferred stop leaves behind (§10.3)
+    std::size_t runs = 0;
+    AutomationRegistry registry = registry_with_probe(&runs);
+    const std::unique_ptr<AutomationTransport> transport = create_transport(registry);
+    ASSERT_NE(transport, nullptr);
+    const std::string pipe = pipe_name("closed");
+    ASSERT_TRUE(transport->listen(AutomationEndpoint{.socket_path = pipe, .token_path = {}}));
+    const HANDLE client = connect_to(pipe);
+    ASSERT_NE(client, INVALID_HANDLE_VALUE);
+    write_line(client, encode_handshake(transport->session_token()));
+    (void)transport->serve_one();
+    ASSERT_EQ(read_line(client), "!ok text ");
+    // act the stop closes the listener while the client is still connected (§10.3)
+    transport->stop();
+    // assert a client can no longer open the endpoint, because a stopped server owns no pipe (§10.3)
+    const HANDLE second = connect_to(pipe);
+    EXPECT_EQ(second, INVALID_HANDLE_VALUE);
+    if (second != INVALID_HANDLE_VALUE)
+        ::CloseHandle(second);
+    ::CloseHandle(client);
+}
+
 TEST(AutomationTransport, AClientWithAnUnfinishedLineIsDropped) {
     // arrange a silent client whose line never ends, which must not grow the server's buffer without bound (§10.3, AD-10)
     std::size_t runs = 0;

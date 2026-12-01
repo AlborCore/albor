@@ -73,17 +73,17 @@ class LineTransport(Protocol):
 
 class _LinePump:
 
-    def __init__(self, read: Callable[[int], bytes], errors: queue.Queue[BaseException], ready: Callable[[], bool] | None = None) -> None:
+    def __init__(self, read: Callable[[int], bytes], ready: Callable[[], bool] | None = None) -> None:
         # read pulls one chunk from the underlying endpoint
         self._read = read
-        # errors carries a reader failure to the caller's next read
-        self._errors = errors
         # ready gates a read that would block a concurrent write on the same handle
         self._ready = ready
         # stop tells the reader thread to finish
         self._stop = threading.Event()
-        # lines holds complete replies the reader has decoded
-        self._lines: queue.Queue[str] = queue.Queue()
+        # lines holds complete replies and the failure that ended the reader
+        self._lines: queue.Queue[str | BaseException] = queue.Queue()
+        # error is the reader failure, kept so a later read fails instead of waiting
+        self._error: BaseException | None = None
         # thread is the reader that turns chunks into lines
         self._thread: threading.Thread | None = None
 
@@ -101,20 +101,29 @@ class _LinePump:
             self._thread.join(timeout=1.0)
 
     def read_line(self, timeout: float) -> str:
-        # surface a reader failure before waiting for another line
+        # a queued line is delivered before any failure, because the reader received it first
         try:
-            error = self._errors.get_nowait()
+            item: str | BaseException = self._lines.get_nowait()
         except queue.Empty:
-            error = None
-        # an error from the reader is reported as a transport failure
-        if error is not None:
-            raise McpError(str(error))
-        # wait for the complete line that answers the request
-        try:
-            return self._lines.get(timeout=timeout)
-        except queue.Empty as empty:
-            # a reply that never arrives is a bounded failure, not a hang
-            raise McpError(f"no reply within {timeout} seconds") from empty
+            # a failure recorded before this call is reported once no line is left
+            if self._error is not None:
+                raise McpError(str(self._error)) from self._error
+            # wait for the next line, or the failure that ends the reader
+            try:
+                item = self._lines.get(timeout=timeout)
+            except queue.Empty as empty:
+                # a reply that never arrives is a bounded failure, not a hang
+                raise McpError(f"no reply within {timeout} seconds") from empty
+        # a failure item ends the read, because a closed peer must never wait out the timeout
+        if isinstance(item, BaseException):
+            raise McpError(str(item)) from item
+        return item
+
+    def _fail(self, error: BaseException) -> None:
+        # the failure is kept, so a read that starts after it fails rather than waits
+        self._error = error
+        # the same failure is queued, which wakes a read already waiting for a line
+        self._lines.put(error)
 
     def _run(self) -> None:
         # bytes received but not yet terminated by a newline
@@ -125,7 +134,7 @@ class _LinePump:
                 ready = self._ready is None or self._ready()
             except BaseException as error:
                 if not self._stop.is_set():
-                    self._errors.put(error)
+                    self._fail(error)
                 return
             # an idle endpoint is polled, so the writer on the same handle can proceed
             if not ready:
@@ -137,11 +146,11 @@ class _LinePump:
             except BaseException as error:
                 # a read that failed because of stop is not a failure
                 if not self._stop.is_set():
-                    self._errors.put(error)
+                    self._fail(error)
                 return
             # an empty read means the host closed the conversation
             if not chunk:
-                self._errors.put(McpError("the connection was closed by the server"))
+                self._fail(McpError("the connection was closed by the server"))
                 return
             # append the chunk to any partial line left from the last read
             buffer += chunk
@@ -160,14 +169,7 @@ class UnixSocketTransport:
         # socket is the connected stream held for the whole conversation
         self._socket: socket.socket | None = None
         # pump turns the stream's bytes into complete reply lines
-        self._pump = _LinePump(self._read, self._errors)
-
-    @property
-    def _errors(self) -> queue.Queue[BaseException]:
-        # errors carries reader failures to read_line
-        if not hasattr(self, "_error_queue"):
-            self._error_queue: queue.Queue[BaseException] = queue.Queue()
-        return self._error_queue
+        self._pump = _LinePump(self._read)
 
     def _read(self, size: int) -> bytes:
         # delegate one chunk read to the connected socket
@@ -218,14 +220,7 @@ class NamedPipeTransport:
         # pipe is the binary handle Python opens for a named pipe
         self._pipe: BinaryIO | None = None
         # pump turns the pipe's bytes into complete reply lines
-        self._pump = _LinePump(self._read, self._errors, self._ready)
-
-    @property
-    def _errors(self) -> queue.Queue[BaseException]:
-        # errors carries reader failures to read_line
-        if not hasattr(self, "_error_queue"):
-            self._error_queue: queue.Queue[BaseException] = queue.Queue()
-        return self._error_queue
+        self._pump = _LinePump(self._read, self._ready)
 
     def _ready(self) -> bool:
         # a named pipe holds one handle for both directions, so a pending read stalls a write

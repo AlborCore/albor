@@ -299,6 +299,53 @@ TEST(AutomationTransport, ALargeReplyArrivesWholeAndTheNextOneFollowsIt) {
     transport->stop();
 }
 
+TEST(AutomationTransport, AReplyWrittenBeforeAStopIsStillReadable) {
+    // arrange a registry whose command answers, which is the reply the stop must not discard (§10.3)
+    std::size_t runs = 0;
+    AutomationRegistry registry = registry_with_probe(&runs);
+    const std::unique_ptr<AutomationTransport> transport = create_transport(registry);
+    const std::string socket = endpoint_path("closing");
+    ASSERT_TRUE(transport->listen(AutomationEndpoint{.socket_path = socket, .token_path = {}}));
+    const int client = connect_to(socket);
+    ASSERT_NE(client, -1);
+    apply_timeout(client);
+    // the handshake is answered on this thread, because the transport never needs a second one (§10.3)
+    write_line(client, encode_handshake(transport->session_token()));
+    (void)transport->serve_one();
+    ASSERT_EQ(read_line(client), "!ok text ");
+    // act the command runs, and its reply is buffered, which is the moment a closing window stops the host (§10.3)
+    write_line(client, "probe");
+    (void)transport->serve_one();
+    transport->stop();
+    // assert the reply outlived the stop, because the closed socket still delivers what it buffered (§10.3)
+    EXPECT_EQ(read_line(client), "!ok text yes");
+    EXPECT_EQ(runs, 1U);
+    // assert the stopped conversation reads end of stream, because the reply was its last data (§10.3)
+    char byte = 0;
+    EXPECT_EQ(::read(client, &byte, 1), 0);
+    ::close(client);
+}
+
+TEST(AutomationTransport, AStopWithAConnectedClientLeavesTheEndpointUnavailable) {
+    // arrange a served conversation, which is the state the deferred stop leaves behind (§10.3)
+    std::size_t runs = 0;
+    AutomationRegistry registry = registry_with_probe(&runs);
+    const std::unique_ptr<AutomationTransport> transport = create_transport(registry);
+    const std::string socket = endpoint_path("closed");
+    ASSERT_TRUE(transport->listen(AutomationEndpoint{.socket_path = socket, .token_path = {}}));
+    const int client = connect_to(socket);
+    ASSERT_NE(client, -1);
+    apply_timeout(client);
+    write_line(client, encode_handshake(transport->session_token()));
+    (void)transport->serve_one();
+    ASSERT_EQ(read_line(client), "!ok text ");
+    // act the stop closes the listener while the client is still connected (§10.3)
+    transport->stop();
+    // assert a client can no longer connect, because the socket file is gone with the listener (§10.3)
+    EXPECT_EQ(connect_to(socket), -1);
+    ::close(client);
+}
+
 TEST(AutomationTransport, AClientWithAnUnfinishedLineIsDropped) {
     // arrange a silent client whose line never ends, which must not grow the server's buffer without bound (§10.3, AD-10)
     std::size_t runs = 0;

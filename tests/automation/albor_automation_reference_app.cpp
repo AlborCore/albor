@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "albor/application/application.h"
+#include "albor/commands/command.h"
 #include "albor/platform/headless/headless_event_loop.h"
 #include "albor/render/render-software/software_renderer_backend.h"
 #include "albor/text/text_engine.h"
@@ -94,6 +95,10 @@ int main(int argc, char** argv) {
     }
     // the sample todos give the form the rows the documented flow reads (§16)
     form->set_todos(std::vector<albor::Todo>{albor::Todo{.key = "t01", .title = "Buy groceries"}, albor::Todo{.key = "t02", .title = "Walk the dog"}});
+    // the exit command closes the only window, which is the close the automation client drives (§10.3)
+    const std::unique_ptr<albor::Command> exit_command = application.commands().declare("test.exit", "Exit");
+    // the action tears the window down, which ends the host session from inside the serve (§10.3)
+    exit_command->set_action([&application, handle](const albor::CommandInvocation&) { (void)application.destroy_window(handle); });
     // the first frame arranges the tree and binds the window to the host (§6.1, §10.3)
     application.pump();
     // the stop file lets the client end the process and remove the host directory cleanly (§10.3)
@@ -104,11 +109,15 @@ int main(int argc, char** argv) {
             break;
         // each pump fires the host's repeating serve timer on the ui thread (§6.1, §10.3)
         application.pump();
+        // the exit command closed the only window, which ends the fixture with it (§10.3)
+        if (application.window_count() == 0)
+            break;
         // the headless loop has no display link, so the wait is explicit (§4.3)
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
-    // destroying the window unbinds the tree and stops the host endpoint (§5.2, §10.3)
-    application.destroy_window(handle);
+    // a live window is destroyed, which unbinds the tree and stops the host endpoint (§5.2, §10.3)
+    if (application.window_count() > 0)
+        (void)application.destroy_window(handle);
     // one last pump applies the deferred destruction (§4.2)
     application.pump();
     return 0;
