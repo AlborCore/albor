@@ -1219,6 +1219,9 @@ namespace albor
         AdjustWindowRectExForDpi(&frame, m_state->style, FALSE, 0, dpi);
         // the origin is kept and no other window moves, so the window grows from the corner the user placed it at (§7.4)
         SetWindowPos(m_state->window, nullptr, 0, 0, frame.right - frame.left, frame.bottom - frame.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        // a popup that was resized remembers the new extent, because every show reapplies it (§5.1)
+        if (m_state->popup)
+            m_state->popup_size = size;
     }
 
     WindowMetrics Win32PlatformWindow::metrics() const {
@@ -1239,6 +1242,11 @@ namespace albor
     float Win32PlatformWindow::popup_shadow_inset() const {
         // the composition draws the popup alpha but no shadow, so the card reserves room for its cast (§5.2, §6.2)
         return POPUP_CONTENT_INSET;
+    }
+
+    bool Win32PlatformWindow::popup_presents_alpha() const {
+        // the composition swap chain is premultiplied, so the popup presents the frame alpha (§5.2)
+        return true;
     }
 
     NativeWindowHandle Win32PlatformWindow::native_handle() const {

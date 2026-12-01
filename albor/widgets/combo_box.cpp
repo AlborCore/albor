@@ -117,11 +117,50 @@ namespace albor
 
         // override: the popup hairline is the panel border, which separates the card from the owner (§6.1)
         [[nodiscard]] float border_width() const override {
-            // a themed popup takes the panel hairline width (§6.1)
+            // a themed popup takes the panel hairline width, like the menu card (§6.1)
             if (theme() != nullptr)
-                return theme()->metrics().button_border_width;
+                return theme()->metrics().panel_border_width;
             // the unthemed fallback keeps a hairline visible (§6.1)
             return 1.0f;
+        }
+
+        // override: draw the panel cast under the plate, which is the floating card every popup shares (§6.2)
+        void paint_background(RenderContext& context) override {
+            // an unarranged or hidden popup draws nothing, because there is no card to paint (§6.2)
+            if (!visible() || bounds().empty())
+                return;
+            // the cast falls behind the card, which is what lifts the popup off the surface (§6.2)
+            const Shadow cast = shadow_suppressed() || theme() == nullptr ? Shadow{} : theme()->metrics().panel_shadow;
+            if (cast.casts())
+                context.draw_shadow(bounds(), corner_radius(), cast);
+            // the face and the hairline are the panel tokens, which the menu card also resolves (§6.1, §8.4)
+            const Paint paint{.fill = background(), .stroke = border_color(), .stroke_width = border_width()};
+            // a paint that neither fills nor strokes draws nothing, because there is nothing on it (§6.2)
+            if (!paint.fills() && !paint.strokes())
+                return;
+            // a radius means a rounded card, which is the floating surface shape (§6.2)
+            if (corner_radius() > 0.0f)
+                context.draw_rounded_rect(bounds(), corner_radius(), paint);
+            // without a radius the face is a hard rectangle, which is the unthemed fallback (§6.2)
+            else
+                context.draw_rect(bounds(), paint);
+        }
+
+        // override: include the cast, because it paints outside the plate (§6.1)
+        [[nodiscard]] Rect visual_bounds() const override {
+            // a hidden popup draws nothing, which the contract every node shares (§6.1)
+            if (!visible())
+                return Rect{};
+            // the plate and the list are the base area every popup shares, without a ring a popup never shows (§6.1)
+            Rect visual = Component::visual_bounds();
+            // the cast is read once, because the reach and the offset both shape the damage (§6.2)
+            const Shadow cast = shadow_suppressed() || theme() == nullptr ? Shadow{} : theme()->metrics().panel_shadow;
+            if (!cast.casts() || bounds().empty())
+                return visual;
+            // the cast's rectangle moves with the offset, which the blur fringe then grows (§6.1)
+            const float reach = cast.blur_reach();
+            // the damage includes the cast, because the next frame must repaint it (§6.1)
+            return visual.unioned(Rect{.x = bounds().x + cast.offset.x - reach, .y = bounds().y + cast.offset.y - reach, .width = bounds().width + reach * 2.0f, .height = bounds().height + reach * 2.0f});
         }
 
         // override: the popup hairline is the panel border colour (§6.1)
@@ -1024,20 +1063,25 @@ namespace albor
             m_popup_list = list;
             return surface;
         };
-        // the popup clears with the owner's panel face, so a native surface never flashes white (§6.1)
+        // the card paints the panel face; this colour is only the opaque fallback (§5.2, §6.1)
         const Color background = theme() != nullptr ? theme()->palette().panel_background[state_index(ControlState::Normal)] : Color{0.13f, 0.15f, 0.19f, 1.0f};
+        // the card cast decides the margin the platform reserves, because a fixed margin clips a wider cast (§5.2)
+        const float cast_reach = theme() != nullptr ? theme()->metrics().panel_shadow.reach() : 0.0f;
         // a dismissal outside the surface closes the control state but keeps the tree for reopening (§5.1)
-        const WindowHandle handle = host.open_popup(*this, bounds(), Size{.width = popup.width, .height = popup.height}, std::move(builder), background, [this] {
-            // a dismissal after the control already closed is not a state change (§5.1)
-            if (!m_popup_window.valid() || !m_expanded)
-                return;
-            // the native list left, so the trigger returns to its closed state (§8.3)
-            m_expanded = false;
-            // the highlight belongs to the open popup, so it is cleared with it (§8.3)
-            m_hovered = -1;
-            // the trigger paints its closed state on the next frame (§6.1)
-            invalidate();
-        });
+        const WindowHandle handle = host.open_popup_with_inset(
+            *this, bounds(), Size{.width = popup.width, .height = popup.height}, std::move(builder), background,
+            [this] {
+                // a dismissal after the control already closed is not a state change (§5.1)
+                if (!m_popup_window.valid() || !m_expanded)
+                    return;
+                // the native list left, so the trigger returns to its closed state (§8.3)
+                m_expanded = false;
+                // the highlight belongs to the open popup, so it is cleared with it (§8.3)
+                m_hovered = -1;
+                // the trigger paints its closed state on the next frame (§6.1)
+                invalidate();
+            },
+            cast_reach);
         // a host that refused the surface leaves the tree fallback to open the popup (§5.1)
         if (!handle.valid()) {
             m_popup_list = nullptr;

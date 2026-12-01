@@ -44,10 +44,17 @@ An ordered vertical set of `MenuItem` and `MenuSeparator` children.
 | `padding` | `float` | inset between the menu edge and its rows |
 | `spacing` | `float` | gap between two visible rows |
 | `background` | `color` | the menu face |
-| `corner_radius` | `float` | the face radius |
+| `corner_radius` | `float` | the face radius; a negative value draws the hard edge |
+| `border_width` | `float` | the card hairline |
+| `border_color` | `color` | the card hairline colour |
 
 A hidden child takes no layout space. A disabled item stays in place and is skipped by the arrow
 traversal. Up and down arrows move between visible enabled rows; Escape drops the row focus.
+
+A `Menu` resolves the panel plate, radius, hairline and cast from the installed theme, like a
+`Panel` card. `set_shadow` replaces the cast with an authored one, an empty shadow removes it, and
+`shadow_reach()` reports how far the cast paints past the card. A popup whose window server draws
+the panel shadow suppresses the card's own cast, so the two never paint twice.
 
 ## MenuBar and ToolBar
 
@@ -55,9 +62,10 @@ Horizontal strips that host controls. Both expose `padding`, `spacing`, `backgro
 `corner_radius`, place visible children left to right, and announce a semantic group. `MenuBar`
 is the shell's top strip; `ToolBar` is the same container for ordinary controls.
 
-A `Menu` is a floating card, so it resolves the panel plate. A `MenuBar` and a `ToolBar` are strips
-of window chrome, so they resolve the canvas plate; a preset that paints a white card therefore
-leaves the toolbar and the menu bar grey, and an application can still author `background` on either.
+A `Menu` is a floating card, so it resolves the panel plate and the panel cast. A `MenuBar` and a
+`ToolBar` are strips of window chrome, so they resolve the canvas plate; a preset that paints a
+white card therefore leaves the toolbar and the menu bar grey, and an application can still author
+`background` on either.
 
 ## Shortcut display
 

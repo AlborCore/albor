@@ -35,8 +35,8 @@ namespace albor::automation
         std::vector<std::uint8_t> pixels{};
     };
 
-    // the last frame the most recently bound window presented, which a capture flushes but never rebuilds (§10.3, §6.1)
-    using CaptureSnapshot = std::function<CapturedFrame()>;
+    // the last frame a window presented, where the flag names the newest popup rather than the main window (§10.3, §6.1)
+    using CaptureSnapshot = std::function<CapturedFrame(bool popup)>;
 
     // the commands that read a window, which a production build never links (§10.3, AD-10)
     void register_capture_commands(AutomationRegistry& registry, CaptureSnapshot snapshot);

@@ -1,5 +1,8 @@
 #include "albor/application/application.h"
 
+#include <algorithm>
+#include <cmath>
+
 #include "albor/layout/padding_layout.h"
 #include "albor/render/renderer_backend.h"
 #include "albor/text/text_engine.h"
@@ -215,6 +218,11 @@ namespace albor
     }
 
     WindowHandle Application::open_popup(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed) {
+        // a caller that names no margin takes the platform's, which is what a themed card that fits it asks for (§5.2)
+        return open_popup_with_inset(anchor, anchor_rect, size, std::move(builder), background, std::move(on_closed), 0.0f);
+    }
+
+    WindowHandle Application::open_popup_with_inset(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed, float content_inset) {
         // a popup without an owner has no parent window to float over, so it is refused quietly (§5.1)
         const WindowHandle owner = window_for_node(anchor);
         if (!owner.valid())
@@ -223,7 +231,17 @@ namespace albor
         if (owner_window == nullptr)
             return WindowHandle{};
         // the platform names the cast inset its popups reserve, which a window server with a shadow leaves empty (§5.2)
-        const float inset = owner_window->popup_shadow_inset();
+        const float platform_inset = owner_window->popup_shadow_inset();
+        // a window server that shadows the panel supplies the cast, so the card paints none of its own (§5.2)
+        const bool window_server_shadow = owner_window->popup_shadow_from_window_server();
+        // a surface that cannot present alpha cannot show a margin, so it reserves none (§5.2)
+        const bool alpha_capable = owner_window->popup_presents_alpha();
+        // a non finite request names no margin, because it cannot be laid out or presented (§5.2)
+        const float requested_inset = std::isfinite(content_inset) ? std::max(0.0f, content_inset) : 0.0f;
+        // the card's own cast decides the margin, because a fixed one clips a wider cast (§5.2)
+        const float card_inset = window_server_shadow || !alpha_capable ? 0.0f : requested_inset;
+        // the larger of the platform margin and the card margin is what the surface has to hold (§5.2)
+        const float inset = std::max(platform_inset, card_inset);
         // the popup is a borderless transient owned by the trigger window, which is the native role of §5.1
         WindowOptions options;
         options.role = WindowRole::Popup;
@@ -234,7 +252,7 @@ namespace albor
         options.resizable = false;
         options.parent = owner;
         options.anchor = anchor_rect;
-        // the surface clears with the control's plate colour, because the popup owns no window background (§6.1, §8.4)
+        // the plate colour is only the opaque fallback, because a translucent surface clears transparent (§5.2, §6.1)
         MainWindowConfig config;
         config.background = background;
         // the card is inset so the cast it paints stays inside the surface, which is what a floating popup reads as (§6.2)
@@ -254,6 +272,11 @@ namespace albor
         const WindowHandle popup = create_window_impl(options, std::move(inset_root), config, std::move(on_closed), true);
         if (!popup.valid())
             return popup;
+        // the card suppresses its own cast where the window server shadows the panel, so no cast is painted twice (§5.2)
+        if (window_server_shadow) {
+            if (UiNode* popup_root = root(popup))
+                popup_root->set_shadow_suppressed(true);
+        }
         // the owner is remembered, because a window teardown has to destroy the surfaces it anchors (§5.1)
         m_owned_windows[popup.id()] = owner;
         // a popup that was built off screen is shown once its first tree is ready, which avoids a blank flash (§5.1)
@@ -838,8 +861,11 @@ namespace albor
         // a window that returns to screen repaints whole, because its surface retained nothing while hidden (§6.1)
         window.set_shown_handler([this, handle] {
             // the stage builds the scene again, which is what maps a surface that owns its own commits (§6.1)
-            if (WindowStage* owner_stage = stage(handle); owner_stage != nullptr)
+            if (WindowStage* owner_stage = stage(handle); owner_stage != nullptr) {
                 owner_stage->request_full_frame();
+                // a popup that returns to screen is shadowed from the frame it presents again (§5.2)
+                owner_stage->rearm_popup_shadow();
+            }
         });
         // a pointer that leaves the window ends its hover, because no move can arrive from outside it (§5.3, §8.3)
         window.set_pointer_exited_handler([this, handle] {

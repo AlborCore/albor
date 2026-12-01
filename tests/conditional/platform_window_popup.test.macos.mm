@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include "albor/platform/macos/platform_window.h"
+#include "albor/render/render-blend2d/blend2d_renderer_backend.h"
 #include "albor/window/window_options.h"
 
 using namespace albor;
@@ -91,6 +92,10 @@ TEST(MacosPopupWindow, ThePopupRoleBuildsABorderlessNonactivatingFloatingPanel) 
     EXPECT_TRUE(panel.becomesKeyOnlyIfNeeded);
     // assert the popup is transparent, which lets a rounded dropdown corner show through (§5.1)
     EXPECT_FALSE(panel.opaque);
+    // assert the panel clears to no colour, which keeps the card corners and the window shadow apart (§5.2)
+    EXPECT_FLOAT_EQ(panel.backgroundColor.alphaComponent, 0.0f);
+    // assert appkit draws the cast, which the card then leaves to the window server (§5.2)
+    EXPECT_TRUE(panel.hasShadow);
 }
 
 TEST(MacosPopupWindow, ShowingAPopupOrdersFrontWithoutTakingKey) {
@@ -1007,6 +1012,7 @@ TEST(MacosPopupWindow, ThePopupReportsATranslucentSurfaceAndReservesNoCastInset)
     ASSERT_NE(popup, nullptr);
     // act assert the panel presents alpha while the window server owns the shadow (§5.2, §6.2)
     EXPECT_TRUE(popup->metrics().translucent);
+    EXPECT_TRUE(popup->popup_presents_alpha());
     EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), 0.0f);
     // arrange a listener, because the resize observes the report the platform raises (§5.3)
     RecordingListener listener;
@@ -1039,6 +1045,128 @@ TEST(MacosPopupWindow, ThePopupReportsATranslucentSurfaceAndReservesNoCastInset)
     normal->hide();
 }
 
+TEST(MacosPopupWindow, ThePopupShadowIsRecomputedOnlyForAPopup) {
+    // arrange a popup and an ordinary window, which differ in who draws the cast (§5.2)
+    WindowOptions popup_options;
+    popup_options.role = WindowRole::Popup;
+    popup_options.title = "popup-shadow";
+    popup_options.size = albor::Size{200.0f, 300.0f};
+    std::unique_ptr<MacosPlatformWindow> popup = MacosPlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    WindowOptions normal_options;
+    normal_options.title = "popup-shadow-normal";
+    normal_options.size = albor::Size{200.0f, 300.0f};
+    std::unique_ptr<MacosPlatformWindow> normal = MacosPlatformWindow::create(normal_options);
+    ASSERT_NE(normal, nullptr);
+    // act assert a recompute reaches appkit once for the popup, which a test observes through the counter (§5.2)
+    EXPECT_EQ(popup->shadow_invalidation_count(), 0u);
+    popup->invalidate_popup_shadow();
+    EXPECT_EQ(popup->shadow_invalidation_count(), 1u);
+    // assert an ordinary window never recomputes a popup shadow, because it owns no panel cast (§5.2)
+    normal->invalidate_popup_shadow();
+    EXPECT_EQ(normal->shadow_invalidation_count(), 0u);
+}
+
+TEST(MacosPopupWindow, AResizedPopupReopensAtTheLastExtent) {
+    // arrange an owner and a shown popup whose card the control resized while it was open (§5.1)
+    WindowOptions owner_options;
+    owner_options.title = "popup-resize-owner";
+    owner_options.size = albor::Size{320.0f, 240.0f};
+    std::unique_ptr<MacosPlatformWindow> owner = MacosPlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    owner->show();
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-resize";
+    options.size = albor::Size{200.0f, 300.0f};
+    options.native_parent = owner->native_window_handle();
+    options.anchor = albor::Rect::from_origin_size(albor::Point{20.0f, 30.0f}, albor::Size{100.0f, 24.0f});
+    std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    ASSERT_NE(platform, nullptr);
+    platform->show();
+    NSWindow* popup_window = (__bridge NSWindow*)platform->native_window_handle().object();
+    ASSERT_NE(popup_window, nil);
+    // act
+    platform->set_size(albor::Size{140.0f, 100.0f});
+    platform->hide();
+    platform->show();
+    // assert the reopen reapplies the last extent rather than the one it was created with (§5.1)
+    EXPECT_NEAR(popup_window.frame.size.width, 140.0, 0.5);
+    EXPECT_NEAR(popup_window.frame.size.height, 100.0, 0.5);
+    // cleanup the windows leave the screen, so a later suite starts with no stray surface (§5.3)
+    platform->hide();
+    owner->hide();
+}
+
+TEST(MacosPopupWindow, APopupWithAnInsetPlacesTheCardAndDismissesInTheMargin) {
+    // arrange an owner and a popup that reserves the cast margin the shared contract names (§5.2)
+    WindowOptions owner_options;
+    owner_options.title = "popup-inset-owner";
+    owner_options.size = albor::Size{320.0f, 240.0f};
+    std::unique_ptr<MacosPlatformWindow> owner = MacosPlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    owner->show();
+    NSWindow* owner_window = (__bridge NSWindow*)owner->native_window_handle().object();
+    ASSERT_NE(owner_window, nil);
+    const albor::Rect anchor = albor::Rect::from_origin_size(albor::Point{20.0f, 30.0f}, albor::Size{100.0f, 24.0f});
+    const float inset = 20.0f;
+    WindowOptions popup_options;
+    popup_options.role = WindowRole::Popup;
+    popup_options.title = "popup-inset";
+    popup_options.size = albor::Size{180.0f + inset * 2.0f, 80.0f + inset * 2.0f};
+    popup_options.content_inset = inset;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = anchor;
+    std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(popup_options);
+    ASSERT_NE(platform, nullptr);
+    RecordingListener listener;
+    platform->set_listener(&listener);
+    platform->show();
+    NSWindow* popup_window = (__bridge NSWindow*)platform->native_window_handle().object();
+    ASSERT_NE(popup_window, nil);
+    // assert the card hangs at the anchor while the window starts one inset above and left of it (§5.2)
+    const NSRect content_bounds = owner_window.contentView.bounds;
+    const NSRect anchor_content = NSMakeRect(anchor.x, content_bounds.size.height - anchor.y - anchor.height, anchor.width, anchor.height);
+    const NSRect anchor_screen = [owner_window convertRectToScreen:[owner_window.contentView convertRect:anchor_content toView:nil]];
+    EXPECT_NEAR(popup_window.frame.origin.x, anchor_screen.origin.x - inset, 0.5);
+    EXPECT_NEAR(popup_window.frame.origin.y + popup_window.frame.size.height, anchor_screen.origin.y + inset, 0.5);
+    // act a press lands in the transparent margin, which is outside the card (§5.2)
+    NSEvent* click = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(2.0, 2.0) modifierFlags:0 timestamp:0.0 windowNumber:popup_window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1.0];
+    [[NSApplication sharedApplication] sendEvent:click];
+    // assert the margin press dismissed the popup and reported it once (§5.2)
+    EXPECT_EQ(listener.closed, 1);
+    EXPECT_FALSE(platform->visible());
+    // cleanup the windows leave the screen, so a later suite starts with no stray surface (§5.3)
+    platform->hide();
+    owner->hide();
+}
+
+TEST(MacosPopupWindow, AWindowedBlend2DPopupReportsTheAlphaItPresents) {
+    // arrange a popup whose layer the cpu renderer presents through (§5.2, §6.3)
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-blend2d";
+    options.size = albor::Size{200.0f, 300.0f};
+    std::unique_ptr<MacosPlatformWindow> popup = MacosPlatformWindow::create(options);
+    ASSERT_NE(popup, nullptr);
+    // act
+    albor::blend2d::Blend2DRendererBackend backend;
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(popup->native_handle(), popup->metrics());
+    // assert the cpu surface reports the grant the popup layer carries (§5.2, §6.2)
+    ASSERT_NE(surface, nullptr);
+    EXPECT_TRUE(surface->translucent());
+    // arrange an ordinary window, which owns its pixels (§5.3)
+    WindowOptions normal_options;
+    normal_options.title = "popup-blend2d-normal";
+    normal_options.size = albor::Size{200.0f, 300.0f};
+    std::unique_ptr<MacosPlatformWindow> normal = MacosPlatformWindow::create(normal_options);
+    ASSERT_NE(normal, nullptr);
+    const std::unique_ptr<RenderSurface> normal_surface = backend.create_surface(normal->native_handle(), normal->metrics());
+    ASSERT_NE(normal_surface, nullptr);
+    // assert an ordinary window reports no alpha (§5.3)
+    EXPECT_FALSE(normal_surface->translucent());
+}
+
 TEST(MacosPopupWindow, APopupNearTheVisibleFrameBottomFlipsAboveTheAnchor) {
     // arrange an owner near the bottom of the visible frame, which leaves no room below the trigger (§5.1)
     WindowOptions owner_options;
@@ -1062,8 +1190,12 @@ TEST(MacosPopupWindow, APopupNearTheVisibleFrameBottomFlipsAboveTheAnchor) {
     popup->show();
     NSWindow* popup_window = (__bridge NSWindow*)popup->native_window_handle().object();
     ASSERT_NE(popup_window, nil);
-    // act assert the panel flipped above the trigger, which the visible frame bottom forced (§5.1)
-    EXPECT_GE(popup_window.frame.origin.y, owner_window.frame.origin.y + 40.0);
+    // act assert the card bottom sits on the trigger top, which is the flip the visible frame bottom forced (§5.1)
+    const NSRect content_bounds = owner_window.contentView.bounds;
+    const NSRect anchor_content = NSMakeRect(popup_options.anchor.x, content_bounds.size.height - popup_options.anchor.y - popup_options.anchor.height, popup_options.anchor.width, popup_options.anchor.height);
+    const NSRect anchor_screen = [owner_window convertRectToScreen:[owner_window.contentView convertRect:anchor_content toView:nil]];
+    EXPECT_NEAR(popup_window.frame.origin.y, anchor_screen.origin.y + anchor_screen.size.height, 0.5);
+    EXPECT_NEAR(popup_window.frame.origin.x, anchor_screen.origin.x, 0.5);
     // cleanup the windows leave the screen, so a later suite starts with no stray surface (§5.3)
     popup->hide();
     owner->hide();

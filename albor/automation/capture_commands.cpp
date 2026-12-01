@@ -63,13 +63,18 @@ namespace albor::automation
             // a host with no window source has nothing to read, which is refused rather than answered empty (§10.3)
             if (!snapshot)
                 return AutomationResult::refused("the host supplied no capture source");
+            // a lone flag is the popup target, which a positional client may send without a format (§5.2)
+            const std::string_view first = request.arguments.empty() ? std::string_view{} : std::string_view(request.arguments.front());
+            const bool only_flag = request.arguments.size() == 1 && (first == "true" || first == "false" || first == "popup" || first == "main");
             // the format is optional, because a client that names none takes the picture this layer defaults to (§6.3)
-            const std::string_view format = request.arguments.empty() ? PNG_FORMAT : std::string_view(request.arguments.front());
+            const std::string_view format = request.arguments.empty() || only_flag ? PNG_FORMAT : first;
             // a format this build cannot produce is refused, because a client must not decode other bytes (§6.3)
             if (format != PNG_FORMAT && format != RAW_FORMAT)
                 return AutomationResult::refused("the capture format is not available: " + std::string(format));
+            // the popup flag is optional, because a client that names none captures the main window (§5.2)
+            const bool popup = only_flag ? (first == "true" || first == "popup") : (request.arguments.size() > 1 && (request.arguments[1] == "true" || request.arguments[1] == "popup"));
             // a frame is read and never rebuilt, so a mutation from this same pass waits for the next frame (§6.1)
-            const CapturedFrame frame = snapshot();
+            const CapturedFrame frame = snapshot(popup);
             // a window that could not be read states why, which keeps a black frame from passing as a capture (§6.3)
             if (!frame.error.empty())
                 return AutomationResult::refused(frame.error);

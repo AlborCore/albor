@@ -134,6 +134,30 @@ namespace albor
         return m_platform->popup_shadow_inset();
     }
 
+    bool Window::popup_presents_alpha() const {
+        // a window without a native window has no compositor to ask, so the card reserves no margin (§5.2)
+        if (!m_platform)
+            return false;
+        // the platform is the authority on whether its popups can present alpha (§5.2)
+        return m_platform->popup_presents_alpha();
+    }
+
+    bool Window::popup_shadow_from_window_server() const {
+        // a window without a native window has no server to draw a shadow, which the card supplies itself (§5.2)
+        if (!m_platform)
+            return false;
+        // the platform is the authority on whether its window server shadows a popup (§5.2)
+        return m_platform->popup_shadow_from_window_server();
+    }
+
+    void Window::invalidate_popup_shadow() {
+        // a window without a native window has no shadow to recompute (§5.2)
+        if (!m_platform)
+            return;
+        // the platform recomputes the shadow from what it last presented (§5.2)
+        m_platform->invalidate_popup_shadow();
+    }
+
     SystemAppearance Window::system_appearance() const {
         // a window without a native window has no system to ask, so it reports the portable default (§5.3)
         if (!m_platform)

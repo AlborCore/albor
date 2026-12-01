@@ -48,6 +48,9 @@ namespace albor::headless
         // override: a headless display draws no popup shadow, so a popup reserves the cast inset (§5.2)
         [[nodiscard]] float popup_shadow_inset() const override;
 
+        // override: a headless popup models the translucent surface the framework presents (§5.2)
+        [[nodiscard]] bool popup_presents_alpha() const override;
+
         // override: record that a frame was asked for, which a test then pumps (§4.3, AD-18b)
         void request_frame() override;
 

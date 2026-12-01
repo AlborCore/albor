@@ -2251,6 +2251,11 @@ namespace albor
         return POPUP_CONTENT_INSET;
     }
 
+    bool WaylandPlatformWindow::popup_presents_alpha() const {
+        // the popup buffer is argb, so the compositor reads the frame alpha (§5.2)
+        return true;
+    }
+
     SystemAppearance WaylandPlatformWindow::system_appearance() const {
         // the appearance is a system value, so it is what the portal last reported rather than a cached paint (§5.3, §8.4)
         SystemAppearance appearance;

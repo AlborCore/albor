@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include "albor/platform/windows/platform_window.h"
+#include "albor/render/render-blend2d/blend2d_renderer_backend.h"
 #include "albor/window/window_options.h"
 
 using namespace albor;
@@ -829,6 +830,77 @@ TEST(Win32PopupWindow, TheMenuKeyArrivesAsTheMenuKey) {
     platform->hide();
 }
 
+TEST(Win32PopupWindow, AResizedPopupReopensAtTheLastExtent) {
+    // arrange an owner and a shown popup whose card the control resized while it was open (§5.1)
+    WindowOptions owner_options;
+    owner_options.title = "popup-resize-owner";
+    owner_options.size = Size{320.0f, 240.0f};
+    std::unique_ptr<Win32PlatformWindow> owner = Win32PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    owner->show();
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-resize";
+    options.size = Size{200.0f, 300.0f};
+    options.native_parent = owner->native_window_handle();
+    options.anchor = Rect::from_origin_size(Point{20.0f, 30.0f}, Size{100.0f, 24.0f});
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(options);
+    ASSERT_NE(platform, nullptr);
+    HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(popup, nullptr);
+    platform->show();
+    // act
+    platform->set_size(Size{140.0f, 100.0f});
+    platform->hide();
+    platform->show();
+    // assert the reopen reapplies the last extent rather than the one it was created with (§5.1)
+    const float scale = static_cast<float>(GetDpiForWindow(popup)) / 96.0f;
+    RECT frame{};
+    ASSERT_NE(GetWindowRect(popup, &frame), 0);
+    EXPECT_NEAR(static_cast<float>(frame.right - frame.left) / scale, 140.0f, 2.0f);
+    EXPECT_NEAR(static_cast<float>(frame.bottom - frame.top) / scale, 100.0f, 2.0f);
+    // cleanup the windows hide, so a later suite starts with no stray surface (§5.3)
+    platform->hide();
+    owner->hide();
+}
+
+TEST(Win32PopupWindow, MovingTheOwnerAfterAResizeKeepsTheNewExtent) {
+    // arrange a shown popup whose card the control resized, and an owner it follows (§5.1)
+    WindowOptions owner_options;
+    owner_options.title = "popup-resize-follow-owner";
+    owner_options.size = Size{320.0f, 240.0f};
+    std::unique_ptr<Win32PlatformWindow> owner = Win32PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    owner->show();
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-resize-follow";
+    options.size = Size{200.0f, 300.0f};
+    options.native_parent = owner->native_window_handle();
+    options.anchor = Rect::from_origin_size(Point{20.0f, 30.0f}, Size{100.0f, 24.0f});
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(options);
+    ASSERT_NE(platform, nullptr);
+    HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(popup, nullptr);
+    platform->show();
+    // act the card shrinks, and then the owner moves (§5.1)
+    platform->set_size(Size{140.0f, 100.0f});
+    HWND owner_window = static_cast<HWND>(const_cast<void*>(owner->native_window_handle().object()));
+    RECT before{};
+    ASSERT_NE(GetWindowRect(popup, &before), 0);
+    SetWindowPos(owner_window, nullptr, 140, 160, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    // assert the moved owner keeps the resized extent, because the placement reads the live popup size (§5.1)
+    const float scale = static_cast<float>(GetDpiForWindow(popup)) / 96.0f;
+    RECT frame{};
+    ASSERT_NE(GetWindowRect(popup, &frame), 0);
+    EXPECT_NEAR(static_cast<float>(frame.right - frame.left) / scale, 140.0f, 2.0f);
+    EXPECT_NEAR(static_cast<float>(frame.bottom - frame.top) / scale, 100.0f, 2.0f);
+    EXPECT_NE(frame.left, before.left);
+    // cleanup the windows hide, so a later suite starts with no stray surface (§5.3)
+    platform->hide();
+    owner->hide();
+}
+
 TEST(Win32PopupWindow, ThePopupCarriesTheAlphaCapableStyleAndReportsTranslucentMetrics) {
     // arrange a popup, which presents its card over the desktop (§5.2, §6.2)
     WindowOptions options;
@@ -845,6 +917,7 @@ TEST(Win32PopupWindow, ThePopupCarriesTheAlphaCapableStyleAndReportsTranslucentM
     EXPECT_TRUE((popup_style & WS_EX_NOREDIRECTIONBITMAP) != 0);
     // assert the popup reports a translucent surface and reserves the cast inset (§5.2, §6.2)
     EXPECT_TRUE(platform->metrics().translucent);
+    EXPECT_TRUE(platform->popup_presents_alpha());
     EXPECT_FLOAT_EQ(platform->popup_shadow_inset(), POPUP_CONTENT_INSET);
     // arrange a normal window, which owns its pixels (§5.3)
     WindowOptions normal_options;
@@ -857,6 +930,32 @@ TEST(Win32PopupWindow, ThePopupCarriesTheAlphaCapableStyleAndReportsTranslucentM
     // assert an ordinary window keeps its redirection bitmap and its opaque metrics (§5.3)
     EXPECT_EQ(static_cast<DWORD>(GetWindowLongPtrW(window, GWL_EXSTYLE)) & WS_EX_NOREDIRECTIONBITMAP, 0u);
     EXPECT_FALSE(normal->metrics().translucent);
+}
+
+TEST(Win32PopupWindow, AWindowedBlend2DPopupReportsTheAlphaItPresents) {
+    // arrange a popup whose swapchain the cpu renderer presents through (§5.2, §6.3)
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-blend2d";
+    options.size = Size{200.0f, 300.0f};
+    std::unique_ptr<Win32PlatformWindow> popup = Win32PlatformWindow::create(options);
+    ASSERT_NE(popup, nullptr);
+    // act
+    albor::blend2d::Blend2DRendererBackend backend;
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(popup->native_handle(), popup->metrics());
+    // assert the cpu surface reports the grant the popup swapchain carries (§5.2, §6.2)
+    ASSERT_NE(surface, nullptr);
+    EXPECT_TRUE(surface->translucent());
+    // arrange an ordinary window, which owns its pixels (§5.3)
+    WindowOptions normal_options;
+    normal_options.title = "popup-blend2d-normal";
+    normal_options.size = Size{200.0f, 300.0f};
+    std::unique_ptr<Win32PlatformWindow> normal = Win32PlatformWindow::create(normal_options);
+    ASSERT_NE(normal, nullptr);
+    const std::unique_ptr<RenderSurface> normal_surface = backend.create_surface(normal->native_handle(), normal->metrics());
+    ASSERT_NE(normal_surface, nullptr);
+    // assert an ordinary window reports no alpha (§5.3)
+    EXPECT_FALSE(normal_surface->translucent());
 }
 
 TEST(Win32PopupWindow, TheCardSitsOneInsetInsideThePopupWindow) {
@@ -965,13 +1064,13 @@ TEST(Win32PopupWindow, APopupNearTheWorkAreaBottomFlipsAboveTheAnchor) {
     HWND popup = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
     ASSERT_NE(popup, nullptr);
     platform->show();
-    // act assert the popup flipped above the trigger, which the work area bottom forced (§5.1)
+    // act assert the card top sits on the trigger top, which is the flip the work area bottom forced (§5.1)
     const float scale = static_cast<float>(GetDpiForWindow(owner_window)) / 96.0f;
     POINT anchor_screen{static_cast<LONG>(std::lround(static_cast<double>(anchor.x) * scale)), static_cast<LONG>(std::lround(static_cast<double>(anchor.y) * scale))};
     ASSERT_NE(ClientToScreen(owner_window, &anchor_screen), 0);
     RECT frame{};
     ASSERT_NE(GetWindowRect(popup, &frame), 0);
-    const LONG height = static_cast<LONG>(std::lround(static_cast<double>(popup_options.size.height) * scale));
     const LONG inset = static_cast<LONG>(std::lround(static_cast<double>(POPUP_CONTENT_INSET) * scale));
-    EXPECT_EQ(frame.top, anchor_screen.y - height + inset);
+    EXPECT_EQ(frame.top + inset, anchor_screen.y);
+    EXPECT_EQ(frame.left + inset, anchor_screen.x);
 }

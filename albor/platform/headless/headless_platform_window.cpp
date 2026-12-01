@@ -80,6 +80,11 @@ namespace albor::headless
         return POPUP_CONTENT_INSET;
     }
 
+    bool HeadlessPlatformWindow::popup_presents_alpha() const {
+        // a headless popup models the translucent surface the framework presents (§5.2)
+        return true;
+    }
+
     void HeadlessPlatformWindow::request_frame() {
         // the request is recorded rather than scheduled, because there is no display link to schedule on (§4.3, AD-18b)
         m_frame_requested = true;

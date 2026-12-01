@@ -55,6 +55,8 @@ namespace albor
         child->m_parent = this;
         // the child learns the engine this subtree already holds, because it joined after the tree was wired (§7.3)
         child->set_animation_engine(m_animations);
+        // a child joining a subtree takes its parent's window server cast rule (§5.2)
+        child->set_shadow_suppressed(m_shadow_suppressed);
         // a fresh child has never drawn, so it starts dirty (§6.1)
         child->m_render_dirty = true;
         child->m_measure_dirty = true;
@@ -76,6 +78,8 @@ namespace albor
         child->m_parent = this;
         // the child learns the engine this subtree already holds, because it joined after the tree was wired (§7.3)
         child->set_animation_engine(m_animations);
+        // a child joining a subtree takes its parent's window server cast rule (§5.2)
+        child->set_shadow_suppressed(m_shadow_suppressed);
         child->m_render_dirty = true;
         child->m_measure_dirty = true;
         child->m_arrange_dirty = true;
@@ -101,6 +105,8 @@ namespace albor
         removed->m_parent = nullptr;
         // a detached subtree is no longer driven by a stage, so its animations are released (§7.3)
         removed->set_animation_engine(nullptr);
+        // a detached subtree no longer lives in the shadowed surface, so its cast is restored (§5.2)
+        removed->set_shadow_suppressed(false);
         // the subtree left the tree, so the parent asks for a frame (§6.1)
         invalidate_layout();
         return removed;
@@ -119,6 +125,8 @@ namespace albor
         overlay->m_parent = this;
         // the overlay borrows the engine of the subtree it joined, because it may animate a dismissal (§7.3)
         overlay->set_animation_engine(m_animations);
+        // an overlay joining a subtree takes its parent's window server cast rule (§5.2)
+        overlay->set_shadow_suppressed(m_shadow_suppressed);
         // a fresh overlay has never drawn, so it starts dirty (§6.1)
         overlay->m_render_dirty = true;
         overlay->m_measure_dirty = true;
@@ -148,6 +156,8 @@ namespace albor
         removed->m_parent = nullptr;
         // a detached overlay is no longer driven by a stage, so its animations are released (§7.3)
         removed->set_animation_engine(nullptr);
+        // a detached overlay no longer lives in the shadowed surface, so its cast is restored (§5.2)
+        removed->set_shadow_suppressed(false);
         // the overlay left the tree, so the root asks for a frame (§6.1)
         invalidate_layout();
         return removed;
@@ -374,9 +384,9 @@ namespace albor
         if (m_bounds.empty() == false && border_width() > 0.0f)
             visual = visual.unioned(m_bounds.inflated(border_width()));
         // a drop shadow paints outside the shape by its offset and its blur reach (§6.2)
-        if (m_bounds.empty() == false && m_drop_shadow.casts()) {
-            // the cast is bounded the same way the scene replay bounds it, so no pixels are left outside (§6.1)
-            const float reach = m_drop_shadow.blur * 3.0f;
+        if (m_bounds.empty() == false && m_drop_shadow.casts() && !m_shadow_suppressed) {
+            // the blur reach is the fringe the cast adds around its offset rectangle (§6.1)
+            const float reach = m_drop_shadow.blur_reach();
             // the cast's own rectangle moves with the offset before the reach grows it (§6.2)
             const Rect cast = Rect{.x = m_bounds.x + m_drop_shadow.offset.x - reach, .y = m_bounds.y + m_drop_shadow.offset.y - reach, .width = m_bounds.width + reach * 2.0f, .height = m_bounds.height + reach * 2.0f};
             // the cast joins the node's own area, because both are painted by this node (§6.1)
@@ -664,6 +674,29 @@ namespace albor
     const Shadow& UiNode::drop_shadow() const {
         // the cast is what the author set, because the tree does not invent one (§6.1)
         return m_drop_shadow;
+    }
+
+    void UiNode::set_shadow_suppressed(bool suppressed) {
+        // an unchanged flag repaints nothing, because the cast it hides is already hidden (§6.1)
+        if (m_shadow_suppressed == suppressed)
+            return;
+        // the old area is damaged, because a cast that reappears has to repaint where it falls (§6.1)
+        const Rect old_visual = visual_bounds();
+        // the flag is stored first, so the invalidation walks a tree that already knows who paints the cast (§5.2)
+        m_shadow_suppressed = suppressed;
+        // every descendant inherits the rule, because the window server shadows the whole surface (§5.2)
+        for (const std::unique_ptr<UiNode>& child : m_children)
+            child->set_shadow_suppressed(suppressed);
+        // every overlay inherits it too, because a floating layer over the popup is still in its window (§5.2)
+        for (const std::unique_ptr<UiNode>& overlay : m_overlays)
+            overlay->set_shadow_suppressed(suppressed);
+        // both extents are damaged, because the cast changes what the window paints (§6.1)
+        invalidate(old_visual.unioned(visual_bounds()));
+    }
+
+    bool UiNode::shadow_suppressed() const {
+        // the flag is inherited from the root the popup marked (§5.2)
+        return m_shadow_suppressed;
     }
 
     void UiNode::set_invalidation_handler(std::function<void()> handler) {

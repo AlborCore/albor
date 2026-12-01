@@ -275,19 +275,21 @@ namespace albor
     }
 
     void Menu::set_corner_radius(float radius) {
-        // an unchanged radius redraws nothing, because the face looks the same (§6.2)
-        if (m_radius == radius)
+        // an unchanged authored radius redraws nothing, because the face looks the same (§6.2)
+        if (m_radius_set && m_radius == radius)
             return;
-        // the radius is stored as written, because a negative one asks for the theme value (§6.2)
+        // the radius is stored as written, because a negative one asks for the hard edge (§6.2)
         m_radius = radius;
+        // the write is recorded, because an authored radius outranks the theme card (§6.2)
+        m_radius_set = true;
         // a radius change is visual only, so the layout passes are left alone (§6.2)
         invalidate();
     }
 
     float Menu::corner_radius() const {
         // an authored radius wins, because the author wrote it for this menu (§6.2)
-        if (m_radius >= 0.0f)
-            return m_radius;
+        if (m_radius_set)
+            return std::max(0.0f, m_radius);
         // a themed menu takes the card radius the design system names (§6.2)
         if (theme() != nullptr)
             return theme()->metrics().panel_radius;
@@ -350,7 +352,7 @@ namespace albor
         if (!visible() || bounds().empty())
             return;
         // the cast falls behind the card, which is what lifts the popup off the surface (§6.2)
-        const Shadow cast = shadow();
+        const Shadow cast = shadow_suppressed() ? Shadow{} : shadow();
         if (cast.casts())
             context.draw_shadow(bounds(), corner_radius(), cast);
         // the face and the hairline are the panel tokens, which is what a floating card reads through (§6.1, §8.4)
@@ -366,6 +368,14 @@ namespace albor
             context.draw_rect(bounds(), paint);
     }
 
+    float Menu::shadow_reach() const {
+        // a suppressed cast paints nothing, so the popup reserves no margin for it (§5.2)
+        if (shadow_suppressed())
+            return 0.0f;
+        // the reach is the cast's own, which is what the popup margin has to cover (§5.2)
+        return shadow().reach();
+    }
+
     Rect Menu::visual_bounds() const {
         // a hidden menu draws nothing, which is the contract every node shares (§6.1)
         if (!visible())
@@ -373,14 +383,12 @@ namespace albor
         // the card and the rows are the base area every menu shares (§6.1)
         Rect visual = Component::visual_bounds();
         // the cast is read once, because the reach and the offset both shape the damage (§6.2)
-        const Shadow cast = shadow();
+        const Shadow cast = shadow_suppressed() ? Shadow{} : shadow();
         if (!cast.casts() || bounds().empty())
             return visual;
-        // the reach is the blur the cast was composed with, which is how the node walk already sizes a shadow (§6.2)
-        const float reach = cast.blur * 3.0f;
-        // the cast covers the card moved by the shadow direction and softened by its blur (§6.2)
-        const Rect cast_bounds = Rect{.x = bounds().x + cast.offset.x - reach, .y = bounds().y + cast.offset.y - reach, .width = bounds().width + reach * 2.0f, .height = bounds().height + reach * 2.0f};
+        // the cast's rectangle moves with the offset, which the blur fringe then grows (§6.1)
+        const float reach = cast.blur_reach();
         // the damage includes the cast, because the next frame must repaint it (§6.1)
-        return visual.unioned(cast_bounds);
+        return visual.unioned(Rect{.x = bounds().x + cast.offset.x - reach, .y = bounds().y + cast.offset.y - reach, .width = bounds().width + reach * 2.0f, .height = bounds().height + reach * 2.0f});
     }
 } // namespace albor

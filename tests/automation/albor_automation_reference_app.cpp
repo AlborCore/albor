@@ -10,10 +10,14 @@
 #include <vector>
 
 #include "albor/application/application.h"
+#include "albor/application/window_stage.h"
 #include "albor/commands/command.h"
 #include "albor/platform/headless/headless_event_loop.h"
 #include "albor/render/render-software/software_renderer_backend.h"
+#include "albor/style/theme.h"
+#include "albor/style/theme_builder.h"
 #include "albor/text/text_engine.h"
+#include "albor/widgets/menu.h"
 #include "albor/window/platform_window_factory.h"
 #include "todo/todo.h"
 #include "widget_form.h"
@@ -99,6 +103,36 @@ int main(int argc, char** argv) {
     const std::unique_ptr<albor::Command> exit_command = application.commands().declare("test.exit", "Exit");
     // the action tears the window down, which ends the host session from inside the serve (§10.3)
     exit_command->set_action([&application, handle](const albor::CommandInvocation&) { (void)application.destroy_window(handle); });
+    // the popup commands drive the floating card a client captures through the automation host (§5.2, §10.3)
+    const albor::Theme popup_theme = albor::ThemeBuilder::light(albor::Accents{});
+    // the row gives the card a menu row, which is what the popup presents (§18.2)
+    const std::unique_ptr<albor::Command> popup_item = application.commands().declare("test.popup.item", "Popup item");
+    // the popup handle is retained, because a later command reopens or repaints the same surface (§5.1)
+    albor::WindowHandle popup;
+    // the builder hands the host the card the visual suite reads (§5.1)
+    const albor::PopupRootBuilder popup_builder = [&popup_theme, &popup_item](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+        auto menu = std::make_unique<albor::Menu>(&engine, &text);
+        menu->set_theme(&popup_theme);
+        menu->add_item(*popup_item);
+        return menu;
+    };
+    // opening the popup is the command the client invokes before it captures the card (§10.3)
+    const std::unique_ptr<albor::Command> popup_command = application.commands().declare("test.popup", "Popup");
+    popup_command->set_action([&application, handle, &popup, &popup_builder, &popup_theme](const albor::CommandInvocation&) {
+        if (popup.valid()) {
+            application.show_popup(popup);
+            return;
+        }
+        popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{40.0f, 40.0f}, albor::Size{120.0f, 24.0f}), albor::Size{200.0f, 120.0f}, popup_builder, popup_theme.palette().panel_background[0], [] {});
+    });
+    // rewriting the popup clear is the regression the visual suite proves stays transparent (§5.2)
+    const std::unique_ptr<albor::Command> popup_background = application.commands().declare("test.popup.background", "Popup background");
+    popup_background->set_action([&application, &popup](const albor::CommandInvocation&) {
+        if (popup.valid())
+            application.set_window_background(popup, albor::Color::rgb(0.9f, 0.2f, 0.2f));
+    });
+    // the frame counter lets the visual suite prove the rewrite reached the popup surface (§5.2, §6.1)
+    const std::unique_ptr<albor::Command> popup_frames = application.commands().declare("test.popup.frames", "Popup frames");
     // the first frame arranges the tree and binds the window to the host (§6.1, §10.3)
     application.pump();
     // the stop file lets the client end the process and remove the host directory cleanly (§10.3)
@@ -109,6 +143,9 @@ int main(int argc, char** argv) {
             break;
         // each pump fires the host's repeating serve timer on the ui thread (§6.1, §10.3)
         application.pump();
+        // the published label names the popup frames a capture can see, which the visual suite waits on (§5.2)
+        const albor::WindowStage* popup_stage = popup.valid() ? application.stage(popup) : nullptr;
+        popup_frames->set_label(popup_stage != nullptr ? std::to_string(popup_stage->frame_count()) : std::string("0"));
         // the exit command closed the only window, which ends the fixture with it (§10.3)
         if (application.window_count() == 0)
             break;

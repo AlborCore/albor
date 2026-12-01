@@ -75,6 +75,15 @@ namespace albor
         // hand out the cast inset a popup owned by this window reserves, which the platform decides (§5.2)
         [[nodiscard]] float popup_shadow_inset() const;
 
+        // report whether a popup owned by this window can present per pixel alpha (§5.2)
+        [[nodiscard]] bool popup_presents_alpha() const;
+
+        // report whether the window server draws the popup shadow, which the card then leaves to it (§5.2)
+        [[nodiscard]] bool popup_shadow_from_window_server() const;
+
+        // recompute the popup shadow from the frame the window server last presented (§5.2)
+        void invalidate_popup_shadow();
+
         // read the appearance the system renders with, which the platform is the authority on (§5.3, §8.4)
         [[nodiscard]] SystemAppearance system_appearance() const;
 

@@ -115,8 +115,8 @@ namespace albor::blend2d
             description.Scaling = DXGI_SCALING_STRETCH;
             // the flip model is the only presentation model a composition swapchain accepts (§5.3)
             description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-            // the window owns its pixels, so the frame alpha is composited by the scene rather than the desktop (§6.3)
-            description.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+            // a translucent popup hands its frame alpha to the compositor, while an ordinary window keeps it (§5.2, §6.3)
+            description.AlphaMode = metrics.translucent ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
             // the process device creates the buffers, which the visual then composes into the window (§5.3, §6.3)
             ComPtr<IDXGISwapChain1> swap_chain;
             // the factory is shared with the presents, so the attach runs on the same serialized path (§6.3)
@@ -190,6 +190,19 @@ namespace albor::blend2d
             [[nodiscard]] const WindowMetrics& metrics() const override {
                 // the metrics mirror the last resize, which the executor compares a scene against (§6.2)
                 return m_metrics;
+            }
+
+            // override: report the alpha mode the swapchain actually took (§6.2)
+            [[nodiscard]] bool translucent() const override {
+                // a windowed surface reports the compositor's grant, so an opaque fallback never claims alpha (§6.2)
+                if (m_swap_chain != nullptr) {
+                    DXGI_SWAP_CHAIN_DESC1 description{};
+                    if (m_swap_chain->GetDesc1(&description) == S_OK)
+                        return description.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED;
+                    return false;
+                }
+                // an offscreen surface carries the requested alpha, which no compositor can override (§6.2)
+                return m_metrics.translucent;
             }
 
             // override: resize the swapchain and the raster together, which a backing scale change drives (AD-27)
