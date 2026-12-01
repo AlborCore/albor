@@ -116,19 +116,21 @@ jobs:
         if: matrix.enable
         working-directory: .build-${{ matrix.preset }}/tests
         run: |
-          # coverage wraps both suites so one report measures the same binaries as the other platforms
+          # coverage wraps the runtime suites so one report measures the same binaries as the other platforms
           if [ "${{ matrix.preset }}" = "coverage" ]; then
             # the coverage tool requires windows separators, so cygpath keeps every path in that form
             root="$(cygpath -w "$GITHUB_WORKSPACE")"
             sources="$root\\albor"
-            # the font suite exports a binary report first, so both suites can share one cobertura file
+            # the font suite exports a binary report first, so the profiled runs can share one cobertura file
             OpenCppCoverage --sources "$sources" --export_type="binary:$root\\coverage-fonts.cov" --working_dir . -- ./albor-generated-font-checks.exe
-            # the main suite imports that report, which puts both runs under the windows flag
+            # the main suite imports that report, which puts both profiled runs under the windows flag
             OpenCppCoverage --sources "$sources" --input_coverage="$root\\coverage-fonts.cov" --export_type="cobertura:$root\\coverage.xml" --working_dir . -- ./albor-tests.exe
+            # the generated icon checks run outside the profile, because their unit is generated code
+            ./albor-generated-icon-checks.exe
             # the binary report is merged, so only the cobertura file remains for the upload
             rm -f "$(cygpath -u "$root\\coverage-fonts.cov")"
           else
-            ./albor-tests && ./albor-generated-font-checks
+            ./albor-tests && ./albor-generated-font-checks && ./albor-generated-icon-checks
           fi
 
       - name: python automation compatibility

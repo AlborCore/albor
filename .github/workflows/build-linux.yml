@@ -120,7 +120,7 @@ jobs:
       - name: unit tests
         if: matrix.enable
         working-directory: .build-${{ matrix.preset }}/tests
-        run: ./albor-tests && ./albor-generated-font-checks
+        run: ./albor-tests && ./albor-generated-font-checks && ./albor-generated-icon-checks
 
       - name: python automation compatibility
         if: matrix.enable && matrix.preset == 'debug'
@@ -248,7 +248,7 @@ jobs:
           llvm-profdata-18 merge -sparse coverage-*.profraw -o coverage.profdata
           objects=()
           # only the binaries that ran under coverage are passed, so the profile matches the objects
-          for name in albor-tests albor-generated-font-checks albor-linux-tests; do
+          for name in albor-tests albor-generated-font-checks albor-generated-icon-checks albor-linux-tests; do
             path="./.build-coverage/tests/$name"
             if [ ! -f "$path" ] && [ -f "$path.exe" ]; then
               path="$path.exe"
@@ -403,7 +403,7 @@ jobs:
 
       - name: unit tests
         working-directory: .build-release/tests
-        run: ./albor-tests && ./albor-generated-font-checks
+        run: ./albor-tests && ./albor-generated-font-checks && ./albor-generated-icon-checks
 
       - name: linux wayland tests
         working-directory: .build-release/tests

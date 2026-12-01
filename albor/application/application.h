@@ -245,6 +245,18 @@ namespace albor
         // hand out the commands this application shares across every window, which is one registry per run (§18.1)
         [[nodiscard]] CommandRegistry& commands();
 
+        // install the icon every window inherits when it sets none, which a later window picks up (§5.1)
+        void set_application_icon(std::shared_ptr<const IconSet> icon);
+
+        // hand out the application icon every window inherits (§5.1)
+        [[nodiscard]] const std::shared_ptr<const IconSet>& application_icon() const;
+
+        // install the reverse-DNS identity the platform associates with every window (§5.3)
+        void set_application_id(std::string id);
+
+        // hand out the application identity every window carries (§5.3)
+        [[nodiscard]] const std::string& application_id() const;
+
     private:
         // build the named component over the engines a stage owns, choosing the constructor its shape declares (§8.1)
         template <class Root>
@@ -262,6 +274,9 @@ namespace albor
                 return std::make_unique<Root>();
             }
         }
+
+        // fill the application-level icon and identity a window inherits when it names none (§5.1, §5.3)
+        [[nodiscard]] WindowOptions resolve_window_options(const WindowOptions& options) const;
 
         // build a window and its stage, with the listener and the native close hook the caller needs (§5.3, §6.1)
         WindowHandle create_window_impl(const WindowOptions& options, RootBuilder builder, const MainWindowConfig& config, std::function<void()> on_native_closed, bool keep_on_native_close);
@@ -316,6 +331,12 @@ namespace albor
 
         // the commands every window of this run shares, which is one registry and one history (§18.1)
         CommandRegistry m_commands;
+
+        // the icon a window inherits when it sets none, which a later window picks up (§5.1)
+        std::shared_ptr<const IconSet> m_application_icon;
+
+        // the reverse-DNS identity the platform associates with every window (§5.3)
+        std::string m_application_id;
 
         // the native loop the application pumps, which is never null for a live application
         std::unique_ptr<PlatformEventLoop> m_event_loop;

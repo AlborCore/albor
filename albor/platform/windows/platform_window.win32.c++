@@ -3,18 +3,23 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#include <windowsx.h>
 
 #include <imm.h>
+#include <shobjidl_core.h>
+#include <windowsx.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "albor/platform/windows/text_encoding.h"
+#include "albor/render/icon_set.h"
+#include "albor/render/image_resource.h"
 
 namespace albor
 {
@@ -81,6 +86,12 @@ namespace albor
 
         // the style the window was created with, which a later resize adjusts the frame against (§5.1)
         DWORD style = 0;
+
+        // the big icon the window owns, which the title bar and the switcher show (§5.1)
+        HICON big_icon = nullptr;
+
+        // the small icon the window owns, which a small title bar shows (§5.1)
+        HICON small_icon = nullptr;
     };
 
     namespace
@@ -422,6 +433,148 @@ namespace albor
             std::wstring wide(static_cast<std::size_t>(bytes) / sizeof(wchar_t), L'\0');
             ImmGetCompositionStringW(context, kind, wide.data(), bytes);
             return utf8_from_units(wide.data(), static_cast<int>(wide.size()));
+        }
+
+        // recover a straight colour channel from a premultiplied one, which a win32 icon blends with (§5.1)
+        std::uint8_t straight_channel(std::uint8_t channel, std::uint8_t alpha) {
+            // a transparent pixel carries no colour, so every channel stays zero (§5.1)
+            if (alpha == 0)
+                return 0;
+            // the channel is divided back out, rounding to the nearest step (§5.1)
+            const std::uint32_t scaled = (static_cast<std::uint32_t>(channel) * 255u + alpha / 2u) / alpha;
+            // the rounded value saturates at the byte range, because a premultiplied channel may reach it (§5.1)
+            return static_cast<std::uint8_t>(std::min<std::uint32_t>(255u, scaled));
+        }
+
+        // build a win32 icon from a premultiplied image, which WM_SETICON installs per window (§5.1)
+        HICON icon_from_image(const ImageResource& image) {
+            // the extent is the square the icon advertises, which the resource validated at creation (§6.4)
+            const LONG width = static_cast<LONG>(image.width());
+            const LONG height = static_cast<LONG>(image.height());
+            // a zero extent is not an icon, so it is refused before the dib is built (§5.1)
+            if (width <= 0 || height <= 0)
+                return nullptr;
+            // the decoded pixels are what the conversion reads (§6.4)
+            const std::span<const std::uint8_t> source = image.pixels();
+            // a buffer shorter than the extent needs cannot fill the icon, so it is refused (§6.4)
+            if (source.size() < static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u)
+                return nullptr;
+            // the header describes a top down 32-bit bitmap, which is the layout an icon uses (§5.1)
+            BITMAPV5HEADER header{};
+            header.bV5Size = sizeof(header);
+            header.bV5Width = width;
+            header.bV5Height = -height;
+            header.bV5Planes = 1;
+            header.bV5BitCount = 32;
+            header.bV5Compression = BI_BITFIELDS;
+            header.bV5CSType = LCS_WINDOWS_COLOR_SPACE;
+            header.bV5RedMask = 0x00FF0000;
+            header.bV5GreenMask = 0x0000FF00;
+            header.bV5BlueMask = 0x000000FF;
+            header.bV5AlphaMask = 0xFF000000;
+            // the screen context is what a dib section is created through (§5.1)
+            HDC screen = GetDC(nullptr);
+            // a context the system refused leaves no icon (§5.1)
+            if (screen == nullptr)
+                return nullptr;
+            // the colour bitmap receives the converted pixels, which the icon copies from (§5.1)
+            void* color_bits = nullptr;
+            HBITMAP color = CreateDIBSection(screen, reinterpret_cast<BITMAPINFO*>(&header), DIB_RGB_COLORS, &color_bits, nullptr, 0);
+            // the mask marks every pixel opaque, because the alpha channel carries the shape (§5.1)
+            void* mask_bits = nullptr;
+            BITMAPINFO mask_info{};
+            mask_info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+            mask_info.bmiHeader.biWidth = width;
+            mask_info.bmiHeader.biHeight = height;
+            mask_info.bmiHeader.biPlanes = 1;
+            mask_info.bmiHeader.biBitCount = 1;
+            HBITMAP mask = CreateDIBSection(screen, &mask_info, DIB_RGB_COLORS, &mask_bits, nullptr, 0);
+            // the context is released once both bitmaps exist, because neither keeps it (§5.1)
+            ReleaseDC(nullptr, screen);
+            // a bitmap the system refused leaves no icon, which the caller reports as none (§5.1)
+            if (color == nullptr || color_bits == nullptr || mask == nullptr || mask_bits == nullptr) {
+                if (color != nullptr)
+                    DeleteObject(color);
+                if (mask != nullptr)
+                    DeleteObject(mask);
+                return nullptr;
+            }
+            // the mask starts opaque, which the alpha channel then cuts per pixel (§5.1)
+            std::memset(mask_bits, 0, ((static_cast<std::size_t>(width) + 31u) / 32u) * 4u * static_cast<std::size_t>(height));
+            auto* target = static_cast<std::uint8_t*>(color_bits);
+            // every premultiplied rgba pixel becomes one straight bgra icon pixel (§5.1)
+            for (std::size_t pixel = 0; pixel < static_cast<std::size_t>(width) * static_cast<std::size_t>(height); pixel++) {
+                const std::uint8_t* rgba = source.data() + pixel * 4u;
+                const std::uint8_t alpha = rgba[3];
+                // the straight channels are what a win32 icon blends, not the premultiplied ones (§5.1)
+                target[pixel * 4u + 0u] = straight_channel(rgba[2], alpha);
+                target[pixel * 4u + 1u] = straight_channel(rgba[1], alpha);
+                target[pixel * 4u + 2u] = straight_channel(rgba[0], alpha);
+                target[pixel * 4u + 3u] = alpha;
+            }
+            // the icon copies both bitmaps, which this call releases afterwards (§5.1)
+            ICONINFO info{};
+            info.fIcon = TRUE;
+            info.hbmColor = color;
+            info.hbmMask = mask;
+            HICON icon = CreateIconIndirect(&info);
+            // the bitmaps belong to the caller rather than the icon, so they are released now (§5.1)
+            DeleteObject(color);
+            DeleteObject(mask);
+            return icon;
+        }
+
+        // build the icon of one extent from the set, which the title bar and the switcher read (§5.1)
+        HICON icon_for(const IconSet& icons, std::size_t extent) {
+            // the closest size is what the title bar metric asks for, which the set resolves (§5.1)
+            const std::shared_ptr<const ImageResource> image = icons.closest_to(extent);
+            // a set with no usable image installs nothing (§5.1)
+            if (!image)
+                return nullptr;
+            // the image becomes the icon the window owns (§5.1)
+            return icon_from_image(*image);
+        }
+
+        // install the resolved window icon, which win32 keeps per window (§5.1)
+        void apply_icons(Win32WindowState* state, const std::shared_ptr<const IconSet>& icons) {
+            // a window without an icon keeps the class default, which is today's behavior (§5.1)
+            if (!icons)
+                return;
+            // the big icon is the one the title bar and alt-tab show (§5.1)
+            state->big_icon = icon_for(*icons, static_cast<std::size_t>(GetSystemMetrics(SM_CXICON)));
+            // the small icon is the one a small title bar shows (§5.1)
+            state->small_icon = icon_for(*icons, static_cast<std::size_t>(GetSystemMetrics(SM_CXSMICON)));
+            // a converted icon is installed on the window, which replaces the class default (§5.1)
+            if (state->big_icon != nullptr)
+                SendMessageW(state->window, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(state->big_icon));
+            // the small icon follows the same per window rule (§5.1)
+            if (state->small_icon != nullptr)
+                SendMessageW(state->window, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(state->small_icon));
+        }
+
+        // release the icons the window owns, which neither the class nor the system releases (§5.1)
+        void destroy_icons(Win32WindowState* state) {
+            // the big icon is released once the native window that showed it is gone (§5.1)
+            if (state->big_icon != nullptr) {
+                DestroyIcon(state->big_icon);
+                state->big_icon = nullptr;
+            }
+            // the small icon is released the same way (§5.1)
+            if (state->small_icon != nullptr) {
+                DestroyIcon(state->small_icon);
+                state->small_icon = nullptr;
+            }
+        }
+
+        // apply the process identity the taskbar groups windows by, which win32 keeps for the process (§5.3)
+        void apply_application_id(const std::string& id) {
+            // an empty identity keeps the executable derived one, which is today's behavior (§5.3)
+            if (id.empty())
+                return;
+            // the shell api reads utf16, which the platform encoding converts (§5.3)
+            const std::wstring identity = wide_from_utf8(id);
+            // the process adopts the id before the window is created, which grouping reads (§5.3)
+            SetCurrentProcessExplicitAppUserModelID(identity.c_str());
         }
 
         // the window procedure that turns native messages into normalized events, which every window shares (§5.3)
@@ -917,6 +1070,8 @@ namespace albor
         const DWORD ex_style = ex_style_for(options);
         // a popup is owned by its trigger window, while an ordinary window keeps the system cascade (§5.1)
         HWND owner = options.native_parent.valid() ? static_cast<HWND>(const_cast<void*>(options.native_parent.object())) : nullptr;
+        // the process identity is applied before the window exists, because taskbar grouping reads it then (§5.3)
+        apply_application_id(options.application_id);
         // the window is created at the system cascade, and a popup is placed against its anchor below (§5.3)
         HWND window = CreateWindowExW(ex_style, WINDOW_CLASS, wide_from_utf8(options.title).c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT, frame.right - frame.left, frame.bottom - frame.top, owner, nullptr, GetModuleHandleW(nullptr), state.get());
         // a window win32 refused leaves the factory reporting no window, which is the quiet refusal of §5.1
@@ -924,6 +1079,9 @@ namespace albor
             return nullptr;
         // the state now names its window, which is what the metrics and the handle read (§5.3)
         state->window = window;
+        // a popup carries no title bar, so the icon is installed only on a window that shows one (§5.1)
+        if (!state->popup)
+            apply_icons(state.get(), options.icon);
         // a popup with an owner is placed under the anchor before it is ever shown (§5.1)
         if (state->popup && owner != nullptr)
             position_popup(window, owner, state->anchor, state->popup_size);
@@ -944,6 +1102,8 @@ namespace albor
             DestroyWindow(m_state->window);
             m_state->window = nullptr;
         }
+        // the icons belong to the window, so they are released with it (§5.1)
+        destroy_icons(m_state.get());
         m_state->frame_requested = false;
         m_state->visible = false;
     }

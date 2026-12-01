@@ -91,6 +91,10 @@ albor_build_native_component(my-app "${CMAKE_CURRENT_SOURCE_DIR}/chart.ui-manife
 albor_build_ui_component(my-app "${CMAKE_CURRENT_SOURCE_DIR}/panel.ui" --manifest "${CMAKE_CURRENT_SOURCE_DIR}/chart.ui-manifest")
 ```
 
+`albor_build_icon_assets` embeds the declared PNG sizes and generates
+`albor_embedded_icons.h`, which hands back the `IconSet` and the application identity; see
+[Application icons and identity](concepts/application-identity.md#embedding-icon-assets).
+
 All of them run the appropriate driver as a build step, write under the build directory, and
 join the target's sources and include path — an application never names a generated file.
 Declare an imported `.ui` file with its own `albor_build_ui_component` call before the file

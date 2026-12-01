@@ -271,6 +271,12 @@ albor_build_font_assets(my_app
         Inter regular "assets/Inter-Regular.ttf"
         Inter bold "assets/Inter-Bold.ttf")
 
+albor_build_icon_assets(my_app
+    APP_ID org.example.app
+    ICONS
+        16 "assets/app-16.png"
+        32 "assets/app-32.png")
+
 albor_build_ui_component(my_app "${CMAKE_CURRENT_SOURCE_DIR}/side_panel.ui")
 albor_build_ui_component(my_app "${CMAKE_CURRENT_SOURCE_DIR}/main.ui" IMPORTS "${CMAKE_CURRENT_SOURCE_DIR}/side_panel.ui")
 
@@ -281,6 +287,10 @@ target_link_libraries(my_app PRIVATE albor)
 facade is checked against the same faces. The `albor` target already carries the text engine,
 so a consumer does not link `albor-text-harfbuzz-auto` separately. See
 [Fonts](ui-language/fonts.md) for the family and weight rules.
+
+`albor_build_icon_assets` embeds the declared PNG sizes, validates them, and exposes the generated
+`IconSet` and application identity through `albor_embedded_icons.h`. See
+[Application icons and identity](concepts/application-identity.md#embedding-icon-assets).
 
 Each imported `.ui` file gets its own call before the importer, and the importer names its
 direct imports in `IMPORTS`; a relative path resolves beside the importing file. The helper

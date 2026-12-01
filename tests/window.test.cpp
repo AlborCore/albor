@@ -1,3 +1,4 @@
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -5,6 +6,8 @@
 
 #include <gtest/gtest.h>
 
+#include "albor/render/icon_set.h"
+#include "albor/render/resource_factory.h"
 #include "albor/ui/ui_event.h"
 #include "albor/window/platform_window_factory.h"
 #include "albor/window/window.h"
@@ -159,6 +162,71 @@ TEST(WindowOptions, TheDefaultOptionsAreValid) {
     // assert
     EXPECT_TRUE(options.valid());
     EXPECT_EQ(options.validation_error(), nullptr);
+}
+
+TEST(WindowOptions, TheDefaultOptionsCarryNoIconOrApplicationId) {
+    // arrange, act
+    const WindowOptions options;
+    // assert
+    EXPECT_EQ(options.icon, nullptr);
+    EXPECT_TRUE(options.application_id.empty());
+}
+
+TEST(WindowOptions, EqualityComparesTheIconAndIdentity) {
+    // arrange
+    const WindowOptions first;
+    WindowOptions same;
+    WindowOptions other_icon;
+    other_icon.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{});
+    WindowOptions other_identity;
+    other_identity.application_id = "org.example.app";
+    // act, assert
+    EXPECT_EQ(first, same);
+    EXPECT_NE(first, other_icon);
+    EXPECT_NE(first, other_identity);
+}
+
+TEST(IconSet, DropsNullHandlesAndKeepsTheDeclaredOrder) {
+    // arrange
+    ResourceFactory factory;
+    const std::vector<std::uint8_t> small_pixels(2u * 2u * 4u, 0);
+    const std::vector<std::uint8_t> large_pixels(4u * 4u * 4u, 0);
+    const std::shared_ptr<const ImageResource> small = factory.create_image(2, 2, ImageFormat::RGBA8, small_pixels);
+    const std::shared_ptr<const ImageResource> large = factory.create_image(4, 4, ImageFormat::RGBA8, large_pixels);
+    ASSERT_NE(small, nullptr);
+    ASSERT_NE(large, nullptr);
+    // act
+    const IconSet icons({small, nullptr, large});
+    // assert
+    ASSERT_EQ(icons.sizes().size(), 2u);
+    EXPECT_EQ(icons.sizes()[0], small);
+    EXPECT_EQ(icons.sizes()[1], large);
+    EXPECT_EQ(icons.largest(), large);
+}
+
+TEST(IconSet, ClosestToSelectsTheNearestExtent) {
+    // arrange
+    ResourceFactory factory;
+    const std::shared_ptr<const ImageResource> image16 = factory.create_image(16, 16, ImageFormat::RGBA8, std::vector<std::uint8_t>(16u * 16u * 4u, 0));
+    const std::shared_ptr<const ImageResource> image32 = factory.create_image(32, 32, ImageFormat::RGBA8, std::vector<std::uint8_t>(32u * 32u * 4u, 0));
+    const std::shared_ptr<const ImageResource> image48 = factory.create_image(48, 48, ImageFormat::RGBA8, std::vector<std::uint8_t>(48u * 48u * 4u, 0));
+    ASSERT_NE(image16, nullptr);
+    ASSERT_NE(image32, nullptr);
+    ASSERT_NE(image48, nullptr);
+    const IconSet icons({image16, image32, image48});
+    // act, assert
+    EXPECT_EQ(icons.closest_to(20), image16);
+    EXPECT_EQ(icons.closest_to(30), image32);
+    EXPECT_EQ(icons.closest_to(100), image48);
+}
+
+TEST(IconSet, AnEmptySetHandsBackNothing) {
+    // arrange, act
+    const IconSet icons({});
+    // assert
+    EXPECT_TRUE(icons.sizes().empty());
+    EXPECT_EQ(icons.largest(), nullptr);
+    EXPECT_EQ(icons.closest_to(32), nullptr);
 }
 
 TEST(WindowOptions, AnEmptyTitleIsRefused) {

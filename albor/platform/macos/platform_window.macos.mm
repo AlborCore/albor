@@ -1,12 +1,17 @@
 #include "albor/platform/macos/platform_window.h"
 
 #import <AppKit/AppKit.h>
+#import <CoreFoundation/CoreFoundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <algorithm>
 #include <cstddef>
 #include <memory>
 #include <string>
+
+#include "albor/render/icon_set.h"
+#include "albor/render/image_resource.h"
 
 // the delegate the native window consults before it closes, which is the veto point of §5.2
 @interface AlborWindowDelegate : NSObject <NSWindowDelegate>
@@ -624,6 +629,58 @@ namespace albor
             return mask;
         }
 
+        // convert the largest image to the app icon, which appkit shows in the dock and switcher (§5.1)
+        void apply_application_icon(const std::shared_ptr<const ImageResource>& image) {
+            // a set with no usable image leaves the current app icon alone (§5.1)
+            if (!image)
+                return;
+            // the extent and the pixels are what the image is built from (§6.4)
+            const std::size_t width = image->width();
+            const std::size_t height = image->height();
+            const auto pixels = image->pixels();
+            // a zero extent or a short buffer cannot form an image, so the app icon stays (§6.4)
+            if (width == 0 || height == 0 || pixels.size() < width * height * 4u)
+                return;
+            // the provider copies the bytes, so the image outlives the resource handle (§5.1)
+            CFDataRef data = CFDataCreate(nullptr, pixels.data(), static_cast<CFIndex>(pixels.size()));
+            // a copy the system refused leaves the app icon alone (§5.1)
+            if (data == nullptr)
+                return;
+            // the provider reads the immutable bytes, which the data retains (§5.1)
+            CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+            // the local data reference is released once the provider holds it (§5.1)
+            CFRelease(data);
+            // a provider the system refused leaves the app icon alone (§5.1)
+            if (provider == nullptr)
+                return;
+            // the device rgb space is what an app icon is drawn in (§5.1)
+            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+            // a colour space the system refused leaves the app icon alone (§5.1)
+            if (space == nullptr) {
+                CGDataProviderRelease(provider);
+                return;
+            }
+            // the resource carries premultiplied rgba, which the bitmap info names (§6.4)
+            const CGBitmapInfo bitmap_info = static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | static_cast<CGBitmapInfo>(kCGBitmapByteOrder32Big);
+            // the image copies no data, because the provider retains the bytes (§5.1)
+            CGImageRef generated = CGImageCreate(width, height, 8, 32, width * 4u, space, bitmap_info, provider, nullptr, false, kCGRenderingIntentDefault);
+            // the space and the provider are retained by the image, so the local references are released (§5.1)
+            CGColorSpaceRelease(space);
+            CGDataProviderRelease(provider);
+            // an image the system refused leaves the app icon alone (§5.1)
+            if (generated == nullptr)
+                return;
+            // the appkit image carries the pixel extent, which the dock draws at its largest size (§5.1)
+            NSImage* icon = [[NSImage alloc] initWithCGImage:generated size:NSMakeSize(static_cast<CGFloat>(width), static_cast<CGFloat>(height))];
+            // the image is retained by the application, so the local reference is released here (§5.1)
+            CGImageRelease(generated);
+            // an appkit image the system refused leaves the app icon alone (§5.1)
+            if (icon == nil)
+                return;
+            // the shared application is the surface that shows the dock icon (§5.1)
+            [[NSApplication sharedApplication] setApplicationIconImage:icon];
+        }
+
         WindowMetrics metrics_of(NSWindow* window) {
             // the window a resize arrived on is measured, and one with no content view has no area to report (§5.3)
             NSView* content = window.contentView;
@@ -743,6 +800,9 @@ namespace albor
         // arc owns the window, so appkit must not release it when it closes, which is the over release of #150 (§5.3)
         window.releasedWhenClosed = NO;
         window.title = [NSString stringWithUTF8String:options.title.c_str()];
+        // the resolved icon becomes the application icon, because appkit has no per window title bar icon (§5.1)
+        if (!popup && options.icon)
+            apply_application_icon(options.icon->largest());
         // the content view carries the requested content extent, which appkit frames with the title bar (§5.3, AD-27)
         const NSRect content_frame = NSMakeRect(0.0, 0.0, static_cast<double>(options.size.width), static_cast<double>(options.size.height));
         AlborContentView* content = [[AlborContentView alloc] initWithFrame:content_frame];

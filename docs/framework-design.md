@@ -224,8 +224,10 @@ queue, timers, command registry, renderer backend, text engine and window stages
   `WindowModal` requires a live parent. The gate drops input before dispatch, so commands and the
   host observer never see a blocked event.
 - `WindowOptions` carries title, size, role, modality, parent, logical popup anchor, visibility,
-  resize flag and dialog conventions. An owned window closes with its owner; transients are torn
-  down before dialogs, deepest first. A vetoed close leaves the subtree open.
+  resize flag, dialog conventions, an optional `IconSet` and the application identity the platform
+  associates with the window. A null icon inherits the application icon, and an empty identity keeps
+  the platform default. An owned window closes with its owner; transients are torn down before
+  dialogs, deepest first. A vetoed close leaves the subtree open.
 - Opening a dialog activates it and remembers the focused parent control by author `id`; closing it
   activates the parent and restores that control.
 - A `WindowHandle` is non-owning. Application code never holds an owning raw `Window*`.
@@ -238,6 +240,11 @@ A platform adapter owns native window lifetime, DPI metrics, appearance, input t
 handoff and accessibility attachment. The headless adapter has no native window: it exposes
 synthetic metrics, explicit `raise_resize` / `raise_event` / `raise_close_request`, an empty native
 handle, and explicit frame pumping. It is a test surface, not an application surface.
+
+The platform adapter maps the resolved application icon and identity to its native mechanism:
+Win32 sets `WM_SETICON` per window and the process AppUserModelID, AppKit assigns the application
+icon image, Wayland sets the toplevel `app_id`, and X11 writes `WM_CLASS` and `_NET_WM_ICON`. The
+values are creation-time: an application sets them before creating the windows that inherit them.
 
 A surface that returns to screen after a hide repeats the platform's map handshake before the
 platform attaches a buffer: the platform commits the surface without a buffer and dispatches the
@@ -535,3 +542,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.1 | 2026-11-21 | Audit completed: authoritative status, legacy reference crosswalk, pre-release gap decisions recorded in `status.md` (#263). |
 | 1.2 | 2026-11-22 | §5.3 records the remap handshake a hidden surface repeats before presenting, and the eviction of a connection whose display reports a fatal error (#271). |
 | 1.3 | 2026-11-24 | §13.2 names the out-of-process Python automation compatibility harness; GAP-01 (#25) is closed with the harness, its fixture app and three-platform CI; `status.md` drops it from the stable-tag blockers. |
+| 1.4 | 2026-11-30 | §5.2 records the optional window icon and application identity, and §5.3 names the native mapping and the creation-time contract (#286). |

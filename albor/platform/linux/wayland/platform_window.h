@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <string_view>
 
 #include "albor/core/geometry.h"
@@ -98,6 +99,9 @@ namespace albor
 
         // report whether the window carries the libdecor client-side frame, which the decoration test asserts (§5.3)
         [[nodiscard]] bool uses_client_side_frame() const;
+
+        // report the app id the adapter applied to the toplevel, which a test asserts on (§5.3)
+        [[nodiscard]] std::string application_id() const;
 
         // override: read the colour scheme the portal reports, which the portable dark scheme stands in for (§5.3, §8.4)
         [[nodiscard]] SystemAppearance system_appearance() const override;

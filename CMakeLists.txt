@@ -457,7 +457,7 @@ if(ALBOR_DEV_BUILD)
     endforeach()
 
     # the codegen drivers are executables a consumer build runs, which the installed helpers locate through their prefix (AD-19)
-    install(TARGETS albor-codegen albor-manifest-glue albor-font-embed RUNTIME DESTINATION tools/albor)
+    install(TARGETS albor-codegen albor-manifest-glue albor-font-embed albor-icon-embed RUNTIME DESTINATION tools/albor)
 
     # the export lives at lib/cmake/albor, which vcpkg's fixup relocates for every configuration a triplet requests (AD-19)
     install(EXPORT albor-targets FILE albor-targets.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/albor)

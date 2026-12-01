@@ -104,6 +104,7 @@ are the framework's choice. The target map and advanced composition are on
 | --- | --- | --- |
 | Application, event loop, tasks, timers | Full | Wayland loop with timerfd pacing |
 | Window roles and close request | Partial | Normal, Dialog and Tool are parented toplevels; Popup uses `xdg_popup` + `xdg_positioner`; close veto is framework-enforced; a hidden window that returns to screen repeats the `xdg-shell` initial commit before any buffer, which a strict compositor accepts |
+| Application icon and identity | Full | the Wayland toplevel `app_id` and the X11 `WM_CLASS` follow `Application::set_application_id`, and X11 writes `_NET_WM_ICON` from the application icon set; the launcher icon still comes from the installed `.desktop` entry and its hicolor PNG |
 | Window modality and parent windows | Full | the framework gate enforces it before dispatch; Wayland has no native dialog role |
 | Clipboard | Partial | `wl_data_device` text selection; readiness follows the seat and the data-device manager, so a headless compositor without a seat has no clipboard |
 | IME and text composition | Partial | `text-input-v3`; candidate anchor; surrounding text is not sent yet |
@@ -137,6 +138,7 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | --- | --- | --- |
 | Application, event loop, tasks, timers | Full | Win32 message loop and waitable timer pacing |
 | Window roles and close request | Full | Normal, Dialog, Tool, Popup; close veto |
+| Application icon and identity | Full | per-window `WM_SETICON` for the title bar, Alt-Tab switcher and taskbar; `SetCurrentProcessExplicitAppUserModelID` groups the taskbar button; the executable icon remains an `.ico` resource the application embeds |
 | Window modality and parent windows | Full | WindowModal and ApplicationModal are enforced before dispatch; an owned dialog closes with its parent; opening activates it and closing restores the parent control (§5.1) |
 | Window events | Full | resize, DPI, close, pointer, keyboard, wheel, appearance |
 | Clipboard | Full | native Win32 clipboard; 2 integration tests |
@@ -176,7 +178,7 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | LSP, preview host and inspector | Dev/Test | excluded from Release at link time |
 | Automation core and MCP server | Dev/Test | named-pipe transport; 10 transport tests and a host MCP exchange test; layout bounds, pointer/key input and typed value, state and range reads |
 | Accessibility | Full with gaps | UI Automation; 25 suite tests including a client walk; range and text writes, expand/collapse and radio-group selection patterns exposed; a publish that changed the roots raises `ChildrenInvalidated` on the window; only structure is announced, so state, name, selection and focus changes raise no event |
-| Examples (`hello-world`, `form`, `vertical-slice`) | Full | all build on macOS; the vertical slice is driven end to end through the MCP automation host and captures PNG frames |
+| Examples (`hello-world`, `form`, `vertical-slice`, `app-icon`) | Full | all build on macOS; the vertical slice is driven end to end through the MCP automation host and captures PNG frames; `app-icon` sets the application icon and identity from the generated asset |
 
 Windows has a `windows-coverage` job alongside `macos-coverage`: the instrumented suite runs
 under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov flag. The
@@ -188,6 +190,7 @@ under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov 
 | --- | --- | --- |
 | Application, event loop, tasks, timers | `application/` | shipped |
 | Window roles, modality, close request | `window/` | shipped |
+| Application icon and identity | `window/`, `application/`, `render/`, `platform/` | shipped — `IconSet`, per-window `WM_SETICON`, the AppKit application image, the Wayland `app_id` and the X11 `WM_CLASS`/`_NET_WM_ICON` |
 | Native file dialogs | `application/`, `platform/` | shipped — appkit panels, shell dialogs, the XDG portal chooser and a scripted headless backend |
 | Platform abstraction (macOS, Windows, Linux Wayland and X11, headless) | `platform/` | shipped |
 | Render surface, metrics, scale factor | `render/` | shipped |
