@@ -297,10 +297,11 @@ output scale of 2, so the integer scale path is exercised. Weston does not adver
 example sway 1.12 with its headless backend and `output HEADLESS-1 scale 1.5`; the suite
 then asserts the reported factor, and `ALBOR_EXPECT_SCALE=1.5` makes the assertion exact
 rather than a capability skip. Weston advertises neither `wp_fractional_scale_v1` nor
-`xdg_toplevel_icon_manager_v1`, so the toplevel icon attachment is proven against a desktop
-compositor that does, such as KWin 6.8: the headless run asserts the no-global path (no icon
-buffers, no protocol error) and the attachment assertions skip there. The Linux CI jobs run the
-Wayland, X11 and example suites on lavapipe. A headless compositor has no real input devices or decorations, so a
+`xdg_toplevel_icon_manager_v1`, so the headless run asserts the icon no-global path (no icon
+buffers, no protocol error) and skips only the attachment assertions. The coverage job runs the
+icon tests a second time under labwc 0.20.2 in a container, which advertises the manager, so the
+icon client path is measured instead of skipped; KWin 6.8 proves the same path on a desktop. The
+Linux CI jobs run the Wayland, X11 and example suites on lavapipe. A headless compositor has no real input devices or decorations, so a
 compositor-driven popup dismissal and the decorated desktop path still need a real Wayland
 session; the suite does not claim desktop parity.
 

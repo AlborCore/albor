@@ -177,6 +177,40 @@ jobs:
           export ALBOR_EXPECT_SCALE=2
           ./albor-linux-tests --gtest_filter='-X11Platform.*'
 
+      # the headless weston the suite runs on does not advertise xdg-toplevel-icon-v1, so the icon client path would stay
+      # uncovered (BDG-12); labwc does advertise it and runs headless without a session bus, so the icon tests prove the
+      # path against a real compositor there (§5.1)
+      - name: linux wayland icon coverage
+        if: matrix.enable && matrix.preset == 'coverage'
+        env:
+          LABWC_IMAGE: fedora:45
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
+            -w "$GITHUB_WORKSPACE" \
+            -e LLVM_PROFILE_FILE="$GITHUB_WORKSPACE/coverage-icon-%p.profraw" \
+            "$LABWC_IMAGE" bash -c '
+              set -e
+              dnf install -y -q labwc wayland-utils libwayland-client libwayland-cursor libxkbcommon dbus-libs libxcb libXau pango cairo glib2 fontconfig freetype libpng pixman vulkan-loader systemd-libs libffi >/dev/null 2>&1
+              export XDG_RUNTIME_DIR=/tmp/albor-xdg
+              mkdir -p "$XDG_RUNTIME_DIR"
+              chmod 700 "$XDG_RUNTIME_DIR"
+              WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 WLR_RENDERER=pixman labwc -c /dev/null >/tmp/labwc.log 2>&1 &
+              for attempt in $(seq 1 100); do
+                if ls "$XDG_RUNTIME_DIR"/wayland-* >/dev/null 2>&1; then
+                  break
+                fi
+                sleep 0.1
+              done
+              export WAYLAND_DISPLAY=$(basename $(ls "$XDG_RUNTIME_DIR"/wayland-* | head -1))
+              if ! wayland-info | grep -q xdg_toplevel_icon_manager_v1; then
+                echo "labwc does not advertise xdg_toplevel_icon_manager_v1" >&2
+                exit 1
+              fi
+              cd "$GITHUB_WORKSPACE/tests"
+              ./albor-linux-tests --gtest_filter="WaylandPlatform.*Icon*"
+            '
+
       - name: linux x11 tests
         if: matrix.enable
         working-directory: .build-${{ matrix.preset }}/tests
