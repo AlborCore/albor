@@ -208,7 +208,7 @@ jobs:
                 echo "labwc does not advertise xdg_toplevel_icon_manager_v1" >&2
                 exit 1
               fi
-              cd "$GITHUB_WORKSPACE/tests"
+              cd "$GITHUB_WORKSPACE/.build-coverage/tests"
               ./albor-linux-tests --gtest_filter="WaylandPlatform.*Icon*"
             '
 
