@@ -265,8 +265,10 @@ handle, and explicit frame pumping. It is a test surface, not an application sur
 
 The platform adapter maps the resolved application icon and identity to its native mechanism:
 Win32 sets `WM_SETICON` per window and the process AppUserModelID, AppKit assigns the application
-icon image, Wayland sets the toplevel `app_id`, and X11 writes `WM_CLASS` and `_NET_WM_ICON`. The
-values are creation-time: an application sets them before creating the windows that inherit them.
+icon image, Wayland sets the toplevel `app_id` and attaches the `IconSet` pixels through
+`xdg-toplevel-icon-v1` where the compositor advertises it, and X11 writes `WM_CLASS` and
+`_NET_WM_ICON`. The values are creation-time: an application sets them before creating the windows
+that inherit them.
 
 A surface that returns to screen after a hide repeats the platform's map handshake before the
 platform attaches a buffer: the platform commits the surface without a buffer and dispatches the
@@ -568,3 +570,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.2 | 2026-11-22 | §5.3 records the remap handshake a hidden surface repeats before presenting, and the eviction of a connection whose display reports a fatal error (#271). |
 | 1.3 | 2026-11-24 | §13.2 names the out-of-process Python automation compatibility harness; GAP-01 (#25) is closed with the harness, its fixture app and three-platform CI; `status.md` drops it from the stable-tag blockers. |
 | 1.4 | 2026-11-30 | §5.2 records the optional window icon and application identity, and §5.3 names the native mapping and the creation-time contract (#286). |
+| 1.5 | 2026-12-01 | §5.3 records the Wayland toplevel icon, which attaches the `IconSet` pixels through `xdg-toplevel-icon-v1` where the compositor advertises it, so a package confined to its own directory carries its icon (#294). |

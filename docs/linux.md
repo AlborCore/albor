@@ -43,9 +43,11 @@ from 2027-04-17, and a floor package built there would be rejected by the symbol
   built-in Cairo frame as the fallback where the compositor has no `xdg-decoration`.
   The frame is compiled into `albor-platform-wayland`, so it installs with the package.
 - The Wayland protocol XMLs (`xdg-shell`, `xdg-decoration`, `text-input-v3`,
-  `xdg-activation-v1`, `fractional-scale-v1`, `viewporter`, `xdg-foreign-unstable-v2`) are
-  vendored at wayland-protocols **1.37** and generated at build time, so the host's protocol
-  package version cannot change the adapter's API.
+  `xdg-activation-v1`, `fractional-scale-v1`, `viewporter`, `xdg-foreign-unstable-v2`,
+  `xdg-toplevel-icon-v1`) are vendored and generated at build time, so the host's protocol
+  package version cannot change the adapter's API. The set is wayland-protocols **1.37** except
+  `xdg-toplevel-icon-v1`, which is **1.50** staging because no earlier release carries the
+  interface.
 - Native file dialogs and the system colour scheme through the XDG desktop portals over the
   session bus. The chooser is single selection; the exported `xdg-foreign` toplevel handle
   names the parent window, `color-scheme` reaches the window listener, and a host without a
@@ -53,8 +55,11 @@ from 2027-04-17, and a floor package built there would be rejected by the symbol
 - `xdg-activation-v1` window activation, with a no-op fallback where the compositor does not
   offer it.
 - The Wayland toplevel `app_id` and the X11 `WM_CLASS` follow `Application::set_application_id`,
-  and X11 writes `_NET_WM_ICON` from the application icon set. The launcher icon itself comes from
-  the installed `.desktop` entry and its hicolor PNG, which stay application packaging.
+  and X11 writes `_NET_WM_ICON` from the application icon set. Where the compositor advertises
+  `xdg_toplevel_icon_manager_v1`, the Wayland adapter also attaches every square icon size as a
+  shared-memory buffer to the toplevel, so a package that may not install a desktop entry still
+  carries its window icon. The launcher icon and taskbar grouping still come from the installed
+  `.desktop` entry and its hicolor PNG, which stay application packaging.
 - `text-input-v3` IME with the candidate anchor; surrounding text is not sent yet.
 - A printable key press commits its character as a `TextInput` event, which is what a text field
   inserts. The text comes from the xkb keymap under the held modifiers, so shift, caps lock and the
@@ -297,8 +302,12 @@ output scale of 2, so the integer scale path is exercised. Weston does not adver
 `wp_fractional_scale_v1`, so the fractional case runs under a compositor that does, for
 example sway 1.12 with its headless backend and `output HEADLESS-1 scale 1.5`; the suite
 then asserts the reported factor, and `ALBOR_EXPECT_SCALE=1.5` makes the assertion exact
-rather than a capability skip. The Linux CI jobs run the Wayland, X11 and example suites on
-lavapipe. A headless compositor has no real input devices or decorations, so a
+rather than a capability skip. Weston advertises neither `wp_fractional_scale_v1` nor
+`xdg_toplevel_icon_manager_v1`, so the headless run asserts the icon no-global path (no icon
+buffers, no protocol error) and skips only the attachment assertions. The coverage job runs the
+icon tests a second time under labwc 0.20.2 in a container, which advertises the manager, so the
+icon client path is measured instead of skipped; KWin 6.8 proves the same path on a desktop. The
+Linux CI jobs run the Wayland, X11 and example suites on lavapipe. A headless compositor has no real input devices or decorations, so a
 compositor-driven popup dismissal and the decorated desktop path still need a real Wayland
 session; the suite does not claim desktop parity.
 

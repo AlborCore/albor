@@ -104,7 +104,7 @@ are the framework's choice. The target map and advanced composition are on
 | --- | --- | --- |
 | Application, event loop, tasks, timers | Full | Wayland loop with timerfd pacing |
 | Window roles and close request | Partial | Normal, Dialog and Tool are parented toplevels; Popup uses `xdg_popup` + `xdg_positioner`; close veto is framework-enforced; a Wayland popup presents per-pixel alpha through the Vulkan swapchain or the CPU shared memory buffer, reports its card as the surface window geometry so a flip stays flush, reserves only the margin its card paints, forwards a margin press over the trigger to it and dismisses on any other press the owner receives, while X11 stays opaque with no margin until the ARGB visual in #290 and carries the same press rule; a hidden window that returns to screen repeats the `xdg-shell` initial commit before any buffer, which a strict compositor accepts |
-| Application icon and identity | Full | the Wayland toplevel `app_id` and the X11 `WM_CLASS` follow `Application::set_application_id`, and X11 writes `_NET_WM_ICON` from the application icon set; the launcher icon still comes from the installed `.desktop` entry and its hicolor PNG |
+| Application icon and identity | Full | the Wayland toplevel `app_id` and the X11 `WM_CLASS` follow `Application::set_application_id`; the Wayland adapter attaches the `IconSet` through `xdg-toplevel-icon-v1` where the compositor advertises it, and X11 writes `_NET_WM_ICON`; the launcher icon still comes from the installed `.desktop` entry and its hicolor PNG, so a package confined to its own directory shows the toplevel icon where the protocol exists and the compositor placeholder where it does not |
 | Window modality and parent windows | Full | the framework gate enforces it before dispatch; Wayland has no native dialog role |
 | Clipboard | Partial | `wl_data_device` text selection; readiness follows the seat and the data-device manager, so a headless compositor without a seat has no clipboard |
 | IME and text composition | Partial | `text-input-v3`; candidate anchor; surrounding text is not sent yet |
@@ -190,7 +190,7 @@ under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov 
 | --- | --- | --- |
 | Application, event loop, tasks, timers | `application/` | shipped |
 | Window roles, modality, close request | `window/` | shipped |
-| Application icon and identity | `window/`, `application/`, `render/`, `platform/` | shipped — `IconSet`, per-window `WM_SETICON`, the AppKit application image, the Wayland `app_id` and the X11 `WM_CLASS`/`_NET_WM_ICON` |
+| Application icon and identity | `window/`, `application/`, `render/`, `platform/` | shipped — `IconSet`, per-window `WM_SETICON`, the AppKit application image, the Wayland `app_id` with `xdg-toplevel-icon-v1`, and the X11 `WM_CLASS`/`_NET_WM_ICON` |
 | Native file dialogs | `application/`, `platform/` | shipped — appkit panels, shell dialogs, the XDG portal chooser and a scripted headless backend |
 | Platform abstraction (macOS, Windows, Linux Wayland and X11, headless) | `platform/` | shipped |
 | Render surface, metrics, scale factor | `render/` | shipped |

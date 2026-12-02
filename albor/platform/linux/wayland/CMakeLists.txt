@@ -67,7 +67,9 @@ set(FRACTIONAL_SCALE_XML "${PROTOCOLS_DIR}/fractional-scale-v1.xml")
 set(VIEWPORTER_XML "${PROTOCOLS_DIR}/viewporter.xml")
 # the export definitions, which name a window to the portal the file dialog rides (§5.3)
 set(XDG_FOREIGN_XML "${PROTOCOLS_DIR}/xdg-foreign-unstable-v2.xml")
-if(NOT EXISTS "${XDG_SHELL_XML}" OR NOT EXISTS "${XDG_DECORATION_XML}" OR NOT EXISTS "${TEXT_INPUT_XML}" OR NOT EXISTS "${XDG_ACTIVATION_XML}" OR NOT EXISTS "${FRACTIONAL_SCALE_XML}" OR NOT EXISTS "${VIEWPORTER_XML}" OR NOT EXISTS "${XDG_FOREIGN_XML}")
+# the toplevel icon definition, which carries the pixels a package confined to its own directory cannot install (§5.1)
+set(XDG_TOPLEVEL_ICON_XML "${PROTOCOLS_DIR}/xdg-toplevel-icon-v1.xml")
+if(NOT EXISTS "${XDG_SHELL_XML}" OR NOT EXISTS "${XDG_DECORATION_XML}" OR NOT EXISTS "${TEXT_INPUT_XML}" OR NOT EXISTS "${XDG_ACTIVATION_XML}" OR NOT EXISTS "${FRACTIONAL_SCALE_XML}" OR NOT EXISTS "${VIEWPORTER_XML}" OR NOT EXISTS "${XDG_FOREIGN_XML}" OR NOT EXISTS "${XDG_TOPLEVEL_ICON_XML}")
     message(FATAL_ERROR "albor-platform-wayland: the vendored protocol definitions are missing")
 endif()
 
@@ -111,6 +113,11 @@ set(XDG_FOREIGN_HEADER "${PROTOCOL_OUTPUT_DIR}/xdg-foreign-client-protocol.h")
 set(XDG_FOREIGN_CODE "${PROTOCOL_OUTPUT_DIR}/xdg-foreign-protocol.c")
 add_custom_command(OUTPUT "${XDG_FOREIGN_HEADER}" "${XDG_FOREIGN_CODE}" COMMAND "${WAYLAND_SCANNER_BIN}" client-header "${XDG_FOREIGN_XML}" "${XDG_FOREIGN_HEADER}" COMMAND "${WAYLAND_SCANNER_BIN}" private-code "${XDG_FOREIGN_XML}" "${XDG_FOREIGN_CODE}" DEPENDS "${XDG_FOREIGN_XML}" VERBATIM)
 
+# the toplevel icon bindings, which carry the pixels a window presents as its own icon (§5.1)
+set(XDG_TOPLEVEL_ICON_HEADER "${PROTOCOL_OUTPUT_DIR}/xdg-toplevel-icon-client-protocol.h")
+set(XDG_TOPLEVEL_ICON_CODE "${PROTOCOL_OUTPUT_DIR}/xdg-toplevel-icon-protocol.c")
+add_custom_command(OUTPUT "${XDG_TOPLEVEL_ICON_HEADER}" "${XDG_TOPLEVEL_ICON_CODE}" COMMAND "${WAYLAND_SCANNER_BIN}" client-header "${XDG_TOPLEVEL_ICON_XML}" "${XDG_TOPLEVEL_ICON_HEADER}" COMMAND "${WAYLAND_SCANNER_BIN}" private-code "${XDG_TOPLEVEL_ICON_XML}" "${XDG_TOPLEVEL_ICON_CODE}" DEPENDS "${XDG_TOPLEVEL_ICON_XML}" VERBATIM)
+
 # the generated protocol code compiles as c, which the language enables for this adapter
 enable_language(C)
 
@@ -121,7 +128,7 @@ file(GLOB_RECURSE LINUX_SOURCES "./*.linux.c++")
 file(GLOB_RECURSE CPP_SOURCES "./*.cpp")
 
 # create the static library from the gathered sources, the private libdecor and the generated bindings
-add_library(albor-platform-wayland STATIC ${LINUX_SOURCES} ${CPP_SOURCES} ${LIBDECOR_SOURCES} "${XDG_SHELL_CODE}" "${XDG_DECORATION_CODE}" "${TEXT_INPUT_CODE}" "${XDG_ACTIVATION_CODE}" "${FRACTIONAL_SCALE_CODE}" "${VIEWPORTER_CODE}" "${XDG_FOREIGN_CODE}")
+add_library(albor-platform-wayland STATIC ${LINUX_SOURCES} ${CPP_SOURCES} ${LIBDECOR_SOURCES} "${XDG_SHELL_CODE}" "${XDG_DECORATION_CODE}" "${TEXT_INPUT_CODE}" "${XDG_ACTIVATION_CODE}" "${FRACTIONAL_SCALE_CODE}" "${VIEWPORTER_CODE}" "${XDG_FOREIGN_CODE}" "${XDG_TOPLEVEL_ICON_CODE}")
 
 # the adapter implements the framework's platform interfaces, which stay free of wayland types (§3.5, AD-05)
 target_include_directories(albor-platform-wayland PUBLIC $<BUILD_INTERFACE:${ALBOR_SOURCE_DIR}> $<BUILD_INTERFACE:${PROTOCOL_OUTPUT_DIR}> $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
@@ -157,7 +164,7 @@ if(ALBOR_LIBDECOR_AVAILABLE)
 endif()
 
 # the third party sources and the machine generated bindings carry no fixable warnings, which the suppression records (§14.2)
-set_source_files_properties("${XDG_SHELL_CODE}" "${XDG_DECORATION_CODE}" "${TEXT_INPUT_CODE}" "${XDG_ACTIVATION_CODE}" "${FRACTIONAL_SCALE_CODE}" "${VIEWPORTER_CODE}" "${XDG_FOREIGN_CODE}" PROPERTIES COMPILE_OPTIONS "-w")
+set_source_files_properties("${XDG_SHELL_CODE}" "${XDG_DECORATION_CODE}" "${TEXT_INPUT_CODE}" "${XDG_ACTIVATION_CODE}" "${FRACTIONAL_SCALE_CODE}" "${VIEWPORTER_CODE}" "${XDG_FOREIGN_CODE}" "${XDG_TOPLEVEL_ICON_CODE}" PROPERTIES COMPILE_OPTIONS "-w")
 if(ALBOR_LIBDECOR_AVAILABLE)
     set_source_files_properties(${LIBDECOR_SOURCES} PROPERTIES COMPILE_OPTIONS "-w")
 endif()
