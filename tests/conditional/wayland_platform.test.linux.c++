@@ -1,10 +1,12 @@
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <wayland-client.h>
 
@@ -14,9 +16,12 @@
 #include "albor/core/env.h"
 #include "albor/platform/linux/common/input_normalization.h"
 #include "albor/platform/linux/wayland/event_loop.h"
+#include "albor/platform/linux/wayland/icon_buffers.h"
 #include "albor/platform/linux/wayland/native_surface.linux.h"
 #include "albor/platform/linux/wayland/platform_window.h"
 #include "albor/platform/linux/wayland/wayland_connection.linux.h"
+#include "albor/render/icon_set.h"
+#include "albor/render/resource_factory.h"
 #include "albor/ui/ui_event.h"
 #include "albor/window/platform_window.h"
 #include "albor/window/window_metrics.h"
@@ -170,6 +175,251 @@ TEST(WaylandPlatform, AWindowWithoutAnApplicationIdKeepsTheDefault) {
     // assert
     ASSERT_NE(window, nullptr);
     EXPECT_EQ(window->application_id(), "albor");
+}
+
+TEST(WaylandPlatform, AToplevelIconCarriesOneBufferPerSquareSize) {
+    // arrange an icon set with two square sizes, which the protocol carries as separate buffers (§5.1)
+    ResourceFactory factory;
+    std::vector<std::uint8_t> small_pixels(4u * 4u * 4u, 0);
+    // the first pixel is premultiplied translucent, which the conversion keeps under the alpha (§5.1)
+    small_pixels[0] = 8;
+    small_pixels[1] = 16;
+    small_pixels[2] = 24;
+    small_pixels[3] = 128;
+    // the second pixel is opaque, so the unchanged channel path is covered too (§5.1)
+    small_pixels[4] = 10;
+    small_pixels[5] = 20;
+    small_pixels[6] = 30;
+    small_pixels[7] = 255;
+    std::vector<std::uint8_t> large_pixels(8u * 8u * 4u, 0);
+    const std::shared_ptr<const ImageResource> small = factory.create_image(4, 4, ImageFormat::RGBA8, small_pixels);
+    const std::shared_ptr<const ImageResource> large = factory.create_image(8, 8, ImageFormat::RGBA8, large_pixels);
+    const IconSet icons(std::vector<std::shared_ptr<const ImageResource>>{small, large});
+    // act
+    const std::vector<wayland::WaylandIconImage> images = wayland::toplevel_icon_images(icons);
+    // assert one buffer per size, in the order the set supplied (§5.1)
+    ASSERT_EQ(images.size(), 2u);
+    EXPECT_EQ(images[0].extent, 4u);
+    EXPECT_EQ(images[1].extent, 8u);
+    // assert every pixel row of a buffer matches the square extent it declares (§5.1)
+    ASSERT_EQ(images[0].pixels.size(), 16u);
+    ASSERT_EQ(images[1].pixels.size(), 64u);
+    // assert the premultiplied channels stay premultiplied in the argb word, which the compositor blends (§5.1)
+    EXPECT_EQ(images[0].pixels[0], 0x80081018u);
+    EXPECT_EQ(images[0].pixels[1], 0xFF0A141Eu);
+}
+
+TEST(WaylandPlatform, AToplevelIconDropsEverySizeTheProtocolCannotCarry) {
+    // arrange a set that mixes a wide size with a square one, which the protocol accepts alone (§5.1)
+    ResourceFactory factory;
+    std::vector<std::uint8_t> wide_pixels(4u * 2u * 4u, 0);
+    std::vector<std::uint8_t> square_pixels(2u * 2u * 4u, 0);
+    const std::shared_ptr<const ImageResource> wide = factory.create_image(4, 2, ImageFormat::RGBA8, wide_pixels);
+    const std::shared_ptr<const ImageResource> square = factory.create_image(2, 2, ImageFormat::RGBA8, square_pixels);
+    const IconSet mixed(std::vector<std::shared_ptr<const ImageResource>>{wide, square});
+    // act
+    const std::vector<wayland::WaylandIconImage> images = wayland::toplevel_icon_images(mixed);
+    // assert the non-square size is dropped and the square one is kept (§5.1)
+    ASSERT_EQ(images.size(), 1u);
+    EXPECT_EQ(images[0].extent, 2u);
+    // assert an empty set names no buffer at all, which leaves the compositor default (§5.1)
+    const IconSet empty(std::vector<std::shared_ptr<const ImageResource>>{});
+    EXPECT_TRUE(wayland::toplevel_icon_images(empty).empty());
+}
+
+TEST(WaylandPlatform, AWindowCarriesTheIconSetItWasGiven) {
+    // arrange a window whose options carry two square sizes (§5.1)
+    ResourceFactory factory;
+    std::vector<std::uint8_t> small_pixels(4u * 4u * 4u, 0);
+    std::vector<std::uint8_t> large_pixels(8u * 8u * 4u, 0);
+    const std::shared_ptr<const ImageResource> small = factory.create_image(4, 4, ImageFormat::RGBA8, small_pixels);
+    const std::shared_ptr<const ImageResource> large = factory.create_image(8, 8, ImageFormat::RGBA8, large_pixels);
+    WindowOptions options;
+    options.title = "albor-wayland-icon";
+    options.size = Size{200.0f, 120.0f};
+    options.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{small, large});
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // the window is shown, which maps a libdecor frame and creates its toplevel (§5.1, §5.3)
+    ASSERT_NE(window, nullptr);
+    window->show();
+    // the compositor may not carry the protocol, which leaves the desktop entry as the only source (§5.1)
+    if (!window->icon_protocol_active()) {
+        // assert the absent global attaches nothing, which is the silent degradation of the shared connection (§5.1)
+        EXPECT_TRUE(window->icon_buffer_extents().empty());
+        EXPECT_FALSE(window->icon_attached());
+        const std::shared_ptr<wayland::WaylandConnection> connection = wayland::WaylandConnection::connect(std::string_view());
+        ASSERT_NE(connection, nullptr);
+        EXPECT_EQ(wl_display_get_error(connection->display()), 0);
+        GTEST_SKIP() << "the compositor does not advertise xdg-toplevel-icon-v1, so the attached icon is not asserted";
+    }
+    // assert the window carries both sizes, in the order the set supplied (§5.1)
+    EXPECT_EQ(window->icon_buffer_extents(), (std::vector<std::size_t>{4u, 8u}));
+    // assert the icon reached the toplevel, which the allocation alone would not prove (§5.1)
+    EXPECT_TRUE(window->icon_attached());
+    const std::shared_ptr<wayland::WaylandConnection> connection = wayland::WaylandConnection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    EXPECT_EQ(wl_display_get_error(connection->display()), 0);
+    window->close();
+}
+
+TEST(WaylandPlatform, AWindowIconOverridesTheApplicationIconForThatWindow) {
+    // arrange two windows that name different icons, which each keeps for itself (§5.1)
+    ResourceFactory factory;
+    std::vector<std::uint8_t> small_pixels(4u * 4u * 4u, 0);
+    std::vector<std::uint8_t> large_pixels(8u * 8u * 4u, 0);
+    const std::shared_ptr<const ImageResource> small = factory.create_image(4, 4, ImageFormat::RGBA8, small_pixels);
+    const std::shared_ptr<const ImageResource> large = factory.create_image(8, 8, ImageFormat::RGBA8, large_pixels);
+    WindowOptions first_options;
+    first_options.title = "albor-wayland-icon-first";
+    first_options.size = Size{200.0f, 120.0f};
+    first_options.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{small});
+    WindowOptions second_options;
+    second_options.title = "albor-wayland-icon-second";
+    second_options.size = Size{200.0f, 120.0f};
+    second_options.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{large});
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> first = WaylandPlatformWindow::create(first_options);
+    const std::unique_ptr<WaylandPlatformWindow> second = WaylandPlatformWindow::create(second_options);
+    // the windows are shown, which maps the toplevel each icon attaches to (§5.1)
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    first->show();
+    second->show();
+    // the override needs the protocol, because an absent global attaches nothing to either window (§5.1)
+    if (!first->icon_protocol_active() || !second->icon_protocol_active()) {
+        // assert the absent global attaches nothing to either window, which is the silent degradation (§5.1)
+        EXPECT_TRUE(first->icon_buffer_extents().empty());
+        EXPECT_TRUE(second->icon_buffer_extents().empty());
+        EXPECT_FALSE(first->icon_attached());
+        EXPECT_FALSE(second->icon_attached());
+        GTEST_SKIP() << "the compositor does not advertise xdg-toplevel-icon-v1, so the per-window icon is not asserted";
+    }
+    // assert each window carries only its own size, which the per-window option decides (§5.1)
+    EXPECT_EQ(first->icon_buffer_extents(), (std::vector<std::size_t>{4u}));
+    EXPECT_EQ(second->icon_buffer_extents(), (std::vector<std::size_t>{8u}));
+    // assert both icons reached their own toplevel, which an application-wide icon would not do (§5.1)
+    EXPECT_TRUE(first->icon_attached());
+    EXPECT_TRUE(second->icon_attached());
+    first->close();
+    second->close();
+}
+
+TEST(WaylandPlatform, AWindowWithAnUntranslatableIconLeavesTheCompositorDefault) {
+    // arrange a window whose only icon is wide, which the protocol cannot carry as a toplevel icon (§5.1)
+    ResourceFactory factory;
+    std::vector<std::uint8_t> wide_pixels(4u * 2u * 4u, 0);
+    const std::shared_ptr<const ImageResource> wide = factory.create_image(4, 2, ImageFormat::RGBA8, wide_pixels);
+    WindowOptions options;
+    options.title = "albor-wayland-icon-untranslatable";
+    options.size = Size{200.0f, 120.0f};
+    options.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{wide});
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // the window is shown, which is where the frame path attaches an icon at all (§5.1, §5.3)
+    ASSERT_NE(window, nullptr);
+    window->show();
+    // the empty result only proves a skip where the protocol could have carried a buffer (§5.1)
+    if (!window->icon_protocol_active())
+        GTEST_SKIP() << "the compositor does not advertise xdg-toplevel-icon-v1, so the skipped size is not asserted";
+    // assert no buffer is attached and the connection stays healthy, which a refused buffer would break (§5.1)
+    EXPECT_TRUE(window->icon_buffer_extents().empty());
+    EXPECT_FALSE(window->icon_attached());
+    const std::shared_ptr<wayland::WaylandConnection> connection = wayland::WaylandConnection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    EXPECT_EQ(wl_display_get_error(connection->display()), 0);
+    window->close();
+}
+
+TEST(WaylandPlatform, AWindowWithoutAnIconCarriesNoIconBuffers) {
+    // arrange a window that names no icon and inherits none (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-icon-absent";
+    options.size = Size{200.0f, 120.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert the window attaches nothing, which keeps the compositor's own icon (§5.1)
+    ASSERT_NE(window, nullptr);
+    window->show();
+    EXPECT_TRUE(window->icon_buffer_extents().empty());
+    EXPECT_FALSE(window->icon_attached());
+    window->close();
+}
+
+TEST(WaylandPlatform, AWindowKeepsItsIconAcrossAHideAndShow) {
+    // arrange a shown window whose icon the compositor carries (§5.1)
+    ResourceFactory factory;
+    std::vector<std::uint8_t> small_pixels(4u * 4u * 4u, 0);
+    const std::shared_ptr<const ImageResource> small = factory.create_image(4, 4, ImageFormat::RGBA8, small_pixels);
+    WindowOptions options;
+    options.title = "albor-wayland-icon-remap";
+    options.size = Size{200.0f, 120.0f};
+    options.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{small});
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    ASSERT_NE(window, nullptr);
+    window->show();
+    // the second show only re-asserts the icon where the protocol carries it (§5.1)
+    if (!window->icon_protocol_active()) {
+        // assert the absent global attaches nothing, which the remap must not change either (§5.1)
+        EXPECT_TRUE(window->icon_buffer_extents().empty());
+        EXPECT_FALSE(window->icon_attached());
+        GTEST_SKIP() << "the compositor does not advertise xdg-toplevel-icon-v1, so the icon remap is not asserted";
+    }
+    ASSERT_TRUE(window->icon_attached());
+    const std::vector<std::size_t> extents = window->icon_buffer_extents();
+    ASSERT_EQ(extents, (std::vector<std::size_t>{4u}));
+    // act the window is hidden and shown again, which a mapped surface repeats (§5.3)
+    window->hide();
+    window->show();
+    // assert the role kept the icon it was given, which a released and rebuilt set would lose (§5.1)
+    EXPECT_EQ(window->icon_buffer_extents(), extents);
+    EXPECT_TRUE(window->icon_attached());
+    const std::shared_ptr<wayland::WaylandConnection> connection = wayland::WaylandConnection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    EXPECT_EQ(wl_display_get_error(connection->display()), 0);
+    window->close();
+}
+
+TEST(WaylandPlatform, APopupAttachesNoToplevelIcon) {
+    // arrange a shown parent that carries a toplevel icon (§5.1)
+    ResourceFactory factory;
+    std::vector<std::uint8_t> pixels(4u * 4u * 4u, 0);
+    const std::shared_ptr<const ImageResource> image = factory.create_image(4, 4, ImageFormat::RGBA8, pixels);
+    WindowOptions parent_options;
+    parent_options.title = "albor-wayland-icon-parent";
+    parent_options.size = Size{240.0f, 160.0f};
+    parent_options.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{image});
+    const std::unique_ptr<WaylandPlatformWindow> parent = WaylandPlatformWindow::create(parent_options);
+    ASSERT_NE(parent, nullptr);
+    parent->show();
+    // the popup carries an icon of its own, which no toplevel role can display (§5.1)
+    WindowOptions popup_options;
+    popup_options.title = "albor-wayland-icon-popup";
+    popup_options.size = Size{120.0f, 80.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.native_parent = parent->native_window_handle();
+    popup_options.anchor = Rect{.x = 10.0f, .y = 10.0f, .width = 60.0f, .height = 24.0f};
+    popup_options.icon = std::make_shared<const IconSet>(std::vector<std::shared_ptr<const ImageResource>>{image});
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> popup = WaylandPlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    popup->show();
+    // the popup role is what the assertion needs, which an absent global makes indistinguishable (§5.1)
+    if (!parent->icon_protocol_active()) {
+        // assert the absent global attaches nothing to either role, which is the silent degradation (§5.1)
+        EXPECT_TRUE(popup->icon_buffer_extents().empty());
+        EXPECT_FALSE(popup->icon_attached());
+        EXPECT_TRUE(parent->icon_buffer_extents().empty());
+        EXPECT_FALSE(parent->icon_attached());
+        GTEST_SKIP() << "the compositor does not advertise xdg-toplevel-icon-v1, so the popup boundary is not asserted";
+    }
+    // assert the popup attached nothing while its parent kept its own icon (§5.1)
+    EXPECT_TRUE(popup->icon_buffer_extents().empty());
+    EXPECT_FALSE(popup->icon_attached());
+    EXPECT_EQ(parent->icon_buffer_extents(), (std::vector<std::size_t>{4u}));
+    EXPECT_TRUE(parent->icon_attached());
+    popup->close();
+    parent->close();
 }
 
 TEST(WaylandPlatform, ShowsARendererOwnedSurfaceWithoutAPlaceholderBuffer) {

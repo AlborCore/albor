@@ -16,6 +16,7 @@
 #include "xdg-decoration-client-protocol.h"
 #include "xdg-foreign-client-protocol.h"
 #include "xdg-shell-client-protocol.h"
+#include "xdg-toplevel-icon-client-protocol.h"
 
 #ifdef ALBOR_WAYLAND_LIBDECOR
 #include <libdecor.h>
@@ -82,6 +83,9 @@ namespace albor::wayland
 
         // hand out the viewporter, which is null where the compositor cannot map a buffer onto a logical extent (AD-27)
         [[nodiscard]] wp_viewporter* viewporter() const;
+
+        // hand out the toplevel icon manager, which is null where a package must still supply a desktop entry (§5.1)
+        [[nodiscard]] xdg_toplevel_icon_manager_v1* toplevel_icons() const;
 
 #ifdef ALBOR_WAYLAND_LIBDECOR
         // hand out the libdecor context, which is null where the library could not start (§5.3)
@@ -259,6 +263,12 @@ namespace albor::wayland
 
         // the registry name the viewporter was advertised under, which a removal clears by
         std::uint32_t m_viewporter_name = 0;
+
+        // the toplevel icon manager, which is null where the compositor only matches a desktop entry (§5.1)
+        xdg_toplevel_icon_manager_v1* m_toplevel_icons = nullptr;
+
+        // the registry name the toplevel icon manager was advertised under, which a removal clears by
+        std::uint32_t m_toplevel_icons_name = 0;
 
 #ifdef ALBOR_WAYLAND_LIBDECOR
         // the client side decoration context, which is null where libdecor could not start (§5.3)

@@ -191,6 +191,11 @@ namespace albor::wayland
             wp_viewporter_destroy(m_viewporter);
             m_viewporter = nullptr;
         }
+        // the toplevel icon manager is released, which the per window icon buffers no longer reference (§5.1)
+        if (m_toplevel_icons != nullptr) {
+            xdg_toplevel_icon_manager_v1_destroy(m_toplevel_icons);
+            m_toplevel_icons = nullptr;
+        }
 #ifdef ALBOR_WAYLAND_LIBDECOR
         // the decoration context is released before the display, which its frames reference (§5.3)
         if (m_decoration_context != nullptr) {
@@ -284,6 +289,11 @@ namespace albor::wayland
     wp_viewporter* WaylandConnection::viewporter() const {
         // the viewporter is null where the compositor cannot map a buffer onto a logical extent (AD-27)
         return m_viewporter;
+    }
+
+    xdg_toplevel_icon_manager_v1* WaylandConnection::toplevel_icons() const {
+        // the manager is null where the compositor matches the icon through a desktop entry alone (§5.1)
+        return m_toplevel_icons;
     }
 
 #ifdef ALBOR_WAYLAND_LIBDECOR
@@ -532,6 +542,13 @@ namespace albor::wayland
             m_viewporter_name = name;
             return;
         }
+        // the toplevel icon manager is optional, and a compositor without one keeps the app id behavior (§5.1)
+        if (interface_is(interface, xdg_toplevel_icon_manager_v1_interface.name)) {
+            // the manager carries preferred extents, which the adapter does not narrow the set with
+            m_toplevel_icons = static_cast<xdg_toplevel_icon_manager_v1*>(wl_registry_bind(registry, name, &xdg_toplevel_icon_manager_v1_interface, 1));
+            m_toplevel_icons_name = name;
+            return;
+        }
         // the text input manager is optional, and a compositor without one leaves the portable input defaults (§8.3)
         if (interface_is(interface, zwp_text_input_manager_v3_interface.name)) {
             m_text_inputs = static_cast<zwp_text_input_manager_v3*>(wl_registry_bind(registry, name, &zwp_text_input_manager_v3_interface, 1));
@@ -595,6 +612,11 @@ namespace albor::wayland
         if (m_viewporter_name == name) {
             m_viewporter = nullptr;
             m_viewporter_name = 0;
+            return;
+        }
+        if (m_toplevel_icons_name == name) {
+            m_toplevel_icons = nullptr;
+            m_toplevel_icons_name = 0;
             return;
         }
         if (m_text_inputs_name == name) {

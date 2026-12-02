@@ -1,9 +1,11 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "albor/core/geometry.h"
 #include "albor/core/native_window_handle.h"
@@ -102,6 +104,15 @@ namespace albor
 
         // report the app id the adapter applied to the toplevel, which a test asserts on (§5.3)
         [[nodiscard]] std::string application_id() const;
+
+        // report whether the compositor advertises the toplevel icon protocol, which a test asserts on (§5.1)
+        [[nodiscard]] bool icon_protocol_active() const;
+
+        // report whether the current toplevel carries the icon, which a test asserts on (§5.1)
+        [[nodiscard]] bool icon_attached() const;
+
+        // report the square extents the toplevel icon carries, which a test compares with the icon set (§5.1)
+        [[nodiscard]] std::vector<std::size_t> icon_buffer_extents() const;
 
         // override: read the colour scheme the portal reports, which the portable dark scheme stands in for (§5.3, §8.4)
         [[nodiscard]] SystemAppearance system_appearance() const override;
