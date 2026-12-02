@@ -120,7 +120,7 @@ namespace albor::automation
         // commands read the process-wide registry (§10.3, §18.1)
         register_command_commands(*m_registry, [] { return &Application::instance().commands(); });
         // the capture reads the active window on demand, which is the only handle a command has (§10.3, §6.3)
-        register_capture_commands(*m_registry, [this] { return capture_frame(); });
+        register_capture_commands(*m_registry, [this](bool popup) { return capture_frame(popup); });
         // the typing command focuses a control and delivers the text the way a keyboard does (§8.3, §10.3)
         register_input_commands(*m_registry, [this] { return active_root(); });
         // the standard surface is permitted explicitly, because registration alone is not consent (§10.3, AD-10)
@@ -257,12 +257,12 @@ namespace albor::automation
         return static_cast<UiNode*>(active->root);
     }
 
-    CapturedFrame AutomationHost::capture_frame() {
-        // the active binding is resolved per request, because another window may have taken over (§10.3)
-        const HostBinding* active = m_bindings.active();
-        // no bound window has nothing to read, which is refused rather than answered as a blank frame (§10.3)
+    CapturedFrame AutomationHost::capture_frame(bool popup) {
+        // the target is resolved per request, because another window or popup may have taken over (§10.3)
+        const HostBinding* active = popup ? m_bindings.newest_popup() : m_bindings.active_main();
+        // no target has nothing to read, which is refused rather than answered as a blank frame (§10.3)
         if (active == nullptr)
-            return CapturedFrame{.error = "no window is bound", .pixels = {}};
+            return CapturedFrame{.error = popup ? "no popup is bound" : "no window is bound", .pixels = {}};
         // the binding is copied before the capture blocks, so a later close cannot change the handles read (§10.3)
         const dev::WindowBinding binding = *active;
         // the frame is read from that binding alone, which keeps the cast to one function (§6.3)

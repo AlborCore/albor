@@ -62,8 +62,10 @@ component PlotSettings {
   semantic actions.
 - When the application installs a `PopupHost` and the control belongs to an application-owned
   stage, the open list is a native `WindowRole::Popup` owned by the trigger's window. Its content is
-  a themed `ListBox` in a non-activating surface placed below the trigger and kept inside the work
-  area. The native surface is hidden rather than destroyed, so reopening reuses it.
+  a themed `ListBox` on the panel card, which paints the panel radius, hairline and cast and asks
+  the platform for the cast margin. The non-activating surface is placed below the trigger and kept
+  inside the work area; it is hidden rather than destroyed, so reopening reuses it. A window server
+  that draws the panel shadow suppresses the card's own cast.
 - A native popup closes on Escape, an outside press, owner deactivation or application shutdown. A
   press on the trigger is forwarded to the control, which toggles the list itself. The hidden
   native surface is destroyed with the control or its owning window.

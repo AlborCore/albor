@@ -40,6 +40,28 @@ namespace albor::automation
         return &m_bindings.back();
     }
 
+    const HostBinding* HostBindings::active_main() const {
+        // the stack is walked back for the newest ordinary window, which a main capture reads (§10.3)
+        for (auto binding = m_bindings.rbegin(); binding != m_bindings.rend(); ++binding) {
+            // a popup is captured by name, so the ordinary window stays the main target (§5.2, §10.3)
+            if (!binding->popup)
+                return &*binding;
+        }
+        // no ordinary window is bound, which the caller reports as no capture target (§10.3)
+        return nullptr;
+    }
+
+    const HostBinding* HostBindings::newest_popup() const {
+        // the stack is walked back for the newest popup, which is the transient the user just opened (§5.2)
+        for (auto binding = m_bindings.rbegin(); binding != m_bindings.rend(); ++binding) {
+            // a popup surface is what the dedicated capture reads (§10.3)
+            if (binding->popup)
+                return &*binding;
+        }
+        // no popup is bound, which the caller reports as no capture target (§10.3)
+        return nullptr;
+    }
+
     const HostBinding* HostBindings::active_tree() const {
         // the stack is walked back, because a hand drawn window observes automation without carrying a tree (§6.1)
         for (auto binding = m_bindings.rbegin(); binding != m_bindings.rend(); ++binding) {

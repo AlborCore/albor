@@ -98,6 +98,9 @@ namespace albor
     }
 
     void Component::paint_drop_shadow(RenderContext& context) const {
+        // a surface whose window server draws the cast paints none of its own (§5.2)
+        if (shadow_suppressed())
+            return;
         // an empty cast records nothing, because a node casts nothing until it is told to (§6.2)
         if (drop_shadow().empty())
             return;

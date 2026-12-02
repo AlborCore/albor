@@ -60,6 +60,9 @@ namespace albor
         // take the flag that says a culled scene was refused, which the ui thread answers with a full rebuild (§6.1)
         [[nodiscard]] bool consume_damage_refusal();
 
+        // take the flag that says a frame was dropped at stale metrics, which the ui thread answers with a rebuild (§6.1)
+        [[nodiscard]] bool consume_stale_drop();
+
     private:
         // the render thread body, which executes one scene per available frame (§6.1)
         void run();
@@ -93,6 +96,9 @@ namespace albor
 
         // whether a culled scene was refused for want of a retained target, which the ui thread answers (§6.1)
         std::atomic<bool> m_damage_refused{false};
+
+        // whether a frame was dropped at stale metrics, which the ui thread answers by rebuilding it (§6.1)
+        std::atomic<bool> m_stale_dropped{false};
 
         // whether the render thread was asked to stop
         bool m_stopping = false;

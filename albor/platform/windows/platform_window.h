@@ -57,6 +57,18 @@ namespace albor
         // override: hand out the hwnd an owned popup uses as its parent (§5.1)
         [[nodiscard]] NativeWindowHandle native_window_handle() const override;
 
+        // override: a win32 popup reserves the cast inset, because the window server draws no shadow for it (§5.2)
+        [[nodiscard]] float popup_shadow_inset() const override;
+
+        // override: a composition swap chain presents the popup frame alpha (§5.2)
+        [[nodiscard]] bool popup_presents_alpha() const override;
+
+        // override: replace the cast margin the popup reserves, which a surface that refuses alpha invalidates (§5.2)
+        void set_content_inset(float inset) override;
+
+        // override: dismiss the popup the way an outside press does, which notifies the control (§5.1)
+        void dismiss_popup() override;
+
         // override: read the appearance the system renders with, which a theme follows (§5.3, §8.4)
         [[nodiscard]] SystemAppearance system_appearance() const override;
 

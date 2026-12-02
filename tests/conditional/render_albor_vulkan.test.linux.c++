@@ -8,6 +8,8 @@
 
 #include <gtest/gtest.h>
 
+#include <vulkan/vulkan.h>
+
 #include "albor/core/geometry.h"
 #include "albor/core/paint.h"
 #include "albor/render/draw_command.h"
@@ -24,14 +26,12 @@
 #include "albor/render/render-albor/albor_vulkan_support.h"
 #include "albor/render/render-software/software_renderer_backend.h"
 #include "albor/render/render_context.h"
-#include "albor/render/render_executor.h"
 #include "albor/render/resource_factory.h"
 #include "albor/render/screenshot.h"
 #include "albor/render/shaped_run.h"
 #include "albor/render/text_layout.h"
 #include "albor/resources/embedded_font.h"
 #include "albor/text/text-harfbuzz/harfbuzz_text_engine.h"
-#include "albor/text/text_engine.h"
 #include "albor/ui/scene_builder.h"
 #include "albor/window/window_metrics.h"
 
@@ -135,6 +135,66 @@ TEST(AlborVulkanBackendChecks, RasterizesAnOpaqueRectangleOverTheBackground) {
     EXPECT_EQ(pixels[corner], 255u);
     EXPECT_EQ(pixels[corner + 1u], 255u);
     EXPECT_EQ(pixels[corner + 2u], 255u);
+}
+
+TEST(AlborVulkanBackendChecks, AnOrdinaryOffscreenSurfaceReportsNoAlpha) {
+    // arrange an offscreen surface whose metrics name no alpha (§5.3)
+    AlborRendererBackend backend;
+    if (!backend.ready())
+        GTEST_SKIP() << "no vulkan device on this host";
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    // act assert the opaque default the platform did not override (§6.2)
+    EXPECT_FALSE(surface->translucent());
+}
+
+TEST(AlborVulkanBackendChecks, ATranslucentSurfaceKeepsTheCardCornerTransparent) {
+    // arrange a translucent surface and a rounded card over a transparent clear (§5.2, §6.2)
+    AlborRendererBackend backend;
+    if (!backend.ready())
+        GTEST_SKIP() << "no vulkan device on this host";
+    WindowMetrics metrics = WindowMetrics::from_logical(Size{16.0f, 16.0f}, 1.0f);
+    metrics.translucent = true;
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    // assert an offscreen target carries the requested alpha, which the frame writes (§6.2)
+    EXPECT_TRUE(surface->translucent());
+    FrameScene scene(metrics, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    DrawCommand card = DrawCommand::rounded_rectangle(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{16.0f, 16.0f}), 6.0f, Paint{.fill = Color::rgb(0.2f, 0.3f, 0.4f)});
+    card.set_clip(Rect::from_origin_size(Point{0.0f, 0.0f}, metrics.logical_size));
+    scene.add_command(std::move(card));
+    // act
+    backend.execute_frame(*surface, scene);
+    const std::vector<std::uint8_t> pixels = surface->read_pixels();
+    // assert the rounded corner carries no alpha and the centre stays opaque (§6.2)
+    ASSERT_EQ(pixels.size(), 16u * 16u * 4u);
+    EXPECT_EQ(pixels[3], 0u);
+    const std::size_t centre = (8u * 16u + 8u) * 4u;
+    EXPECT_EQ(pixels[centre + 3u], 255u);
+}
+
+TEST(AlborVulkanBackendChecks, TheCompositeModeFallsBackToASupportedModeWhenAlphaIsRefused) {
+    // arrange the flags a surface may advertise, which the driver's capability mask names (§6.3)
+    const auto opaque = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR);
+    const auto premultiplied = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR);
+    const auto postmultiplied = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR);
+    const auto inherited = static_cast<std::uint32_t>(VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR);
+    // act assert a translucent request takes premultiplied where the surface offers it (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, premultiplied | opaque), premultiplied);
+    // assert a surface without it falls back to opaque, which the surface then reports (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, opaque), opaque);
+    // assert an inherited alpha keeps the card translucent where premultiplied is absent (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, opaque | inherited), inherited);
+    // assert a post multiplied surface keeps the card translucent before it gives the alpha up (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, postmultiplied | opaque), postmultiplied);
+    // assert an opaque request stays opaque even where alpha is offered (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(false, premultiplied | opaque), opaque);
+    // assert a window on a surface that only speaks inherited alpha still presents, which xcb advertises (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(false, inherited), inherited);
+    // assert a surface that advertises none of the four modes is refused rather than guessed (§6.3)
+    EXPECT_EQ(choose_vulkan_composite_alpha(true, 0u), 0u);
+    EXPECT_EQ(choose_vulkan_composite_alpha(false, 0u), 0u);
 }
 
 TEST(AlborVulkanBackendChecks, ReadsBackInCanonicalRgbaOrder) {

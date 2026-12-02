@@ -415,7 +415,7 @@ namespace albor::render
         // the reference treats the blur radius as twice the sigma, which the kernel matches (§6.2, AD-26)
         cast.sigma = shadow.blur * 0.5f * scale;
         // the reach is the reference's three blur radii, which is six sigmas and bounds the offscreen layer (§6.2, AD-26)
-        cast.reach = shadow.blur * 3.0f * scale;
+        cast.reach = shadow.blur_reach() * scale;
         cast.color = pack_color(shadow.color.with_alpha(m_opacity));
         cast.scissor = scissor();
         // the shadow joins the frame in paint order, which the draw that casts it composites first (§6.2)

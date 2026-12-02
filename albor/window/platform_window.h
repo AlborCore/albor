@@ -82,6 +82,40 @@ namespace albor
         // hand out the native window itself, which an owned popup uses as its parent (§5.1)
         [[nodiscard]] virtual NativeWindowHandle native_window_handle() const { return NativeWindowHandle{}; }
 
+        // hand out the cast inset a popup this window owns reserves, which the window server does not draw (§5.2)
+        [[nodiscard]] virtual float popup_shadow_inset() const {
+            // a platform whose window server draws the popup shadow reserves no inset (§5.2)
+            return 0.0f;
+        }
+
+        // report whether a popup can present per pixel alpha, which the card margin depends on (§5.2)
+        [[nodiscard]] virtual bool popup_presents_alpha() const {
+            // a platform that has no transparent popup visual cannot show a card margin (§5.2)
+            return false;
+        }
+
+        // report whether the window server draws a popup shadow, which the card then leaves to it (§5.2)
+        [[nodiscard]] virtual bool popup_shadow_from_window_server() const {
+            // a platform that draws no window shadow leaves the cast to the card (§5.2)
+            return false;
+        }
+
+        // recompute the popup shadow from the frame the window server last presented (§5.2)
+        virtual void invalidate_popup_shadow() {
+            // a platform that draws no window shadow has nothing to recompute (§5.2)
+        }
+
+        // replace the cast margin a created popup reserves, which a surface that refuses alpha invalidates (§5.2)
+        virtual void set_content_inset(float inset) {
+            // a platform that reserved no margin has nothing to replace (§5.2)
+            (void)inset;
+        }
+
+        // dismiss a shown popup the way an outside press does, which notifies the listener (§5.1, §5.2)
+        virtual void dismiss_popup() {
+            // a platform that owns no transient surface has nothing to dismiss (§5.1)
+        }
+
         // read the appearance the system renders with, which a theme follows (§5.3, §8.4)
         [[nodiscard]] virtual SystemAppearance system_appearance() const {
             // a backend that does not query the system reports the portable default, which is a dark scheme (§5.3)

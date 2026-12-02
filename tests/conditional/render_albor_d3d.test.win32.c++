@@ -20,6 +20,7 @@
 #include "albor/core/geometry.h"
 #include "albor/core/native_window_handle.h"
 #include "albor/core/paint.h"
+#include "albor/platform/windows/platform_window.h"
 #include "albor/render/draw_command.h"
 #include "albor/render/frame_scene.h"
 #include "albor/render/image_resource.h"
@@ -42,6 +43,7 @@
 #include "albor/text/text_engine.h"
 #include "albor/ui/scene_builder.h"
 #include "albor/window/window_metrics.h"
+#include "albor/window/window_options.h"
 
 using namespace albor;
 using namespace albor::render;
@@ -571,6 +573,73 @@ TEST(AlborRendererBackendChecks, RasterizesAnOpaqueRectangleOverTheBackground) {
     EXPECT_EQ(pixels[centre + 1u], 255u);
     EXPECT_EQ(pixels[centre + 2u], 0u);
     EXPECT_EQ(pixels[centre + 3u], 255u);
+}
+
+TEST(AlborRendererBackendChecks, ATranslucentSurfaceKeepsTheCardCornerTransparent) {
+    // arrange a translucent surface and a rounded card over a transparent clear (§5.2, §6.2)
+    AlborRendererBackend backend;
+    WindowMetrics metrics = WindowMetrics::from_logical(Size{16.0f, 16.0f}, 1.0f);
+    metrics.translucent = true;
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    // assert the surface reports the grant the platform asked for (§6.2)
+    EXPECT_TRUE(surface->translucent());
+    FrameScene scene(metrics, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    DrawCommand card = DrawCommand::rounded_rectangle(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{16.0f, 16.0f}), 6.0f, Paint{.fill = Color::rgb(0.2f, 0.3f, 0.4f)});
+    card.set_clip(Rect::from_origin_size(Point{0.0f, 0.0f}, metrics.logical_size));
+    scene.add_command(std::move(card));
+    // act
+    backend.execute_frame(*surface, scene);
+    const std::vector<std::uint8_t> pixels = surface->read_pixels();
+    // assert the rounded corner carries no alpha, which is the translucent edge (§6.2)
+    ASSERT_EQ(pixels.size(), 16u * 16u * 4u);
+    EXPECT_EQ(pixels[3], 0u);
+    // assert the card centre is opaque, so the card itself covers the surface (§6.2)
+    const std::size_t centre = (8u * 16u + 8u) * 4u;
+    EXPECT_EQ(pixels[centre + 3u], 255u);
+}
+
+TEST(AlborRendererBackendChecks, AnOrdinarySurfaceReportsNoAlpha) {
+    // arrange a surface whose metrics name no alpha (§5.3)
+    AlborRendererBackend backend;
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{4.0f, 4.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    // act assert an ordinary surface owns its pixels, which is the opaque default (§6.2)
+    EXPECT_FALSE(surface->translucent());
+}
+
+TEST(AlborRendererBackendChecks, PresentsATranslucentPopupThroughItsWindow) {
+    // arrange a popup window whose card reserves the cast margin (§5.2, §6.2)
+    AlborRendererBackend backend;
+    if (!backend.ready())
+        GTEST_SKIP() << "no direct3d device on this host";
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "albor-d3d-popup-alpha";
+    options.size = Size{120.0f, 90.0f};
+    options.content_inset = POPUP_CONTENT_INSET;
+    std::unique_ptr<Win32PlatformWindow> popup = Win32PlatformWindow::create(options);
+    if (popup == nullptr)
+        GTEST_SKIP() << "the platform adapter refused a popup";
+    const WindowMetrics metrics = popup->metrics();
+    // act the surface attaches a premultiplied composition swapchain, which is what carries the alpha (§6.3)
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(popup->native_handle(), metrics);
+    ASSERT_NE(surface, nullptr);
+    EXPECT_TRUE(surface->translucent());
+    popup->show();
+    // the card fills the whole surface, so the corner proves the alpha reaches the frame (§6.2)
+    FrameScene scene(metrics, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    DrawCommand card = DrawCommand::rounded_rectangle(Rect::from_origin_size(Point{0.0f, 0.0f}, metrics.logical_size), 8.0f, Paint{.fill = Color::rgb(0.2f, 0.3f, 0.4f)});
+    card.set_clip(Rect::from_origin_size(Point{0.0f, 0.0f}, metrics.logical_size));
+    scene.add_command(std::move(card));
+    backend.execute_frame(*surface, scene);
+    const std::vector<std::uint8_t> pixels = surface->read_pixels();
+    // assert the corner carries no alpha, because the window surface presents the frame alpha (§5.2)
+    ASSERT_FALSE(pixels.empty());
+    EXPECT_EQ(pixels[3], 0u);
+    // cleanup the popup leaves the screen, and its surface dies before the window it borrows (§5.1)
+    popup->hide();
 }
 
 TEST(AlborRendererBackendChecks, AntialiasesAFractionalEdge) {

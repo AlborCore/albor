@@ -214,6 +214,9 @@ namespace
         // the clear colour the last opening named (§6.1)
         Color background{};
 
+        // the cast margin the last opening requested, which a self shadowed card asks for (§5.2)
+        float content_inset = 0.0f;
+
         // how many openings, shows, hides and destructions arrived (§5.1)
         std::size_t opens = 0;
         std::size_t shows = 0;
@@ -236,6 +239,12 @@ namespace
             builder = std::move(root_builder);
             on_closed = std::move(closed);
             return handle;
+        }
+
+        [[nodiscard]] WindowHandle open_popup_with_inset(const UiNode& anchor_node, Rect anchor_bounds, Size surface_size, PopupRootBuilder root_builder, Color clear, std::function<void()> closed, float inset) override {
+            // the requested margin is recorded, because the card cast is what a popup has to hold (§5.2)
+            content_inset = inset;
+            return open_popup(anchor_node, anchor_bounds, surface_size, std::move(root_builder), clear, std::move(closed));
         }
 
         void close_popup(WindowHandle) override {
@@ -8687,6 +8696,239 @@ TEST(ComboBoxChecks, TheNativeSurfaceBuildsACommittingList) {
     set_window_popup_host(previous);
 }
 
+TEST(ComboBoxChecks, TheNativePopupCardPaintsThePanelCastAndHairline) {
+    // arrange a themed combo box whose popup card carries the shared panel tokens (§6.2, §8.4)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    Theme theme;
+    theme.set_panel_radius(7.0f);
+    theme.set_panel_border_width(2.0f);
+    theme.set_panel_border(Color::rgb(0.4f, 0.5f, 0.6f));
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    {
+        BindingEngine engine;
+        StubTextEngine text_engine;
+        UiNode root;
+        auto column = std::make_unique<ColumnLayout>();
+        auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+        ComboBox* choice = combo.get();
+        choice->set_theme(&theme);
+        choice->set_items({"Alpha", "Beta"});
+        column->add_child(std::move(combo));
+        root.add_child(std::move(column));
+        Size measured{};
+        root.measure(SizeConstraints::unconstrained(), measured);
+        root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+        choice->open();
+        ASSERT_TRUE(host.builder);
+        // act build and arrange the surface exactly as the native window would (§5.1)
+        std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+        ASSERT_NE(surface, nullptr);
+        Size surface_size{};
+        surface->measure(SizeConstraints::tight(host.size), surface_size);
+        surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, surface_size));
+        SceneRecorder recorder(WindowMetrics::from_logical(Size{host.size.width + 40.0f, host.size.height + 40.0f}, 1.0f));
+        surface->render(recorder);
+        // assert the card paints the panel cast before the rounded plate, which is the menu card contract (§6.2)
+        const std::shared_ptr<const FrameScene> scene = recorder.scene();
+        ASSERT_GE(scene->commands().size(), 2U);
+        EXPECT_EQ(scene->commands()[0].kind(), DrawCommandKind::Shadow);
+        EXPECT_EQ(scene->commands()[1].kind(), DrawCommandKind::RoundedRect);
+        EXPECT_FLOAT_EQ(scene->commands()[1].paint().stroke_width, 2.0f);
+        EXPECT_EQ(scene->commands()[1].paint().stroke, Color::rgb(0.4f, 0.5f, 0.6f));
+        // assert the opening requested the cast reach, so the platform reserves room for what the card paints (§5.2)
+        EXPECT_FLOAT_EQ(host.content_inset, theme.metrics().panel_shadow.reach());
+        // assert the damage includes the cast, because it paints outside the plate (§6.1)
+        EXPECT_GT(surface->visual_bounds().height, surface->bounds().height);
+        choice->close();
+    }
+    set_window_popup_host(previous);
+}
+
+TEST(ComboBoxChecks, AHiddenNativePopupCardReportsNoDamage) {
+    // arrange a native popup card that was arranged and then hidden, which a dismissal leaves behind (§5.1)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    choice->open();
+    ASSERT_TRUE(host.builder);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+    ASSERT_NE(surface, nullptr);
+    Size surface_size{};
+    surface->measure(SizeConstraints::tight(host.size), surface_size);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, surface_size));
+    // act
+    surface->set_visible(false);
+    // assert a hidden card reports no damage, which the contract every node shares (§6.1)
+    EXPECT_TRUE(surface->visual_bounds().empty());
+    choice->close();
+    set_window_popup_host(previous);
+}
+
+TEST(ComboBoxChecks, AnUnarrangedNativePopupCardPaintsNothing) {
+    // arrange a native popup card with no arranged rectangle, which a surface that never measured has (§8.2)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    choice->open();
+    ASSERT_TRUE(host.builder);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+    ASSERT_NE(surface, nullptr);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{400.0f, 400.0f}, 1.0f));
+    // act the card is drawn with no area
+    surface->render(recorder);
+    // assert no plate and no cast is recorded, because there is no rectangle to paint (§6.2)
+    EXPECT_TRUE(recorder.scene()->commands().empty());
+    choice->close();
+    set_window_popup_host(previous);
+}
+
+TEST(ComboBoxChecks, AThemeWithoutARadiusDrawsAHardPopupCard) {
+    // arrange a theme that names no corner radius, which a square design language asks for (§6.2, §8.4)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    Theme square;
+    square.set_panel_radius(0.0f);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    combo->set_theme(&square);
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    choice->open();
+    ASSERT_TRUE(host.builder);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+    ASSERT_NE(surface, nullptr);
+    Size surface_size{};
+    surface->measure(SizeConstraints::tight(host.size), surface_size);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, surface_size));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{host.size.width + 40.0f, host.size.height + 40.0f}, 1.0f));
+    // act
+    surface->render(recorder);
+    // assert the card is the hard rectangle the theme asked for, not a rounded plate (§6.2)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_FALSE(scene->commands().empty());
+    EXPECT_EQ(scene->commands().front().kind(), DrawCommandKind::Rect);
+    choice->close();
+    set_window_popup_host(previous);
+}
+
+TEST(ComboBoxChecks, ATransparentPopupCardWithNoBorderDrawsNoPlate) {
+    // arrange two themes, where one paints no face at all and the other paints an opaque card (§6.2)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    Theme clear;
+    clear.set_panel_background(Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    clear.set_panel_border_width(0.0f);
+    Theme filled;
+    filled.set_panel_background(Color::rgb(0.2f, 0.3f, 0.4f));
+    filled.set_panel_border_width(1.0f);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    // the card is built once per theme, because the surface captured the theme it was built with (§5.1)
+    const auto paint_count = [&](const Theme& theme) {
+        choice->set_theme(&theme);
+        choice->open();
+        std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+        Size extent{};
+        surface->measure(SizeConstraints::tight(host.size), extent);
+        surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, extent));
+        SceneRecorder recorder(WindowMetrics::from_logical(Size{host.size.width + 40.0f, host.size.height + 40.0f}, 1.0f));
+        surface->render(recorder);
+        const std::size_t count = recorder.scene()->commands().size();
+        choice->close();
+        return count;
+    };
+    // act
+    const std::size_t without_face = paint_count(clear);
+    const std::size_t with_face = paint_count(filled);
+    // assert the card adds exactly one command when it has a face, so a clear card records none (§6.2)
+    EXPECT_EQ(with_face, without_face + 1U);
+    set_window_popup_host(previous);
+}
+
+TEST(ComboBoxChecks, AnUnthemedNativePopupCardDrawsItsFallbackPlate) {
+    // arrange a native popup card with no theme, which the unthemed fallback serves (§8.4)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    choice->open();
+    ASSERT_TRUE(host.builder);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+    ASSERT_NE(surface, nullptr);
+    Size surface_size{};
+    surface->measure(SizeConstraints::tight(host.size), surface_size);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, surface_size));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{host.size.width + 40.0f, host.size.height + 40.0f}, 1.0f));
+    // act
+    surface->render(recorder);
+    // assert the unthemed card casts nothing, because no design system named a cast (§6.2)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_FALSE(scene->commands().empty());
+    for (const DrawCommand& command : scene->commands())
+        EXPECT_NE(command.kind(), DrawCommandKind::Shadow);
+    // assert the unthemed card is drawn as the rounded plate its own fallback radius names (§6.2)
+    EXPECT_EQ(scene->commands().front().kind(), DrawCommandKind::RoundedRect);
+    choice->close();
+    set_window_popup_host(previous);
+}
+
 TEST(ComboBoxChecks, AThemeChangeRebuildsTheRetainedNativeSurface) {
     // arrange a combo box whose native popup was built under the default theme (§5.1)
     RecordingPopupHost host;
@@ -9687,6 +9929,276 @@ TEST(MenuChecks, ASeparatorIsAbsentFromTheSemanticTree) {
     const SemanticTree tree = build_semantic_tree(menu);
     // assert the separator is skipped instead of becoming an unnamed unknown element (§10.1)
     EXPECT_EQ(tree.count_role(SemanticRole::None), 0U);
+}
+
+TEST(MenuChecks, ACardTakesItsRadiusBorderAndCastFromTheTheme) {
+    // arrange a themed menu whose panel tokens name a distinct card (§6.2, §8.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_radius(9.0f);
+    theme.set_panel_border_width(2.0f);
+    theme.set_panel_border(Color::rgb(0.4f, 0.5f, 0.6f));
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    // act assert every card token resolves from the theme, which is the panel contract (§6.2, §8.4)
+    EXPECT_FLOAT_EQ(menu.corner_radius(), 9.0f);
+    EXPECT_FLOAT_EQ(menu.border_width(), 2.0f);
+    EXPECT_EQ(menu.border_color(), Color::rgb(0.4f, 0.5f, 0.6f));
+    EXPECT_EQ(menu.shadow(), (Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f}));
+}
+
+TEST(MenuChecks, AnAuthoredCardWinsOverTheTheme) {
+    // arrange a themed menu whose author names a radius, a border and a cast (§8.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_radius(9.0f);
+    theme.set_panel_border_width(2.0f);
+    theme.set_panel_border(Color::rgb(0.4f, 0.5f, 0.6f));
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    // act the author writes each token, which outranks the theme role (§8.4)
+    menu.set_corner_radius(2.0f);
+    menu.set_border_width(1.0f);
+    menu.set_border_color(Color::rgb(0.1f, 0.2f, 0.3f));
+    menu.set_shadow(Shadow{});
+    // assert the authored tokens win, which is what an explicit write means (§8.4)
+    EXPECT_FLOAT_EQ(menu.corner_radius(), 2.0f);
+    EXPECT_FLOAT_EQ(menu.border_width(), 1.0f);
+    EXPECT_EQ(menu.border_color(), Color::rgb(0.1f, 0.2f, 0.3f));
+    EXPECT_FALSE(menu.shadow().casts());
+}
+
+TEST(MenuChecks, TheCardPaintsItsCastUnderThePlate) {
+    // arrange a themed menu with a visible cast, arranged on a surface (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_background(Color::rgb(0.2f, 0.3f, 0.4f));
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert the cast is recorded before the plate, so it sits behind the card (§6.2)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_GE(scene->commands().size(), 2U);
+    EXPECT_EQ(scene->commands()[0].kind(), DrawCommandKind::Shadow);
+    EXPECT_EQ(scene->commands()[1].kind(), DrawCommandKind::RoundedRect);
+    EXPECT_EQ(scene->commands()[1].paint().fill, Color::rgb(0.2f, 0.3f, 0.4f));
+    // assert the damage covers the cast, because it paints outside the card (§6.1)
+    const Rect visual = menu.visual_bounds();
+    EXPECT_LT(visual.x, menu.bounds().x);
+    EXPECT_GT(visual.width, menu.bounds().width);
+}
+
+TEST(MenuChecks, AnAuthoredDropShadowPaintsTheCast) {
+    // arrange a menu whose author names the generic shadow property, which `.ui` emits (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.set_drop_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert the authored cast is the one painted, before the plate (§6.2)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_GE(scene->commands().size(), 2U);
+    EXPECT_EQ(scene->commands()[0].kind(), DrawCommandKind::Shadow);
+    EXPECT_EQ(scene->commands()[1].kind(), DrawCommandKind::RoundedRect);
+}
+
+TEST(MenuChecks, AHiddenMenuReportsNoVisualBounds) {
+    // arrange a menu with a cast, which is hidden after it was arranged (§6.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    // act
+    menu.set_visible(false);
+    // assert a hidden menu paints nothing, so its cast is not damage either (§6.1)
+    EXPECT_TRUE(menu.visual_bounds().empty());
+}
+
+TEST(MenuChecks, WritingTheSameCastTwiceDrawsNothingExtra) {
+    // arrange a menu whose cast the author writes (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    const Shadow cast{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f};
+    menu.set_shadow(cast);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    menu.clear_damage_region();
+    // act the same cast is written again, which must not cost a second frame (§6.2)
+    menu.set_shadow(cast);
+    // assert an unchanged cast invalidates nothing, which the absent damage region reports (§6.1)
+    EXPECT_FALSE(menu.damage_region().has_value());
+}
+
+TEST(MenuChecks, AHiddenMenuPaintsNothing) {
+    // arrange a themed menu that carries a cast, arranged and then hidden (§6.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    menu.set_visible(false);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert a hidden menu records no card and no cast (§6.1)
+    EXPECT_TRUE(recorder.scene()->commands().empty());
+}
+
+TEST(MenuChecks, AMenuThatPaintsNothingRecordsNothing) {
+    // arrange an unthemed menu whose face is transparent and whose border is absent (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.set_background(Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert an empty paint records no command, which is the invisible card (§6.2)
+    EXPECT_TRUE(recorder.scene()->commands().empty());
+}
+
+TEST(MenuChecks, AZeroRadiusMenuDrawsAHardRectangle) {
+    // arrange a menu whose author asks for the hard edge (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.set_corner_radius(0.0f);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert the face is a rectangle rather than a rounded card (§6.2)
+    ASSERT_FALSE(recorder.scene()->commands().empty());
+    EXPECT_EQ(recorder.scene()->commands().front().kind(), DrawCommandKind::Rect);
+}
+
+TEST(MenuChecks, ANegativeAuthoredRadiusKeepsTheHardEdge) {
+    // arrange a themed menu whose authored radius is the negative the old contract called a hard edge (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_radius(9.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    // act
+    menu.set_corner_radius(-1.0f);
+    // assert the authored negative draws no corner rather than following the theme card (§6.2)
+    EXPECT_FLOAT_EQ(menu.corner_radius(), 0.0f);
+}
+
+TEST(MenuChecks, AnUnwrittenRadiusFollowsTheThemeCard) {
+    // arrange a themed menu whose card radius the design system names (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_radius(9.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    // act assert an unwritten radius takes the theme value, which is the default a popup relies on (§6.2)
+    EXPECT_FLOAT_EQ(menu.corner_radius(), 9.0f);
+}
+
+TEST(MenuChecks, TheCardReportsTheReachThePopupHasToReserve) {
+    // arrange a themed menu with a visible cast, which the popup margin has to hold (§5.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 2.0f}, 6.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    // act assert the reach is the blur's three radii plus the offset, which is the uniform margin (§6.2)
+    EXPECT_FLOAT_EQ(menu.shadow_reach(), 20.0f);
+    // act a suppressed cast reserves nothing, because the window server paints it (§5.2)
+    menu.set_shadow_suppressed(true);
+    EXPECT_FLOAT_EQ(menu.shadow_reach(), 0.0f);
+}
+
+TEST(ComponentChecks, ASuppressedCastPaintsNoGenericShadow) {
+    // arrange a control whose cast is the generic one, in a window that is shadowed (§5.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Label label(&engine, &text_engine, "Card");
+    label.set_drop_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    label.arrange(Rect::from_origin_size(Point{10.0f, 10.0f}, Size{80.0f, 40.0f}));
+    // act the same control is drawn twice, once with its own cast and once with the window server's (§5.2)
+    SceneRecorder with_cast(WindowMetrics::from_logical(Size{160.0f, 120.0f}, 1.0f));
+    label.render(with_cast);
+    label.set_shadow_suppressed(true);
+    SceneRecorder without_cast(WindowMetrics::from_logical(Size{160.0f, 120.0f}, 1.0f));
+    label.render(without_cast);
+    // assert the suppressed render records exactly one cast fewer, because the window server supplies it (§5.2)
+    EXPECT_EQ(without_cast.scene()->commands().size(), with_cast.scene()->commands().size() - 1U);
+}
+
+TEST(UiNodeChecks, AWindowServerShadowReachesTheOverlaysToo) {
+    // arrange a root that carries one floating overlay, which a popup root may hold (§8.1)
+    UiNode root;
+    auto overlay = std::make_unique<UiNode>();
+    UiNode* floating = overlay.get();
+    root.add_overlay(std::move(overlay));
+    // act the surface reports that its window server draws the cast (§5.2)
+    root.set_shadow_suppressed(true);
+    // assert the overlay inherits the rule, because it floats inside the same window (§5.2)
+    EXPECT_TRUE(floating->shadow_suppressed());
+    // act the overlay leaves the shadowed surface (§8.1)
+    std::unique_ptr<UiNode> released = root.remove_overlay(floating);
+    ASSERT_NE(released, nullptr);
+    // assert its own cast is restored, because no window server shadow stands behind it any more (§5.2)
+    EXPECT_FALSE(released->shadow_suppressed());
+}
+
+TEST(MenuChecks, AWindowServerShadowSuppressesTheCardCast) {
+    // arrange a themed menu whose card casts, inside a popup whose window server draws the shadow (§5.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_background(Color::rgb(0.2f, 0.3f, 0.4f));
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{80.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{120.0f, 80.0f}, 1.0f));
+    // act
+    menu.set_shadow_suppressed(true);
+    auto joined = std::make_unique<UiNode>();
+    UiNode* joined_child = joined.get();
+    menu.add_child(std::move(joined));
+    menu.render(recorder);
+    // assert a subtree that joins later inherits the rule, because the whole surface is shadowed (§5.2)
+    EXPECT_TRUE(joined_child->shadow_suppressed());
+    // act the subtree leaves the popup and joins an ordinary tree, which supplies its own cast again (§5.2)
+    std::unique_ptr<UiNode> released = menu.remove_child(joined_child);
+    UiNode plain;
+    plain.add_child(std::move(released));
+    // assert the suppression is released, because the node no longer lives in a shadowed surface (§5.2)
+    EXPECT_FALSE(joined_child->shadow_suppressed());
+    // assert the card paints no cast, because the window server supplies it (§5.2)
+    EXPECT_TRUE(menu.shadow_suppressed());
+    EXPECT_TRUE(menu.shadow().casts());
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_FALSE(scene->commands().empty());
+    for (const DrawCommand& command : scene->commands())
+        EXPECT_NE(command.kind(), DrawCommandKind::Shadow);
+    // assert the damage stops at the card and its border, because no cast paints outside it (§6.1)
+    EXPECT_EQ(menu.visual_bounds(), menu.bounds().inflated(menu.border_width()));
 }
 
 TEST(SemanticWalkChecks, AContainerWithoutAProviderWalksItsSubtree) {

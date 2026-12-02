@@ -13,7 +13,7 @@ using namespace albor::automation;
 TEST(CaptureCommands, EveryNameItPublishesIsTheOneItRegisters) {
     // arrange a source that answers a one pixel frame, which is what a dispatch needs (§6.3)
     AutomationRegistry registry;
-    register_capture_commands(registry, [] { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; });
+    register_capture_commands(registry, [](bool) { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; });
     // act every published name is permitted and dispatched, which is the pairing a host depends on (§10.3, AD-10)
     const std::vector<std::string> names = capture_command_names();
     ASSERT_EQ(names.size(), 1U);
@@ -40,7 +40,7 @@ TEST(CaptureCommands, ACaptureWithoutPermissionNeverReachesTheSource) {
     // arrange a source that counts its reads, which is what a refused request must not touch (§10.3, AD-10)
     std::size_t reads = 0;
     AutomationRegistry registry;
-    register_capture_commands(registry, [&reads] {
+    register_capture_commands(registry, [&reads](bool) {
         reads++;
         return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}};
     });
@@ -55,7 +55,7 @@ TEST(CaptureCommands, ACaptureWithoutPermissionNeverReachesTheSource) {
 TEST(CaptureCommands, AWindowThatHasNotPresentedIsRefused) {
     // arrange a window whose read failed while its extent looked usable, which only the error branch can refuse (§6.3)
     AutomationRegistry registry;
-    register_capture_commands(registry, [] { return CapturedFrame{.error = "the window has not presented a frame yet", .width = 2, .height = 2, .pixels = std::vector<std::uint8_t>(16, 0)}; });
+    register_capture_commands(registry, [](bool) { return CapturedFrame{.error = "the window has not presented a frame yet", .width = 2, .height = 2, .pixels = std::vector<std::uint8_t>(16, 0)}; });
     registry.allow("capture.screenshot");
     // act and assert the refusal carries the stated reason, which keeps a black frame from passing as a capture (§6.3)
     const AutomationResult result = registry.dispatch(AutomationRequest{.command = "capture.screenshot"});
@@ -74,7 +74,7 @@ TEST(CaptureCommands, AFrameWhoseExtentDisagreesWithItsBytesIsRefused) {
     };
     for (const CapturedFrame& frame : frames) {
         AutomationRegistry registry;
-        register_capture_commands(registry, [frame] { return frame; });
+        register_capture_commands(registry, [frame](bool) { return frame; });
         registry.allow("capture.screenshot");
         // act and assert each shape is refused, because a header over the wrong bytes describes another picture (§6.3)
         const AutomationResult result = registry.dispatch(AutomationRequest{.command = "capture.screenshot"});
@@ -87,7 +87,7 @@ TEST(CaptureCommands, ARawFrameCarriesItsHeaderAndBytes) {
     // arrange a three by two frame, whose stride and payload differ from its height and format (§6.3)
     AutomationRegistry registry;
     const std::vector<std::uint8_t> pixels = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24};
-    register_capture_commands(registry, [pixels] { return CapturedFrame{.width = 3, .height = 2, .pixels = pixels}; });
+    register_capture_commands(registry, [pixels](bool) { return CapturedFrame{.width = 3, .height = 2, .pixels = pixels}; });
     registry.allow("capture.screenshot");
     // act the byte exact format is asked for, which a pixel comparison reads (§6.3)
     const AutomationResult result = registry.dispatch(AutomationRequest{.command = "capture.screenshot", .arguments = {"raw"}});
@@ -109,7 +109,7 @@ TEST(CaptureCommands, ARawFrameCarriesItsHeaderAndBytes) {
 TEST(CaptureCommands, TheDefaultFormatIsAPicture) {
     // arrange a one pixel frame, which either encoder can describe (§6.3)
     AutomationRegistry registry;
-    register_capture_commands(registry, [] { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; });
+    register_capture_commands(registry, [](bool) { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; });
     registry.allow("capture.screenshot");
     // act a client names no format, which takes the default this layer fixed (§6.3)
     const AutomationResult result = registry.dispatch(AutomationRequest{.command = "capture.screenshot"});
@@ -124,7 +124,7 @@ TEST(CaptureCommands, TheDefaultFormatIsAPicture) {
 TEST(CaptureCommands, AnExplicitRawFormatIsAccepted) {
     // arrange a client that names the byte exact format rather than taking the default (§6.3)
     AutomationRegistry registry;
-    register_capture_commands(registry, [] { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; });
+    register_capture_commands(registry, [](bool) { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; });
     registry.allow("capture.screenshot");
     // act and assert the named form answers the same frame, because the default and the name agree (§6.3)
     const AutomationResult result = registry.dispatch(AutomationRequest{.command = "capture.screenshot", .arguments = {"raw"}});
@@ -132,11 +132,48 @@ TEST(CaptureCommands, AnExplicitRawFormatIsAccepted) {
     EXPECT_EQ(result.payload.size(), 24U + 4U);
 }
 
+TEST(CaptureCommands, ThePopupFlagSelectsTheSourceTheCaptureReads) {
+    // arrange a source that records which surface each capture named (§5.2, §10.3)
+    bool popup = false;
+    AutomationRegistry registry;
+    register_capture_commands(registry, [&popup](bool requested) {
+        popup = requested;
+        return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}};
+    });
+    registry.allow("capture.screenshot");
+    // act assert the default reads the main window, which a client that names no target takes (§10.3)
+    EXPECT_TRUE(registry.dispatch(AutomationRequest{.command = "capture.screenshot"}).ok);
+    EXPECT_FALSE(popup);
+    // act assert the explicit target reads the popup surface (§5.2)
+    EXPECT_TRUE(registry.dispatch(AutomationRequest{.command = "capture.screenshot", .arguments = {"png", "true"}}).ok);
+    EXPECT_TRUE(popup);
+    // act assert an explicit main target reads the main window again (§10.3)
+    EXPECT_TRUE(registry.dispatch(AutomationRequest{.command = "capture.screenshot", .arguments = {"png", "false"}}).ok);
+    EXPECT_FALSE(popup);
+}
+
+TEST(CaptureCommands, ALoneTargetFlagIsThePopupSelection) {
+    // arrange a source that records the surface each capture named (§5.2, §10.3)
+    bool popup = false;
+    AutomationRegistry registry;
+    register_capture_commands(registry, [&popup](bool requested) {
+        popup = requested;
+        return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}};
+    });
+    registry.allow("capture.screenshot");
+    // act assert a positional popup flag reads the popup with the default format (§5.2)
+    EXPECT_TRUE(registry.dispatch(AutomationRequest{.command = "capture.screenshot", .arguments = {"popup"}}).ok);
+    EXPECT_TRUE(popup);
+    // act assert a positional main flag reads the main window again (§10.3)
+    EXPECT_TRUE(registry.dispatch(AutomationRequest{.command = "capture.screenshot", .arguments = {"main"}}).ok);
+    EXPECT_FALSE(popup);
+}
+
 TEST(CaptureCommands, AFormatThisBuildDoesNotCarryIsRefused) {
     // arrange a client asking for a format the layer has no encoder for, beside a source that counts its reads (§6.3)
     std::size_t reads = 0;
     AutomationRegistry registry;
-    register_capture_commands(registry, [&reads] {
+    register_capture_commands(registry, [&reads](bool) {
         reads++;
         return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}};
     });

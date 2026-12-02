@@ -230,6 +230,28 @@ queue, timers, command registry, renderer backend, text engine and window stages
   dialogs, deepest first. A vetoed close leaves the subtree open.
 - Opening a dialog activates it and remembers the focused parent control by author `id`; closing it
   activates the parent and restores that control.
+- A `Popup` surface presents per-pixel alpha where the platform grants it (`WindowMetrics::translucent`,
+  reported by `RenderSurface::translucent()`) and clears its scene transparent so the scene draws the
+  card and its cast. The platform names the minimum cast inset a popup reserves
+  (`PlatformWindow::popup_shadow_inset`), and a host that knows the cast its card paints names it
+  instead (`PopupHost::open_popup_with_inset`, reported by `Shadow::reach`), which is the authority
+  over the platform's guess. A surface that refuses the grant the platform promised cannot present a
+  margin, so the stage releases it: the card takes the whole surface, the platform stops reserving it
+  (`PlatformWindow::set_content_inset`) and the window shrinks to the card. A platform whose window
+  server shadows the panel reports `popup_shadow_from_window_server()`: the root then suppresses the
+  card's own cast (`UiNode::set_shadow_suppressed`), reserves no margin, and recomputes the shadow
+  after the first presented frame (`PlatformWindow::invalidate_popup_shadow`). A platform that cannot
+  present popup alpha (`popup_presents_alpha()`) reserves no card margin, because an opaque surface
+  would show it as a plate. A composition that draws no popup shadow reserves room for the card's own
+  cast. A compositor positions the *window geometry*, which a popup reports as the card
+  (`popup_window_geometry`), so the margin never shifts the placement and both the room below and the
+  flipped room above end flush on the trigger. A press in the margin belongs to the trigger when it
+  covers one and dismisses the popup otherwise, on every platform that reserves a margin. A press on
+  the owner surface outside the popup dismisses it through the platform's own dismissal
+  (`PlatformWindow::dismiss_popup`), because neither a compositor grab nor a window capture is
+  guaranteed, and the press then reaches the window it landed on. The card is reachable through
+  `Application::popup_card`, which is the node the builder returned whatever margin the surface
+  carries. An ordinary window is unchanged.
 - A `WindowHandle` is non-owning. Application code never holds an owning raw `Window*`.
 
 ### 5.3 Platform HAL
@@ -279,11 +301,14 @@ distinguishes presentation from refusal for stale metrics or missing retention.
 `GlyphOutline`, `Shadow`, `LayerPush`, `LayerPop`. Every backend and the software reference replay
 the same list in order; none may reorder, reinterpret a clip, or skip a non-empty command.
 
-`RenderContext` is the single drawing contract for widgets and custom nodes. It includes primitives
-for rectangles, rounded rectangles, polylines, shadows, text, layers and opacity, plus retained
-resources (`LineBatch`, `PathResource`, `PictureResource`, `ImageResource`, `MeshResource`,
-`GlyphOutline`). A new primitive must be added to the HAL, every recorder, all three native backends,
-the Blend2D reference and the parity suite in the same change.
+`RenderSurface` reports the alpha its presentation actually carries
+(`RenderSurface::translucent()`), so a surface that falls back to an opaque composite mode never
+claims a grant the compositor refused, and a window that asked for no alpha never reports one
+whatever composite mode its surface could have taken. `RenderContext` is the single drawing contract for widgets and
+custom nodes. It includes primitives for rectangles, rounded rectangles, polylines, shadows, text,
+layers and opacity, plus retained resources (`LineBatch`, `PathResource`, `PictureResource`,
+`ImageResource`, `MeshResource`, `GlyphOutline`). A new primitive must be added to the HAL, every
+recorder, all three native backends, the Blend2D reference and the parity suite in the same change.
 
 ### 6.3 Backends
 

@@ -129,6 +129,12 @@ namespace albor
             return false;
         }
 
+        // report whether the surface presents per-pixel alpha, which a popup card and its cast rely on (§5.2, §6.2)
+        [[nodiscard]] virtual bool translucent() const {
+            // a surface that owns its pixels opaquely presents no alpha (§6.2)
+            return false;
+        }
+
         // tell the surface which region the next frame redraws, reporting whether it can retain the target (§6.1)
         virtual bool set_damage_region(const std::optional<Rect>& damage) {
             // a surface that cannot retain pixels refuses the hint and redraws the whole frame (§6.1)

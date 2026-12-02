@@ -32,7 +32,13 @@ from 2027-04-17, and a floor package built there would be rejected by the symbol
 ## What ships
 
 - Wayland client with `xdg-shell` toplevels, parented dialogs and tools, and `xdg_popup` +
-  `xdg_positioner` popups.
+  `xdg_positioner` popups. A Wayland popup presents per-pixel alpha through the premultiplied
+  Vulkan composite mode, or through the shared memory buffer of the CPU renderer, and reports its
+  card as the surface window geometry, so the compositor places the card rather than the cast
+  margin and a flipped popup still lands flush. The card margin the card paints is reserved for it,
+  a margin press over the trigger is forwarded to it, and a press on the owner window dismisses the
+  popup even where the compositor grant is refused or ignored; X11 carries the same press rule, and
+  stays opaque with no margin until the ARGB visual and compositor detection land in #290.
 - Native `xdg-decoration` chrome first, with the vendored **libdecor 0.2.2** and its
   built-in Cairo frame as the fallback where the compositor has no `xdg-decoration`.
   The frame is compiled into `albor-platform-wayland`, so it installs with the package.

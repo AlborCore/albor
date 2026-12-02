@@ -29,6 +29,12 @@ namespace albor::automation
         // hand out the active tree, or null when none is bound (§10.3)
         [[nodiscard]] const HostBinding* active() const;
 
+        // hand out the newest window that is not a popup, or null when none is bound (§10.3)
+        [[nodiscard]] const HostBinding* active_main() const;
+
+        // hand out the newest popup binding, or null when no popup is bound (§5.2, §10.3)
+        [[nodiscard]] const HostBinding* newest_popup() const;
+
         // hand out the newest binding that carries a reloadable tree, or null when none does (§6.1, §10.3)
         [[nodiscard]] const HostBinding* active_tree() const;
 

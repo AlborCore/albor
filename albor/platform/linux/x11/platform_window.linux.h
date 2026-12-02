@@ -53,6 +53,12 @@ namespace albor::x11
         // override: hand out the xcb surface a renderer backend attaches to (§3.5, AD-05)
         [[nodiscard]] NativeWindowHandle native_handle() const override;
 
+        // override: replace the cast margin the popup reserves, which a surface that refuses alpha invalidates (§5.2)
+        void set_content_inset(float inset) override;
+
+        // override: dismiss the popup the way an outside press does, which notifies the control (§5.1)
+        void dismiss_popup() override;
+
         // override: hand out the window itself, which an owned popup names as its parent (§5.1)
         [[nodiscard]] NativeWindowHandle native_window_handle() const override;
 

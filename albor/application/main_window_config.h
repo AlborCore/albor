@@ -18,7 +18,7 @@ namespace albor
     // how a main window builds and presents its frames, which the application applies once over that window's stage (§6.1)
     struct MainWindowConfig
     {
-        // the colour the scene is cleared with every frame, which the widgets read against (§6.1)
+        // the colour the scene clears with, or the fallback a translucent surface replaces (§5.2, §6.1)
         Color background = Color::rgb(0.05f, 0.06f, 0.08f);
 
         // whether every tick renders even when no node is dirty, which is the exception (§6.1)

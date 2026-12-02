@@ -347,6 +347,7 @@ namespace albor::render
             [[nodiscard]] const WindowMetrics& metrics() const override;
             void resize(const WindowMetrics& metrics) override;
             [[nodiscard]] bool retains_target() const override;
+            [[nodiscard]] bool translucent() const override;
             bool set_damage_region(const std::optional<Rect>& damage) override;
             RenderContext& begin_frame() override;
             void end_frame() override;
@@ -545,6 +546,11 @@ namespace albor::render
         bool AlborRenderSurface::retains_target() const {
             // the private target keeps its pixels between frames, which is what a partial frame loads (§6.1, §6.3)
             return true;
+        }
+
+        bool AlborRenderSurface::translucent() const {
+            // the popup layer is non opaque, so the presented drawable carries the frame alpha (§5.2, §6.2)
+            return m_metrics.translucent;
         }
 
         bool AlborRenderSurface::set_damage_region(const std::optional<Rect>& damage) {

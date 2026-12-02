@@ -84,6 +84,11 @@ namespace albor::software
         return m_state->metrics;
     }
 
+    bool SoftwareRenderSurface::translucent() const {
+        // the raster keeps the alpha the scene writes, so the grant is the request the metrics carry (§6.2)
+        return m_state->metrics.translucent;
+    }
+
     void SoftwareRenderSurface::resize(const WindowMetrics& metrics) {
         // a resize of an unusable surface is a no operation rather than an error (§6.2)
         if (!valid())

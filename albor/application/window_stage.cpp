@@ -5,6 +5,7 @@
 #include "albor/application/tooltip_controller.h"
 #include "albor/core/dev_hook.h"
 #include "albor/input/input_controller.h"
+#include "albor/layout/padding_layout.h"
 #include "albor/render/frame_profile.h"
 #include "albor/render/frame_scene.h"
 #include "albor/render/render_executor.h"
@@ -24,7 +25,10 @@ namespace albor
         m_has_tree = root != nullptr;
         // stage one owns the tree and the record pass, and an empty root is a window that draws by hand (§6.1)
         m_pipeline = std::make_unique<FramePipeline>(m_engine, root ? std::move(root) : std::make_unique<UiNode>());
-        m_pipeline->set_background(config.background);
+        // the configured colour is kept, because a translucent surface has to clear transparent instead (§6.1)
+        m_background = config.background;
+        m_clear = m_background;
+        m_pipeline->set_background(m_clear);
         // an engine that draws outlines hands the pipeline the resolver its embedded runs need (§6.1, §6.4, AD-34)
         m_pipeline->set_outline_resolver(text.glyph_outline_resolver());
         // stage two runs off the ui thread, so the ui thread is never blocked by drawing (§6.1, AD-18b)
@@ -35,6 +39,8 @@ namespace albor
         if (!m_surface)
             return;
         m_pipeline->set_surface(m_surface.get());
+        // a translucent surface shows the desktop through the card margin, so the scene clears transparent (§5.2, §6.1)
+        apply_background();
         // the frame tick advances the animations, and their writes settle before the scene is recorded (§7.3, AD-04d)
         m_pipeline->set_animation_engine(&m_animations);
         // an animation asks the window for the frame its next pass needs, which is the window's pacing tick (§6.1, §7.3)
@@ -55,20 +61,19 @@ namespace albor
             // a subtree that leaves the tree is forgotten before it dies, so no timer names a destroyed node (§8.3)
             m_input->set_subtree_released_handler([this](UiNode* node) { m_tooltips->forget(node); });
         }
-        // a popup belongs to its control rather than the automation root, so it keeps the main binding (§10.3, §5.1)
-        if (window.options().role != WindowRole::Popup) {
-            // every main window offers its root, because automation observes a hand drawn scene too (§10.3)
-            const dev::WindowBinding binding{.root = &m_pipeline->root(), .engine = &m_engine, .text = m_text, .surface = m_surface.get(), .executor = m_executor.get(), .has_tree = m_has_tree};
-            dev::bind_root(binding);
-        }
+        // a popup offers its surface for capture without a patchable tree (§10.3, §5.1)
+        const bool popup = window.options().role == WindowRole::Popup;
+        // every window offers what automation observes, because a popup frame is a capture a client can read (§10.3)
+        const dev::WindowBinding binding{.root = &m_pipeline->root(), .engine = &m_engine, .text = m_text, .surface = m_surface.get(), .executor = m_executor.get(), .has_tree = m_has_tree && !popup, .popup = popup};
+        dev::bind_root(binding);
     }
 
     WindowStage::~WindowStage() {
         // the release hook names the tooltip controller, which the member teardown releases before the tree (§8.3)
         if (m_input)
             m_input->set_subtree_released_handler({});
-        // the dev extension is told the tree went away, because it must never patch a destroyed window (§12.1, §5.2)
-        if (m_surface && m_pipeline && m_window != nullptr && m_window->options().role != WindowRole::Popup)
+        // the dev extension is told the surface went away, because it must never read a destroyed window (§12.1, §5.2)
+        if (m_surface && m_pipeline)
             dev::unbind_root(&m_pipeline->root());
     }
 
@@ -83,8 +88,21 @@ namespace albor
             return;
         // the tick interval is recorded before the frame work, because a stalled ui thread shows there first (§6.1)
         profile_ui_tick();
-        // a surface that refused a culled frame asks for one rebuilt whole, which stage one answers here (§6.1)
-        if (m_executor->consume_damage_refusal())
+        // both flags are taken every tick, because a short circuit would leave the other to a later tick (§6.1)
+        const bool refused = m_executor->consume_damage_refusal();
+        const bool dropped = m_executor->consume_stale_drop();
+        // a surface that never adopted the window's metrics is repaired here, because the executor may not (§6.1, D9.1)
+        if (dropped && m_surface->metrics() != window.metrics()) {
+            // the executor finished the dropped frame, so the surface may be resized on this thread (§6.1)
+            m_executor->flush();
+            // the repair is the stage's, which keeps a surface that refused the resize from building forever (§6.1)
+            m_renderer->resize_surface(*m_surface, window.metrics());
+            // a surface that still refuses the metrics leaves the repair to the application resize path (§6.1)
+            if (m_surface->metrics() != window.metrics())
+                return;
+        }
+        // a refused or stale-dropped frame asks for one rebuilt whole, which stage one answers here (§6.1)
+        if (refused || dropped)
             m_pipeline->request_full_frame();
         // an application that owns its scene builds it here, and stage two still executes it off the ui thread (§6.1)
         if (m_scene_source) {
@@ -98,10 +116,13 @@ namespace albor
             if (m_frame_hook)
                 m_frame_hook();
             const FrameProfileScope submit_scope;
-            m_executor->submit(*m_surface, scene);
+            const bool submitted = m_executor->submit(*m_surface, scene);
             // the source path reports the same split as the tree path, so the two runs stay comparable (§6.1)
             profile_ui_frame(build_ms, submit_scope.elapsed_ms());
             m_frame_index++;
+            // a popup's first presented frame is the shape the window server shadows (§5.2)
+            if (submitted)
+                note_frame_submitted();
             return;
         }
         // the instant is read first, because the delta is measured against the frame before this one (§7.3)
@@ -136,15 +157,23 @@ namespace albor
         if (m_frame_hook)
             m_frame_hook();
         const FrameProfileScope submit_scope;
-        m_pipeline->submit(scene);
+        const bool submitted = m_pipeline->submit(scene);
         // the build and the submit are what the ui thread spends on the frame, which the profile reports (§6.1)
         profile_ui_frame(build_ms, submit_scope.elapsed_ms());
         m_frame_index++;
+        // a popup's first presented frame is the shape the window server shadows (§5.2)
+        if (submitted)
+            note_frame_submitted();
     }
 
     void WindowStage::request_full_frame() {
         // the request marks the whole tree pending, which the next build spends on a full scene (§6.1)
         m_pipeline->request_full_frame();
+    }
+
+    void WindowStage::rearm_popup_shadow() {
+        // a retained popup returning to screen is shadowed again from the frame it presents (§5.2)
+        m_popup_shadow_invalidated = false;
     }
 
     void WindowStage::resized(RendererBackend& renderer, const Window& window) {
@@ -155,6 +184,12 @@ namespace albor
         m_executor->flush();
         // the surface takes the metrics the window reported, which the next scene is built for (§5.3, D9.1)
         renderer.resize_surface(*m_surface, window.metrics());
+        // a resized popup has a new shape, so its window shadow is recomputed from the next frame (§5.2)
+        m_popup_shadow_invalidated = false;
+        // a grant the resize changed decides the clear again, which a swapchain renews (§5.2, §6.1)
+        apply_background();
+        // a popup that lost the grant it was created with releases its margin, which a renewed swapchain reports (§5.2)
+        reconcile_popup_grant();
         // the tree is remeasured, because the window now presents at other metrics (§8.2)
         m_pipeline->root().invalidate_layout();
     }
@@ -244,8 +279,71 @@ namespace albor
         // an unwired stage clears nothing, which is the state it was refused in (§6.1)
         if (!wired())
             return;
-        // the background is what stage one clears the surface with, which a themed surface writes (§6.1, §8.4)
-        m_pipeline->set_background(background);
+        // the write replaces the configured colour, which a later frame reads through the grant (§6.1, §8.4)
+        m_background = background;
+        // the clear is derived again, because a translucent surface never clears with a plate (§5.2, §6.1)
+        apply_background();
+    }
+
+    void WindowStage::reconcile_popup_grant() {
+        // only a popup that reserved a margin has one to release, which every other window answers at once (§5.2)
+        if (m_window == nullptr || m_window->options().role != WindowRole::Popup || m_window->options().content_inset <= 0.0f || m_popup_margin_released)
+            return;
+        // a surface that presents the alpha keeps its margin, because the card needs the room for its cast (§5.2)
+        if (translucent())
+            return;
+        // the release is recorded first, because the writes below are not repeatable (§5.2)
+        m_popup_margin_released = true;
+        // the margin is read before it is cleared, because the card extent derives from it (§5.2)
+        const float inset = m_window->options().content_inset;
+        // the wrapper hands the card the surface it was sized for, which an opaque margin would only pad (§6.2)
+        if (auto* padded = dynamic_cast<PaddingLayout*>(&m_pipeline->root()); padded != nullptr)
+            padded->set_padding(0.0f);
+        // the surface shrinks to the card first, because the placement reads the extent it applies (§5.2)
+        const Size card{.width = m_window->options().size.width - inset * 2.0f, .height = m_window->options().size.height - inset * 2.0f};
+        m_window->set_size(card);
+        // the platform stops reserving a margin it can no longer present, which places the shrunken card (§5.2)
+        m_window->set_content_inset(0.0f);
+    }
+
+    Color WindowStage::background() const {
+        // the pipeline clears with the colour the last write derived, which a test reads back (§6.1)
+        return m_clear;
+    }
+
+    bool WindowStage::translucent() const {
+        // a stage without a surface presents nothing, so it carries no alpha (§6.2)
+        if (m_surface == nullptr)
+            return false;
+        // the surface is the authority on the alpha its presentation carries (§6.2)
+        return m_surface->translucent();
+    }
+
+    void WindowStage::apply_background() {
+        // a translucent surface shows the desktop through the card margin, so the scene clears transparent (§5.2, §6.1)
+        m_clear = m_surface != nullptr && m_surface->translucent() ? Color::rgba(0.0f, 0.0f, 0.0f, 0.0f) : m_background;
+        // the pipeline is told the colour the surface actually clears with (§6.1)
+        m_pipeline->set_background(m_clear);
+    }
+
+    void WindowStage::note_frame_submitted() {
+        // only a popup the window server shadows has a shadow to recompute, which skips every other frame (§5.2)
+        if (m_window == nullptr || m_window->options().role != WindowRole::Popup || m_popup_shadow_invalidated)
+            return;
+        // a platform that draws no window shadow has nothing to read from the frame, so no flush is owed (§5.2)
+        if (!m_window->popup_shadow_from_window_server())
+            return;
+        // the presented count is read first, because a dropped or refused scene never presents (§6.1)
+        const std::uint64_t presented = m_executor->executed_count();
+        // the frame must land before the shadow shape is read, which the server reads from it (§5.2)
+        m_executor->flush();
+        // a scene that did not present leaves the latch open, so a later frame retries the recompute (§5.2)
+        if (m_executor->executed_count() == presented)
+            return;
+        // the platform recomputes the shadow from the frame it just presented (§5.2)
+        m_window->invalidate_popup_shadow();
+        // one invalidation per geometry is enough, because the card does not change shape per frame (§5.2)
+        m_popup_shadow_invalidated = true;
     }
 
     void WindowStage::set_frame_hook(std::function<void()> hook) {

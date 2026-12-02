@@ -242,6 +242,8 @@ TEST(AlborVulkanWindowChecks, PresentsThroughAPopupShownHiddenAndShownAgain) {
     const WindowMetrics popup_metrics = popup->metrics();
     const std::unique_ptr<RenderSurface> popup_surface = backend.create_surface(popup->native_handle(), popup_metrics);
     ASSERT_NE(popup_surface, nullptr);
+    // assert the surface never claims alpha the platform did not request, which is the grant contract (§6.2)
+    EXPECT_TRUE(popup_metrics.translucent || !popup_surface->translucent());
     popup->show();
     const std::uint64_t before = vulkan_presented_frames();
     backend.execute_frame(*popup_surface, FrameScene(popup_metrics, Color::rgb(0.3f, 0.3f, 0.4f)));

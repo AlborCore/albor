@@ -65,9 +65,10 @@ class AlborClient:
         # read the arranged geometry of one node
         return self._mcp.call_tool("semantic.bounds", {"id": node_id})
 
-    def screenshot(self) -> bytes:
-        # capture the last presented frame as a png
-        return self._mcp.call_tool("capture.screenshot", {"format": "png"})
+    def screenshot(self, popup: bool = False) -> bytes:
+        # capture the last presented frame as a png, naming the popup surface when the test asks for it
+        arguments = {"format": "png", "popup": "true"} if popup else {"format": "png"}
+        return self._mcp.call_tool("capture.screenshot", arguments)
 
     def input_click(self, node_id: str) -> None:
         # press a control through the pointer activation path

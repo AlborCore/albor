@@ -121,6 +121,9 @@ namespace albor
         // dismiss the visible popups a window owns, which an unclaimed escape asks for (§5.1, §8.3)
         bool dismiss_owned_popups(WindowHandle owner);
 
+        // dismiss the visible popups a press on the owner landed away from, which an outside press asks for (§5.2)
+        bool dismiss_popups_outside_anchor(WindowHandle owner, Point position);
+
         // create a main window whose tree the builder builds, wired for rendering (§6.1, §8.1)
         WindowHandle create_window(const WindowOptions& options, RootBuilder builder);
 
@@ -129,6 +132,12 @@ namespace albor
 
         // open the native transient surface a control anchors, which is how a popup leaves the owner surface (§5.1)
         [[nodiscard]] WindowHandle open_popup(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed) override;
+
+        // open a popup with the cast margin its card paints, which a self shadowed card asks for (§5.2)
+        [[nodiscard]] WindowHandle open_popup_with_inset(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed, float content_inset) override;
+
+        // hand out the card a popup presents, which a margin wrapper would otherwise hide (§5.2)
+        [[nodiscard]] UiNode* popup_card(WindowHandle popup);
 
         // hide a native transient surface without dropping its tree (§5.1)
         void close_popup(WindowHandle popup) override;
@@ -281,6 +290,9 @@ namespace albor
         // build a window and its stage, with the listener and the native close hook the caller needs (§5.3, §6.1)
         WindowHandle create_window_impl(const WindowOptions& options, RootBuilder builder, const MainWindowConfig& config, std::function<void()> on_native_closed, bool keep_on_native_close);
 
+        // open a popup over the margin its card asks for, or over the platform's when the caller names none (§5.2)
+        WindowHandle open_popup_impl(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed, std::optional<float> card_inset);
+
         // attach the framework listeners to a window, which is what makes its events reach the application (§5.3)
         void bind_window(WindowHandle handle, Window& window, std::function<void()> on_native_closed, bool keep_on_native_close);
 
@@ -347,6 +359,9 @@ namespace albor
 
         // the frame machinery of every main window, keyed by the id of the window that owns it (§6.1, AD-18)
         std::map<std::uint64_t, std::unique_ptr<WindowStage>> m_stages;
+
+        // the card each open popup presents, which the builder handed over under any margin (§5.2)
+        std::map<std::uint64_t, UiNode*> m_popup_cards;
 
         // the task queue that carries work from any thread to the ui thread (§4.1)
         TaskQueue m_tasks;

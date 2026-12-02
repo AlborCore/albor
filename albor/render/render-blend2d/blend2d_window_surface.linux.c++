@@ -108,6 +108,12 @@ namespace albor::blend2d
                 return m_raster->metrics();
             }
 
+            // override: report whether the shared memory buffer carries the alpha a popup presents (§6.2)
+            [[nodiscard]] bool translucent() const override {
+                // the buffer is argb, so the grant is the request the metrics carry (§5.2, §6.2)
+                return m_raster->translucent();
+            }
+
             // override: resize the raster, which the next present carries at the new extent (§6.2)
             void resize(const WindowMetrics& metrics) override {
                 // a surface that cannot draw keeps its previous raster (§6.2)
