@@ -55,7 +55,7 @@ namespace albor
         // override: measure the visible rows stacked inside the padding (§8.2)
         void measure(const SizeConstraints& constraints, Size& out_size) override;
 
-        // override: place the visible rows top to bottom inside the padding (§8.2)
+        // override: place the visible rows top to bottom at their measured heights (§8.2)
         void arrange(const Rect& bounds) override;
 
         // override: a menu announces itself as a group, because it frames its rows (§10.1)

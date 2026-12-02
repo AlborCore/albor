@@ -40,10 +40,8 @@ namespace albor
     void MenuItem::measure(const SizeConstraints& constraints, Size& out_size) {
         // a row with no engine keeps the minimum extent, because it cannot measure its text (§9.1)
         if (m_text_engine != nullptr) {
-            // the offered width bounds the label, which wraps rather than overflowing the menu (§9.1)
-            const float offered = constraints.maximum.width > 0.0f ? std::max(0.0f, constraints.maximum.width - MENU_ITEM_PADDING * 2.0f) : 0.0f;
-            // the label and the accelerator are measured at the row size (§9.1)
-            m_label_layout = m_text_engine->measure(m_label, offered, label_font_size());
+            // the label is one line measured unbounded, so the menu widens to its widest row rather than wrapping (§9.1)
+            m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size());
             // the accelerator is a short run that never wraps, because it is one spelling (§18.5)
             m_shortcut_layout = m_text_engine->measure(m_shortcut, 0.0f, label_font_size());
         }

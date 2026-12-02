@@ -51,6 +51,11 @@ An ordered vertical set of `MenuItem` and `MenuSeparator` children.
 A hidden child takes no layout space. A disabled item stays in place and is skipped by the arrow
 traversal. Up and down arrows move between visible enabled rows; Escape drops the row focus.
 
+A row measures its label on one line, and the menu sizes to its widest row. A `Menu` never wraps a
+label or shortens a row below the height it measured, so a popup that rounds its native card by a
+fraction of a pixel still paints every row in full; a menu taller than its card is a scrolling case,
+not a clipped row.
+
 A `Menu` resolves the panel plate, radius, hairline and cast from the installed theme, like a
 `Panel` card. `set_shadow` replaces the cast with an authored one, an empty shadow removes it, and
 `shadow_reach()` reports how far the cast paints past the card. A popup whose window server draws
