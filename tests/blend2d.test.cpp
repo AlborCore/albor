@@ -192,6 +192,35 @@ TEST(Blend2DRenderSurfaceChecks, FramesCountOnlyTheBalancedEnds) {
     EXPECT_EQ(surface->frame_count(), 2u);
 }
 
+TEST(Blend2DRenderSurfaceChecks, TheRasterReportsTheAlphaItsMetricsCarry) {
+    // arrange a translucent request and an opaque one, which are the two grants a popup can ask for (§6.2)
+    const WindowMetrics translucent = [] {
+        WindowMetrics metrics = WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f);
+        metrics.translucent = true;
+        return metrics;
+    }();
+    // act assert the raster carries the grant the platform requested, which the stage reads (§5.2, §6.2)
+    const std::unique_ptr<Blend2DRenderSurface> alpha = Blend2DRenderSurface::create(translucent);
+    ASSERT_NE(alpha, nullptr);
+    EXPECT_TRUE(alpha->translucent());
+    const std::unique_ptr<Blend2DRenderSurface> opaque = Blend2DRenderSurface::create(scene_metrics(1.0f));
+    ASSERT_NE(opaque, nullptr);
+    EXPECT_FALSE(opaque->translucent());
+}
+
+TEST(Blend2DRenderSurfaceChecks, AResizeCarriesANewAlphaGrant) {
+    // arrange an opaque raster, which a compositor may later grant alpha to (§5.2)
+    const std::unique_ptr<Blend2DRenderSurface> surface = Blend2DRenderSurface::create(scene_metrics(1.0f));
+    ASSERT_NE(surface, nullptr);
+    EXPECT_FALSE(surface->translucent());
+    // act
+    WindowMetrics translucent = WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f);
+    translucent.translucent = true;
+    surface->resize(translucent);
+    // assert the grant follows the metrics the resize applied, which the stage reads again (§5.2, §6.2)
+    EXPECT_TRUE(surface->translucent());
+}
+
 TEST(Blend2DRenderSurfaceChecks, AResizeChangesTheMetricsTheSurfacePresentsAt) {
     // arrange
     const std::unique_ptr<Blend2DRenderSurface> surface = Blend2DRenderSurface::create(scene_metrics(1.0f));
@@ -654,6 +683,24 @@ TEST(Blend2DWindowSurfaceRoutingChecks, AnEmptyFactoryFallsBackToThePlainRaster)
     // assert the documented raster fallback is what a build without a window half presents into (§6.3, AD-26)
     ASSERT_NE(surface, nullptr);
     EXPECT_NE(dynamic_cast<Blend2DRenderSurface*>(surface.get()), nullptr);
+}
+
+TEST(Blend2DWindowSurfaceRoutingChecks, ATranslatedWindowSurfaceReportsTheAlphaItsMetricsCarry) {
+    // arrange a factory that hands a translucent raster back, which stands in for the platform half (§5.3, AD-16)
+    set_window_surface_factory([](NativeWindowHandle handle, const WindowMetrics& metrics) -> std::unique_ptr<RenderSurface> {
+        (void)handle;
+        return Blend2DRenderSurface::create(metrics);
+    });
+    WindowMetrics metrics = scene_metrics(1.0f);
+    metrics.translucent = true;
+    Blend2DRendererBackend backend;
+    // act
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle::from_object(&backend), metrics);
+    ASSERT_NE(surface, nullptr);
+    // assert the routed window surface reports the alpha the platform granted (§5.2, §6.2)
+    EXPECT_TRUE(surface->translucent());
+    // act the hook is restored, because the factory state is process wide (§5.3)
+    set_window_surface_factory(nullptr);
 }
 
 TEST(Blend2DWindowSurfaceRoutingChecks, ARefusedWindowSurfaceStaysRefused) {

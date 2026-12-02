@@ -127,6 +127,30 @@ TEST(HostBindingsChecks, UnbindingTheActiveWindowFallsBackWithItsOwnHandles) {
     EXPECT_EQ(bindings.active()->surface, &first_surface);
 }
 
+TEST(HostBindingsChecks, APopupIsCapturedSeparatelyFromTheMainWindow) {
+    // arrange a main tree and a popup surface, which the stage binds as it opens the transient (§5.2, §10.3)
+    albor::automation::HostBindings bindings;
+    int main_root = 1;
+    int main_surface = 2;
+    int popup_root = 3;
+    int popup_surface = 4;
+    bindings.bind(albor::dev::WindowBinding{.root = &main_root, .surface = &main_surface, .has_tree = true});
+    bindings.bind(albor::dev::WindowBinding{.root = &popup_root, .surface = &popup_surface, .popup = true});
+    // act assert the main capture still reads the ordinary window, while the popup capture reads the transient (§10.3)
+    ASSERT_NE(bindings.active_main(), nullptr);
+    EXPECT_EQ(bindings.active_main()->root, &main_root);
+    ASSERT_NE(bindings.newest_popup(), nullptr);
+    EXPECT_EQ(bindings.newest_popup()->root, &popup_root);
+    // assert the semantic tree stays on the main window, because a popup does not replace it (§10.3)
+    ASSERT_NE(bindings.active_tree(), nullptr);
+    EXPECT_EQ(bindings.active_tree()->root, &main_root);
+    // act the popup closes, which leaves no popup capture behind (§5.2)
+    bindings.unbind(&popup_root);
+    EXPECT_EQ(bindings.newest_popup(), nullptr);
+    ASSERT_NE(bindings.active_main(), nullptr);
+    EXPECT_EQ(bindings.active_main()->root, &main_root);
+}
+
 TEST(HostBindingsChecks, AHandDrawnBindingOffersNoCaptureHandles) {
     // arrange a tree offered without a surface, which is what a headless host hands over (§10.3)
     albor::automation::HostBindings bindings;

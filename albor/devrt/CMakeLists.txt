@@ -10,7 +10,7 @@ add_library(albor-devrt STATIC ${CPP_SOURCES})
 target_include_directories(albor-devrt PUBLIC ${ALBOR_SOURCE_DIR})
 target_compile_features(albor-devrt PUBLIC cxx_std_20)
 
-# the extension patches a ui tree and answers through the runtime hook (§12.1, AD-02), do not remove albor-widgets!
+# the extension patches a ui tree and answers through the runtime hook (§12.1, AD-02)
 target_link_libraries(albor-devrt PUBLIC albor-ui albor-core albor-widgets PRIVATE albor-resources)
 
 # the auto target links the archive whole, so the extension installs itself at load without a call (§12.1, AD-02)

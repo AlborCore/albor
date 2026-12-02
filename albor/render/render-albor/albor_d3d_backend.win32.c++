@@ -479,6 +479,7 @@ namespace albor::render
             [[nodiscard]] const WindowMetrics& metrics() const override;
             void resize(const WindowMetrics& metrics) override;
             [[nodiscard]] bool retains_target() const override;
+            [[nodiscard]] bool translucent() const override;
             bool set_damage_region(const std::optional<Rect>& damage) override;
             RenderContext& begin_frame() override;
             void end_frame() override;
@@ -673,7 +674,7 @@ namespace albor::render
             // the flip model is the only presentation model a composition swapchain accepts (§5.3)
             description.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
             // the window owns its pixels, so the frame alpha is composited by the scene rather than the desktop (§6.3)
-            description.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+            description.AlphaMode = metrics.translucent ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
             // the swapchain attach shares the dxgi path with the presents, so it runs inside the same lock (§6.3)
             const std::lock_guard<std::mutex> lock(process_present_mutex());
             ComPtr<IDXGISwapChain1> swap_chain;
@@ -904,6 +905,18 @@ namespace albor::render
         bool AlborRenderSurface::retains_target() const {
             // the private target keeps its pixels between frames, which is what a partial frame loads (§6.1, §6.3)
             return true;
+        }
+
+        bool AlborRenderSurface::translucent() const {
+            // a windowed surface reports the alpha mode its swap chain actually took (§6.2)
+            if (m_swap_chain != nullptr) {
+                DXGI_SWAP_CHAIN_DESC1 description{};
+                if (m_swap_chain->GetDesc1(&description) == S_OK)
+                    return description.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED;
+                return false;
+            }
+            // an offscreen target carries the requested alpha, which no compositor can override (§6.2)
+            return m_metrics.translucent;
         }
 
         bool AlborRenderSurface::set_damage_region(const std::optional<Rect>& damage) {

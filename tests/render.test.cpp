@@ -20,6 +20,7 @@
 #include "albor/render/mesh_resource.h"
 #include "albor/render/path_resource.h"
 #include "albor/render/picture_resource.h"
+#include "albor/render/render-albor/albor_vulkan_support.h"
 #include "albor/render/render_context.h"
 #include "albor/render/render_executor.h"
 #include "albor/render/renderer_backend.h"
@@ -498,6 +499,93 @@ namespace
         std::uint64_t m_hash = 0;
     };
 } // namespace
+
+TEST(ShadowChecks, AnEmptyCastReachesNowhere) {
+    // arrange the default shadow, which carries no colour and therefore paints nothing (§6.2)
+    const Shadow empty;
+    // act assert an empty cast reserves no margin even though its default offset is not zero (§5.2)
+    EXPECT_FALSE(empty.casts());
+    EXPECT_FLOAT_EQ(empty.blur_reach(), 0.0f);
+    EXPECT_FLOAT_EQ(empty.reach(), 0.0f);
+}
+
+TEST(ShadowChecks, ACastReachCoversItsOffsetAndBlur) {
+    // arrange a soft cast and a hard one, which are the two shapes a card draws (§6.2)
+    const Shadow soft{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 2.0f}, 6.0f};
+    const Shadow hard{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 3.0f, .y = -4.0f}, 0.0f};
+    // act assert the blur reach is three radii, while the margin adds the larger offset (§5.2, §6.2)
+    EXPECT_FLOAT_EQ(soft.blur_reach(), 18.0f);
+    EXPECT_FLOAT_EQ(soft.reach(), 20.0f);
+    // assert a hard cast has no blur fringe but still reserves its offset (§6.2)
+    EXPECT_FLOAT_EQ(hard.blur_reach(), 0.0f);
+    EXPECT_FLOAT_EQ(hard.reach(), 4.0f);
+}
+
+TEST(ShadowChecks, ANegativeBlurCastsNothing) {
+    // arrange a shadow whose blur is not a blur, which the contract refuses (§6.2)
+    const Shadow invalid{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 2.0f}, -1.0f};
+    // act assert neither the fringe nor the margin is reserved, because no ink lands (§5.2)
+    EXPECT_FALSE(invalid.casts());
+    EXPECT_FLOAT_EQ(invalid.blur_reach(), 0.0f);
+    EXPECT_FLOAT_EQ(invalid.reach(), 0.0f);
+}
+
+TEST(VulkanCompositeAlpha, OnlyAnAdvertisedModeIsEverChosen) {
+    // arrange the four modes a surface may advertise, which only the driver's mask decides (§6.3)
+    constexpr std::uint32_t opaque = 0x00000001u;
+    constexpr std::uint32_t premultiplied = 0x00000002u;
+    constexpr std::uint32_t postmultiplied = 0x00000004u;
+    constexpr std::uint32_t inherited = 0x00000008u;
+    // act, assert every combination of the four modes answers with one the surface offered (§6.3)
+    for (std::uint32_t mask = 1u; mask < 16u; mask++) {
+        for (const bool translucent : {false, true}) {
+            const std::uint32_t chosen = albor::render::choose_vulkan_composite_alpha(translucent, mask);
+            // a swapchain that names a mode the surface did not advertise fails to be created (§6.3)
+            EXPECT_NE(chosen & mask, 0u) << "mask " << mask << " translucent " << translucent;
+            // one mode is one flag, never a combination the driver would reject (§6.3)
+            EXPECT_EQ(chosen & (chosen - 1u), 0u) << "mask " << mask << " translucent " << translucent;
+        }
+    }
+    // assert a card prefers premultiplied alpha, which is the space the scene composites in (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(true, premultiplied | opaque), premultiplied);
+    // assert a card accepts an inherited alpha where premultiplied is absent (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(true, opaque | inherited), inherited);
+    // assert a card accepts a post multiplied mode before it gives the alpha up (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(true, postmultiplied | opaque), postmultiplied);
+    // assert an ordinary window keeps its pixels opaque wherever the surface allows it (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(false, opaque | inherited), opaque);
+    // assert a window on a surface that only speaks inherited alpha still presents (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(false, inherited), inherited);
+    // assert a surface that advertises none of the four is refused rather than guessed (§6.3)
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(true, 0x00000010u), 0u);
+    EXPECT_EQ(albor::render::choose_vulkan_composite_alpha(false, 0u), 0u);
+}
+
+TEST(VulkanCompositeAlpha, AWindowThatAskedForNoAlphaNeverReportsOne) {
+    // arrange the four modes a surface may advertise, which a window may receive without asking (§6.3)
+    constexpr std::uint32_t opaque = 0x00000001u;
+    constexpr std::uint32_t premultiplied = 0x00000002u;
+    constexpr std::uint32_t inherited = 0x00000008u;
+    // act, assert a window that asked for no alpha keeps its pixels whatever mode the surface could take (§6.2)
+    for (std::uint32_t mask = 1u; mask < 16u; mask++) {
+        const std::uint32_t chosen = albor::render::choose_vulkan_composite_alpha(false, mask);
+        EXPECT_FALSE(albor::render::vulkan_presents_alpha(false, chosen)) << "mask " << mask;
+    }
+    // assert a card presents the alpha it asked for, which premultiplied and inherited both carry (§6.2)
+    EXPECT_TRUE(albor::render::vulkan_presents_alpha(true, premultiplied));
+    EXPECT_TRUE(albor::render::vulkan_presents_alpha(true, inherited));
+    // assert an opaque mode grants nothing, which the surface reports rather than the request (§6.2)
+    EXPECT_FALSE(albor::render::vulkan_presents_alpha(true, opaque));
+    // assert a refused mode grants nothing, because no swapchain stands behind it (§6.3)
+    EXPECT_FALSE(albor::render::vulkan_presents_alpha(true, 0u));
+}
+
+TEST(RenderSurface, ASurfaceWithoutAnOverridePresentsNoAlpha) {
+    // arrange a surface double that keeps the default grant (§6.2)
+    TestRenderSurface surface;
+    // act assert the base reports opaque, which is what a surface that owns its pixels does (§6.2)
+    EXPECT_FALSE(surface.translucent());
+}
 
 TEST(FontHandle, ADefaultHandleNamesNoFont) {
     // arrange, act
@@ -2271,6 +2359,22 @@ TEST(RenderExecutorStaleMetricsChecks, ASceneBuiltAtOtherMetricsIsDropped) {
     // assert the frame is dropped rather than executed (§6.1, D9.1)
     EXPECT_EQ(executor.executed_count(), 0u);
     EXPECT_EQ(executor.dropped_count(), 1u);
+}
+
+TEST(RenderExecutorStaleMetricsChecks, ADroppedFrameAsksForOneRebuild) {
+    // arrange a frame built at metrics the surface does not present at (§6.1, D9.1)
+    TestRendererBackend backend;
+    RenderExecutor executor(&backend);
+    TestRenderSurface surface;
+    surface.surface_metrics = WindowMetrics::from_logical(Size{800.0f, 600.0f}, 2.0f);
+    const WindowMetrics stale = WindowMetrics::from_logical(Size{1024.0f, 768.0f}, 2.0f);
+    const std::shared_ptr<const FrameScene> scene = std::make_shared<const FrameScene>(FrameScene::from_primitives(stale, Color::rgb(0.0f, 0.0f, 0.0f), {}));
+    // act
+    executor.submit(surface, scene);
+    executor.flush();
+    // assert the drop is reported exactly once, so the ui thread rebuilds the frame (§6.1)
+    EXPECT_TRUE(executor.consume_stale_drop());
+    EXPECT_FALSE(executor.consume_stale_drop());
 }
 
 TEST(RenderExecutorStaleMetricsChecks, ADroppedFrameBeginsNoFrameOnTheSurface) {

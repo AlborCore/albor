@@ -1,8 +1,12 @@
+#include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -335,8 +339,10 @@ TEST(X11Platform, MapsKeysButtonsAndWheelFromXcbEvents) {
     ASSERT_EQ(listener.events.size(), 5u);
     EXPECT_EQ(listener.events[3].kind, EventKind::PointerDown);
     EXPECT_EQ(listener.events[3].button, PointerButton::Left);
-    EXPECT_FLOAT_EQ(listener.events[3].position.x, 10.0f);
-    EXPECT_FLOAT_EQ(listener.events[3].position.y, 20.0f);
+    // the server reports device pixels, which the resolved scale turns into the logical point (AD-27)
+    const float scale = window->metrics().scale_factor;
+    EXPECT_NEAR(listener.events[3].position.x, 10.0f / scale, 0.01f);
+    EXPECT_NEAR(listener.events[3].position.y, 20.0f / scale, 0.01f);
     EXPECT_EQ(listener.events[4].kind, EventKind::PointerUp);
     // act one wheel notch and its release, which carries no portable event
     button.response_type = XCB_BUTTON_PRESS;
@@ -466,6 +472,10 @@ TEST(X11Platform, CreatesAPopupAsAnUndecoratedTransientAtItsAnchor) {
     popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
     const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
     ASSERT_NE(popup, nullptr);
+    // assert the x11 popup stays opaque and reserves no cast inset until the ARGB visual lands in #290 (§5.2)
+    EXPECT_FALSE(popup->metrics().translucent);
+    EXPECT_FALSE(popup->popup_presents_alpha());
+    EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), 0.0f);
     X11TestListener listener;
     popup->set_listener(&listener);
     const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
@@ -483,10 +493,13 @@ TEST(X11Platform, CreatesAPopupAsAnUndecoratedTransientAtItsAnchor) {
     xcb_get_geometry_cookie_t popup_geometry_cookie = xcb_get_geometry(popup_native->state->connection, popup_native->state->window);
     xcb_get_geometry_reply_t* popup_geometry = xcb_get_geometry_reply(popup_native->state->connection, popup_geometry_cookie, nullptr);
     ASSERT_NE(popup_geometry, nullptr);
-    EXPECT_EQ(popup_geometry->x, owner_x + 10);
-    EXPECT_EQ(popup_geometry->y, owner_y + 20 + 24);
-    EXPECT_EQ(popup_geometry->width, 120);
-    EXPECT_EQ(popup_geometry->height, 80);
+    // the placement names device pixels, which the resolved scale turns the logical anchor into (AD-27)
+    const float scale = popup->metrics().scale_factor;
+    const auto pixels = [scale](double logical) { return static_cast<std::int16_t>(std::lround(logical * static_cast<double>(scale))); };
+    EXPECT_EQ(popup_geometry->x, static_cast<std::int16_t>(owner_x + pixels(10.0)));
+    EXPECT_EQ(popup_geometry->y, static_cast<std::int16_t>(owner_y + pixels(20.0) + pixels(24.0)));
+    EXPECT_EQ(popup_geometry->width, static_cast<std::uint16_t>(pixels(120.0)));
+    EXPECT_EQ(popup_geometry->height, static_cast<std::uint16_t>(pixels(80.0)));
     std::free(popup_geometry);
     // act a second popup anchors at the screen bottom, where there is no room below it (§5.1)
     WindowOptions flipped_options = popup_options;
@@ -500,7 +513,7 @@ TEST(X11Platform, CreatesAPopupAsAnUndecoratedTransientAtItsAnchor) {
     xcb_get_geometry_reply_t* flipped_geometry = xcb_get_geometry_reply(flipped_native->state->connection, flipped_cookie, nullptr);
     ASSERT_NE(flipped_geometry, nullptr);
     // assert the popup flipped above the trigger rather than run off the screen (§5.1)
-    EXPECT_EQ(flipped_geometry->y, owner_y + 1000 - 80);
+    EXPECT_EQ(flipped_geometry->y, static_cast<std::int16_t>(owner_y + pixels(1000.0) - pixels(80.0)));
     std::free(flipped_geometry);
     flipped->close();
     // act a press arrives outside the popup, which the grab routes to it (§5.1)
@@ -514,6 +527,577 @@ TEST(X11Platform, CreatesAPopupAsAnUndecoratedTransientAtItsAnchor) {
     // assert the popup left the screen and the framework was told, so the control closes (§5.1)
     EXPECT_FALSE(popup->visible());
     EXPECT_EQ(listener.closed, 1u);
+}
+
+TEST(X11Platform, ACardInsetPlacesThePopupAroundItsCard) {
+    // arrange a shown owner and a popup whose card reserves a cast margin (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-inset-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    // the owner is shown, so the window manager has finished placing it before the popup is measured (§5.1)
+    owner->show();
+    const auto* owner_native = static_cast<const x11::X11NativeSurface*>(owner->native_handle().object());
+    ASSERT_NE(owner_native, nullptr);
+    xcb_screen_t* screen = xcb_setup_roots_iterator(xcb_get_setup(owner_native->state->connection)).data;
+    const auto owner_origin = [owner_native, screen] {
+        const xcb_translate_coordinates_cookie_t cookie = xcb_translate_coordinates(owner_native->state->connection, owner_native->state->window, screen->root, 0, 0);
+        xcb_translate_coordinates_reply_t* reply = xcb_translate_coordinates_reply(owner_native->state->connection, cookie, nullptr);
+        const Point origin{static_cast<float>(reply == nullptr ? 0 : reply->dst_x), static_cast<float>(reply == nullptr ? 0 : reply->dst_y)};
+        std::free(reply);
+        return origin;
+    };
+    // the manager reparents a fresh toplevel asynchronously, so its origin is read until it holds still (§5.1)
+    Point placed = owner_origin();
+    int stable = 0;
+    for (int attempt = 0; attempt < 100 && stable < 5; attempt++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const Point settled = owner_origin();
+        stable = settled == placed ? stable + 1 : 0;
+        placed = settled;
+    }
+    const float inset = POPUP_CONTENT_INSET;
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-inset-popup";
+    popup_options.size = Size{120.0f + inset * 2.0f, 80.0f + inset * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = inset;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    // act
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // a window manager may move a fresh toplevel, which no absolute placement can predict, so that host skips (§5.1)
+    if (!(owner_origin() == placed))
+        GTEST_SKIP() << "a window manager moved the owner while the popup opened";
+    xcb_get_geometry_cookie_t geometry_cookie = xcb_get_geometry(popup_native->state->connection, popup_native->state->window);
+    xcb_get_geometry_reply_t* geometry = xcb_get_geometry_reply(popup_native->state->connection, geometry_cookie, nullptr);
+    ASSERT_NE(geometry, nullptr);
+    const auto owner_x = static_cast<std::int16_t>(placed.x);
+    const auto owner_y = static_cast<std::int16_t>(placed.y);
+    // the placement is expressed in device pixels, which the resolved scale turns the anchor into (AD-27)
+    const float scale = popup->metrics().scale_factor;
+    const auto pixels = [scale](double logical) { return static_cast<std::int16_t>(std::lround(logical * static_cast<double>(scale))); };
+    const std::int16_t margin = pixels(static_cast<double>(inset));
+    // assert the window starts one margin above and left of the anchor, so the card hangs under it (§5.2)
+    EXPECT_EQ(geometry->x, std::max<std::int16_t>(0, static_cast<std::int16_t>(owner_x + pixels(10.0) - margin)));
+    EXPECT_EQ(geometry->y, static_cast<std::int16_t>(owner_y + pixels(20.0) + pixels(24.0) - margin));
+    // assert the surface is the card plus its margin on both axes (§5.2)
+    EXPECT_EQ(geometry->width, static_cast<std::uint16_t>(pixels(120.0 + static_cast<double>(inset) * 2.0)));
+    EXPECT_EQ(geometry->height, static_cast<std::uint16_t>(pixels(80.0 + static_cast<double>(inset) * 2.0)));
+    std::free(geometry);
+    // act a second popup anchors near the screen bottom, where there is no room below it (§5.1)
+    WindowOptions flipped_options = popup_options;
+    flipped_options.anchor = Rect{.x = 10.0f, .y = 1000.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> flipped = PlatformWindow::create(flipped_options);
+    ASSERT_NE(flipped, nullptr);
+    const auto* flipped_native = static_cast<const x11::X11NativeSurface*>(flipped->native_handle().object());
+    ASSERT_NE(flipped_native, nullptr);
+    flipped->show();
+    xcb_get_geometry_cookie_t flipped_cookie = xcb_get_geometry(flipped_native->state->connection, flipped_native->state->window);
+    xcb_get_geometry_reply_t* flipped_geometry = xcb_get_geometry_reply(flipped_native->state->connection, flipped_cookie, nullptr);
+    ASSERT_NE(flipped_geometry, nullptr);
+    // assert the flipped card ends flush on the trigger top, which the margin shifts out again (§5.2)
+    const std::int16_t flipped_height = pixels(80.0 + static_cast<double>(inset) * 2.0);
+    EXPECT_EQ(flipped_geometry->y, static_cast<std::int16_t>(std::max<std::int32_t>(0, owner_y + pixels(1000.0) - flipped_height + margin)));
+    std::free(flipped_geometry);
+    flipped->close();
+    popup->close();
+}
+
+TEST(X11Platform, APressInTheCastMarginOverTheTriggerReachesTheOwner) {
+    // arrange a shown owner whose trigger the popup margin covers, and a popup that reserved it (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-forward-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    X11TestListener owner_listener;
+    owner->set_listener(&owner_listener);
+    // the owner is shown, so the window manager has finished placing it before the press is aimed (§5.1)
+    owner->show();
+    const auto* owner_native = static_cast<const x11::X11NativeSurface*>(owner->native_handle().object());
+    ASSERT_NE(owner_native, nullptr);
+    xcb_screen_t* screen = xcb_setup_roots_iterator(xcb_get_setup(owner_native->state->connection)).data;
+    const auto owner_origin = [owner_native, screen] {
+        const xcb_translate_coordinates_cookie_t cookie = xcb_translate_coordinates(owner_native->state->connection, owner_native->state->window, screen->root, 0, 0);
+        xcb_translate_coordinates_reply_t* reply = xcb_translate_coordinates_reply(owner_native->state->connection, cookie, nullptr);
+        const Point origin{static_cast<float>(reply == nullptr ? 0 : reply->dst_x), static_cast<float>(reply == nullptr ? 0 : reply->dst_y)};
+        std::free(reply);
+        return origin;
+    };
+    const Point placed = owner_origin();
+    const Rect anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const float inset = POPUP_CONTENT_INSET;
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-forward-popup";
+    popup_options.size = Size{120.0f + inset * 2.0f, 80.0f + inset * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = inset;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = anchor;
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    X11TestListener listener;
+    popup->set_listener(&listener);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // a window manager may move a fresh toplevel, which no absolute press can predict, so that host skips (§5.1)
+    if (!(owner_origin() == placed))
+        GTEST_SKIP() << "a window manager moved the owner while the popup opened";
+    // act a press lands in the margin over the trigger, which the trigger owns (§5.2)
+    const float scale = popup->metrics().scale_factor;
+    const auto pixels = [scale](double logical) { return static_cast<std::int16_t>(std::lround(logical * static_cast<double>(scale))); };
+    const std::int16_t trigger_x = static_cast<std::int16_t>(placed.x + pixels(anchor.x + anchor.width * 0.5f));
+    const std::int16_t trigger_y = static_cast<std::int16_t>(placed.y + pixels(anchor.y + anchor.height * 0.5f));
+    xcb_get_geometry_cookie_t geometry_cookie = xcb_get_geometry(popup_native->state->connection, popup_native->state->window);
+    xcb_get_geometry_reply_t* geometry = xcb_get_geometry_reply(popup_native->state->connection, geometry_cookie, nullptr);
+    ASSERT_NE(geometry, nullptr);
+    const std::int16_t local_x = static_cast<std::int16_t>(trigger_x - geometry->x);
+    const std::int16_t local_y = static_cast<std::int16_t>(trigger_y - geometry->y);
+    std::free(geometry);
+    xcb_button_press_event_t press{};
+    press.response_type = XCB_BUTTON_PRESS;
+    press.event = popup_native->state->window;
+    press.detail = 1;
+    press.event_x = local_x;
+    press.event_y = local_y;
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&press));
+    // assert the owner received the press and the popup stayed open, which is the reference behaviour (§5.2)
+    ASSERT_EQ(owner_listener.events.size(), 1U);
+    EXPECT_EQ(owner_listener.events.front().kind, EventKind::PointerDown);
+    // the press lands within one logical pixel of the trigger centre, because it was placed in device pixels (AD-27)
+    EXPECT_NEAR(owner_listener.events.front().position.x, anchor.x + anchor.width * 0.5f, 1.0f);
+    EXPECT_NEAR(owner_listener.events.front().position.y, anchor.y + anchor.height * 0.5f, 1.0f);
+    EXPECT_TRUE(popup->visible());
+    EXPECT_EQ(listener.closed, 0U);
+    // act the release follows, which completes the gesture the owner began (§5.2)
+    xcb_button_press_event_t release{};
+    release.response_type = XCB_BUTTON_RELEASE;
+    release.event = popup_native->state->window;
+    release.detail = 1;
+    release.event_x = local_x;
+    release.event_y = local_y;
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&release));
+    // assert the owner saw the release, so no control of it is left pressed (§5.2)
+    ASSERT_EQ(owner_listener.events.size(), 2U);
+    EXPECT_EQ(owner_listener.events.back().kind, EventKind::PointerUp);
+    // assert the release lands where the press landed, because one gesture is one point (§5.2, §8.3)
+    EXPECT_NEAR(owner_listener.events.back().position.x, anchor.x + anchor.width * 0.5f, 1.0f);
+    EXPECT_NEAR(owner_listener.events.back().position.y, anchor.y + anchor.height * 0.5f, 1.0f);
+    // assert the popup never routed the forwarded gesture into its own tree (§5.2)
+    EXPECT_TRUE(listener.events.empty());
+    popup->close();
+}
+
+TEST(X11Platform, APressOnTheCardReachesThePopup) {
+    // arrange a shown popup that reserved a margin, under a listener (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-card-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-card-popup";
+    popup_options.role = WindowRole::Popup;
+    popup_options.size = Size{120.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    X11TestListener listener;
+    popup->set_listener(&listener);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    popup->show();
+    // act a press lands on the card, which the margin leaves uncovered (§5.2)
+    const float scale = popup->metrics().scale_factor;
+    const auto pixel = [scale](double logical) { return static_cast<std::int16_t>(std::lround(logical * static_cast<double>(scale))); };
+    xcb_button_press_event_t press{};
+    press.response_type = XCB_BUTTON_PRESS;
+    press.event = popup_native->state->window;
+    press.detail = 1;
+    press.event_x = pixel(POPUP_CONTENT_INSET + 5.0);
+    press.event_y = pixel(POPUP_CONTENT_INSET + 5.0);
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&press));
+    // assert the popup kept the press, because its card is not the margin (§5.2)
+    ASSERT_EQ(listener.events.size(), 1U);
+    EXPECT_EQ(listener.events.front().kind, EventKind::PointerDown);
+    EXPECT_TRUE(popup->visible());
+    popup->close();
+}
+
+TEST(X11Platform, APressInTheMarginOfAPopupWithNoAnchorDismissesIt) {
+    // arrange a popup anchored to no trigger, whose margin therefore belongs to nobody (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.title = "albor-x11-no-anchor-popup";
+    options.role = WindowRole::Popup;
+    options.size = Size{120.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    options.content_inset = POPUP_CONTENT_INSET;
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(options);
+    ASSERT_NE(popup, nullptr);
+    X11TestListener listener;
+    popup->set_listener(&listener);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // act a press lands in the margin, which no trigger rectangle reclaims (§5.2)
+    xcb_button_press_event_t press{};
+    press.response_type = XCB_BUTTON_PRESS;
+    press.event = popup_native->state->window;
+    press.detail = 1;
+    press.event_x = 2;
+    press.event_y = 2;
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&press));
+    // assert the popup dismissed itself and told the control once (§5.2)
+    EXPECT_FALSE(popup->visible());
+    EXPECT_EQ(listener.closed, 1U);
+}
+
+TEST(X11Platform, APressInTheMarginOverAWideTriggerReachesTheOwner) {
+    // arrange a trigger that covers the whole owner, so any margin press lands on it (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-wide-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    X11TestListener owner_listener;
+    owner->set_listener(&owner_listener);
+    owner->show();
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-wide-popup";
+    popup_options.role = WindowRole::Popup;
+    popup_options.size = Size{120.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = owner->native_window_handle();
+    // a trigger covering the whole owner makes the margin press a trigger press wherever it lands (§5.2)
+    popup_options.anchor = Rect{.x = 0.0f, .y = 0.0f, .width = 240.0f, .height = 160.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    X11TestListener listener;
+    popup->set_listener(&listener);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // the manager may still be moving the owner, so the placement is re-run just before the press (§5.1)
+    const auto* owner_native = static_cast<const x11::X11NativeSurface*>(owner->native_handle().object());
+    ASSERT_NE(owner_native, nullptr);
+    xcb_screen_t* screen = xcb_setup_roots_iterator(xcb_get_setup(owner_native->state->connection)).data;
+    const auto owner_origin = [owner_native, screen] {
+        const xcb_translate_coordinates_cookie_t cookie = xcb_translate_coordinates(owner_native->state->connection, owner_native->state->window, screen->root, 0, 0);
+        xcb_translate_coordinates_reply_t* reply = xcb_translate_coordinates_reply(owner_native->state->connection, cookie, nullptr);
+        const Point origin{static_cast<float>(reply == nullptr ? 0 : reply->dst_x), static_cast<float>(reply == nullptr ? 0 : reply->dst_y)};
+        std::free(reply);
+        return origin;
+    };
+    Point placed = owner_origin();
+    int stable = 0;
+    for (int attempt = 0; attempt < 100 && stable < 5; attempt++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const Point settled = owner_origin();
+        stable = settled == placed ? stable + 1 : 0;
+        placed = settled;
+    }
+    popup->set_content_inset(POPUP_CONTENT_INSET);
+    // act a press lands in the top margin, which the wide trigger reclaims (§5.2)
+    const float scale = popup->metrics().scale_factor;
+    const auto pixel = [scale](double logical) { return static_cast<std::int16_t>(std::lround(logical * static_cast<double>(scale))); };
+    xcb_button_press_event_t press{};
+    press.response_type = XCB_BUTTON_PRESS;
+    press.event = popup_native->state->window;
+    press.detail = 1;
+    press.event_x = pixel(POPUP_CONTENT_INSET + 60.0);
+    press.event_y = 2;
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&press));
+    // assert the owner received the press and the popup stayed open (§5.2)
+    ASSERT_EQ(owner_listener.events.size(), 1U);
+    EXPECT_EQ(owner_listener.events.front().kind, EventKind::PointerDown);
+    EXPECT_TRUE(popup->visible());
+    EXPECT_EQ(listener.closed, 0U);
+    // act the release follows the press, which completes the gesture (§5.2)
+    press.response_type = XCB_BUTTON_RELEASE;
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&press));
+    // assert the owner saw the release, so the gesture is closed on its side too (§5.2)
+    ASSERT_EQ(owner_listener.events.size(), 2U);
+    EXPECT_EQ(owner_listener.events.back().kind, EventKind::PointerUp);
+    // assert the popup never routed the pair into its own tree (§5.2)
+    EXPECT_TRUE(listener.events.empty());
+    popup->close();
+}
+
+TEST(X11Platform, AWheelInTheMarginDismissesInsteadOfToggling) {
+    // arrange a shown popup whose trigger covers the owner, so the margin press would otherwise be forwarded (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-wheel-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    X11TestListener owner_listener;
+    owner->set_listener(&owner_listener);
+    owner->show();
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-wheel-popup";
+    popup_options.role = WindowRole::Popup;
+    popup_options.size = Size{120.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect{.x = 0.0f, .y = 0.0f, .width = 240.0f, .height = 160.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    X11TestListener listener;
+    popup->set_listener(&listener);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // act one wheel notch lands in the margin, which no trigger may swallow (§5.2)
+    const float scale = popup->metrics().scale_factor;
+    const auto pixel = [scale](double logical) { return static_cast<std::int16_t>(std::lround(logical * static_cast<double>(scale))); };
+    xcb_button_press_event_t wheel{};
+    wheel.response_type = XCB_BUTTON_PRESS;
+    wheel.event = popup_native->state->window;
+    wheel.detail = 4;
+    wheel.event_x = pixel(POPUP_CONTENT_INSET + 60.0);
+    wheel.event_y = 2;
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&wheel));
+    // assert the popup dismissed instead of forwarding a scroll to the trigger (§5.2)
+    EXPECT_FALSE(popup->visible());
+    EXPECT_EQ(listener.closed, 1U);
+    EXPECT_TRUE(owner_listener.events.empty());
+}
+
+TEST(X11Platform, APopupWithoutAMarginSplitsItsPressOnTheWindowEdge) {
+    // arrange two popups that reserve no margin, which the cheap press test serves (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.title = "albor-x11-flat-popup";
+    options.role = WindowRole::Popup;
+    options.size = Size{120.0f, 80.0f};
+    const std::unique_ptr<PlatformWindow> inside = PlatformWindow::create(options);
+    ASSERT_NE(inside, nullptr);
+    X11TestListener inside_listener;
+    inside->set_listener(&inside_listener);
+    const auto* inside_native = static_cast<const x11::X11NativeSurface*>(inside->native_handle().object());
+    ASSERT_NE(inside_native, nullptr);
+    inside->show();
+    ASSERT_TRUE(inside->visible());
+    // act a press lands inside the surface, which is its own content (§5.2)
+    xcb_button_press_event_t press{};
+    press.response_type = XCB_BUTTON_PRESS;
+    press.event = inside_native->state->window;
+    press.detail = 1;
+    press.event_x = 2;
+    press.event_y = 2;
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&press));
+    // act a press the server reports beyond the window corner is outside it without a query (§5.1)
+    xcb_button_press_event_t beyond{};
+    beyond.response_type = XCB_BUTTON_PRESS;
+    beyond.event = inside_native->state->window;
+    beyond.detail = 1;
+    beyond.event_x = -5;
+    beyond.event_y = -5;
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&beyond));
+    // assert the popup kept the press, because a window without a margin is all card (§5.2)
+    ASSERT_EQ(inside_listener.events.size(), 1U);
+    EXPECT_EQ(inside_listener.events.front().kind, EventKind::PointerDown);
+    // assert the out of window press dismissed it, which the cheap test answers without a round trip (§5.1)
+    EXPECT_FALSE(inside->visible());
+    EXPECT_EQ(inside_listener.closed, 1U);
+    inside->close();
+    // arrange a second popup of the same shape, which the edge press dismisses (§5.2)
+    const std::unique_ptr<PlatformWindow> outside = PlatformWindow::create(options);
+    ASSERT_NE(outside, nullptr);
+    X11TestListener outside_listener;
+    outside->set_listener(&outside_listener);
+    const auto* outside_native = static_cast<const x11::X11NativeSurface*>(outside->native_handle().object());
+    ASSERT_NE(outside_native, nullptr);
+    outside->show();
+    // act a press lands on the window edge, which the server reports for a grabbed press outside it (§5.1)
+    press.event = outside_native->state->window;
+    press.event_x = static_cast<std::int16_t>(outside->metrics().pixel_size.width);
+    press.event_y = static_cast<std::int16_t>(outside->metrics().pixel_size.height);
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&press));
+    // assert the edge press dismissed the popup and told the control once (§5.2)
+    EXPECT_FALSE(outside->visible());
+    EXPECT_EQ(outside_listener.closed, 1U);
+}
+
+TEST(X11Platform, AReleasedMarginPlacesTheCardOnTheAnchor) {
+    // arrange a shown popup whose surface refused the alpha of its margin (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-release-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    // the owner is shown, so the window manager has finished placing it before the popup is placed (§5.1)
+    owner->show();
+    const auto* owner_native = static_cast<const x11::X11NativeSurface*>(owner->native_handle().object());
+    ASSERT_NE(owner_native, nullptr);
+    xcb_screen_t* screen = xcb_setup_roots_iterator(xcb_get_setup(owner_native->state->connection)).data;
+    const auto owner_origin = [owner_native, screen] {
+        const xcb_translate_coordinates_cookie_t cookie = xcb_translate_coordinates(owner_native->state->connection, owner_native->state->window, screen->root, 0, 0);
+        xcb_translate_coordinates_reply_t* reply = xcb_translate_coordinates_reply(owner_native->state->connection, cookie, nullptr);
+        const Point origin{static_cast<float>(reply == nullptr ? 0 : reply->dst_x), static_cast<float>(reply == nullptr ? 0 : reply->dst_y)};
+        std::free(reply);
+        return origin;
+    };
+    // the manager reparents a fresh toplevel asynchronously, so its origin is read until it holds still (§5.1)
+    Point placed = owner_origin();
+    int stable = 0;
+    for (int attempt = 0; attempt < 100 && stable < 5; attempt++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const Point settled = owner_origin();
+        stable = settled == placed ? stable + 1 : 0;
+        placed = settled;
+    }
+    const float inset = POPUP_CONTENT_INSET;
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-release-popup";
+    popup_options.size = Size{120.0f + inset * 2.0f, 80.0f + inset * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = inset;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // a window manager may move a fresh toplevel, which no absolute placement can predict, so that host skips (§5.1)
+    if (!(owner_origin() == placed))
+        GTEST_SKIP() << "a window manager moved the owner while the popup opened";
+    // act the margin is released, which an opaque surface reports (§5.2)
+    popup->set_content_inset(0.0f);
+    xcb_get_geometry_cookie_t geometry_cookie = xcb_get_geometry(popup_native->state->connection, popup_native->state->window);
+    xcb_get_geometry_reply_t* geometry = xcb_get_geometry_reply(popup_native->state->connection, geometry_cookie, nullptr);
+    ASSERT_NE(geometry, nullptr);
+    // the placement is expressed in device pixels, which the resolved scale turns the anchor into (AD-27)
+    const float scale = popup->metrics().scale_factor;
+    const auto pixels = [scale](double logical) { return static_cast<std::int16_t>(std::lround(logical * static_cast<double>(scale))); };
+    // assert the card now hangs on the anchor, because the surface reserves nothing (§5.2)
+    EXPECT_EQ(geometry->x, static_cast<std::int16_t>(std::max<std::int16_t>(0, static_cast<std::int16_t>(static_cast<std::int16_t>(placed.x) + pixels(10.0)))));
+    EXPECT_EQ(geometry->y, static_cast<std::int16_t>(static_cast<std::int16_t>(placed.y) + pixels(20.0) + pixels(24.0)));
+    std::free(geometry);
+    popup->close();
+}
+
+TEST(X11Platform, AMarginThatIsNoNumberPlacesTheCardOnTheAnchor) {
+    // arrange a shown popup that reserved a cast margin (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-nan-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    owner->show();
+    const auto* owner_native = static_cast<const x11::X11NativeSurface*>(owner->native_handle().object());
+    ASSERT_NE(owner_native, nullptr);
+    xcb_screen_t* screen = xcb_setup_roots_iterator(xcb_get_setup(owner_native->state->connection)).data;
+    const auto owner_origin = [owner_native, screen] {
+        const xcb_translate_coordinates_cookie_t cookie = xcb_translate_coordinates(owner_native->state->connection, owner_native->state->window, screen->root, 0, 0);
+        xcb_translate_coordinates_reply_t* reply = xcb_translate_coordinates_reply(owner_native->state->connection, cookie, nullptr);
+        const Point origin{static_cast<float>(reply == nullptr ? 0 : reply->dst_x), static_cast<float>(reply == nullptr ? 0 : reply->dst_y)};
+        std::free(reply);
+        return origin;
+    };
+    Point placed = owner_origin();
+    int stable = 0;
+    for (int attempt = 0; attempt < 100 && stable < 5; attempt++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        const Point settled = owner_origin();
+        stable = settled == placed ? stable + 1 : 0;
+        placed = settled;
+    }
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-nan-popup";
+    popup_options.size = Size{120.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    if (!(owner_origin() == placed))
+        GTEST_SKIP() << "a window manager moved the owner while the popup opened";
+    // act the margin is replaced by a value that is not a number, which reserves nothing (§5.2)
+    popup->set_content_inset(std::numeric_limits<float>::quiet_NaN());
+    xcb_get_geometry_cookie_t geometry_cookie = xcb_get_geometry(popup_native->state->connection, popup_native->state->window);
+    xcb_get_geometry_reply_t* geometry = xcb_get_geometry_reply(popup_native->state->connection, geometry_cookie, nullptr);
+    ASSERT_NE(geometry, nullptr);
+    // assert the card hangs on the anchor, because no margin was left to shift it (§5.2)
+    const float scale = popup->metrics().scale_factor;
+    const auto pixel = [scale](double logical) { return static_cast<std::int16_t>(std::lround(logical * static_cast<double>(scale))); };
+    EXPECT_EQ(geometry->x, static_cast<std::int16_t>(std::max<std::int16_t>(0, static_cast<std::int16_t>(static_cast<std::int16_t>(placed.x) + pixel(10.0)))));
+    EXPECT_EQ(geometry->y, static_cast<std::int16_t>(static_cast<std::int16_t>(placed.y) + pixel(20.0) + pixel(24.0)));
+    std::free(geometry);
+    popup->close();
+}
+
+TEST(X11Platform, APressInTheCastMarginOffTheTriggerDismissesThePopup) {
+    // arrange a shown popup whose margin the press reaches away from the trigger (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-margin-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-margin-popup";
+    popup_options.role = WindowRole::Popup;
+    popup_options.size = Size{120.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    X11TestListener listener;
+    popup->set_listener(&listener);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    popup->show();
+    // act a press lands in the margin above and left of the card, which is no control at all (§5.2)
+    xcb_button_press_event_t press{};
+    press.response_type = XCB_BUTTON_PRESS;
+    press.event = popup_native->state->window;
+    press.detail = 1;
+    press.event_x = 2;
+    press.event_y = 2;
+    x11::dispatch_x11_event(reinterpret_cast<xcb_generic_event_t*>(&press));
+    // assert the popup left the screen and the framework was told, so the control closes (§5.2)
+    EXPECT_FALSE(popup->visible());
+    EXPECT_EQ(listener.closed, 1U);
 }
 
 TEST(X11Platform, SelectsTheAdapterFromTheEnvironment) {

@@ -12,6 +12,7 @@
 #import <QuartzCore/CAMetalLayer.h>
 
 #include "albor/core/paint.h"
+#include "albor/platform/macos/platform_window.h"
 #include "albor/render/draw_command.h"
 #include "albor/render/frame_scene.h"
 #include "albor/render/mesh_resource.h"
@@ -32,6 +33,7 @@
 #include "albor/text/text_engine.h"
 #include "albor/ui/scene_builder.h"
 #include "albor/window/window_metrics.h"
+#include "albor/window/window_options.h"
 
 using namespace albor;
 using namespace albor::render;
@@ -116,6 +118,29 @@ TEST(AlborRendererBackendChecks, RasterizesABackgroundIntoTheOffscreenTarget) {
     const std::size_t last = pixels.size() - 4;
     EXPECT_EQ(pixels[last], 255u);
     EXPECT_EQ(pixels[last + 3], 255u);
+}
+
+TEST(AlborRendererBackendChecks, ATranslucentSurfaceKeepsTheCardCornerTransparent) {
+    // arrange a translucent surface and a rounded card over a transparent clear (§5.2, §6.2)
+    albor::render::AlborRendererBackend backend;
+    WindowMetrics metrics = WindowMetrics::from_logical(AlborSize{16.0f, 16.0f}, 1.0f);
+    metrics.translucent = true;
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    // assert the surface reports the grant the platform asked for (§6.2)
+    EXPECT_TRUE(surface->translucent());
+    FrameScene scene(metrics, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    DrawCommand card = DrawCommand::rounded_rectangle(AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, AlborSize{16.0f, 16.0f}), 6.0f, Paint{.fill = Color::rgb(0.2f, 0.3f, 0.4f)});
+    card.set_clip(AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, metrics.logical_size));
+    scene.add_command(std::move(card));
+    // act
+    backend.execute_frame(*surface, scene);
+    const std::vector<std::uint8_t> pixels = surface->read_pixels();
+    // assert the rounded corner carries no alpha and the centre stays opaque (§6.2)
+    ASSERT_EQ(pixels.size(), 16u * 16u * 4u);
+    EXPECT_EQ(pixels[3], 0u);
+    const std::size_t centre = (8u * 16u + 8u) * 4u;
+    EXPECT_EQ(pixels[centre + 3u], 255u);
 }
 
 TEST(AlborRendererBackendChecks, APartialFramePreservesPixelsOutsideItsDamage) {
@@ -587,6 +612,47 @@ TEST(AlborRendererBackendChecks, PresentsThroughAMetalLayer) {
     EXPECT_EQ(pixels[1], 255u);
     EXPECT_EQ(pixels[2], 0u);
     EXPECT_EQ(pixels[3], 255u);
+}
+
+TEST(AlborRendererBackendChecks, AnOrdinaryMetalSurfaceReportsNoAlpha) {
+    // arrange an offscreen surface whose metrics name no alpha (§5.3)
+    albor::render::AlborRendererBackend backend;
+    const WindowMetrics metrics = WindowMetrics::from_logical(AlborSize{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    // act assert the opaque default the platform did not override (§6.2)
+    EXPECT_FALSE(surface->translucent());
+}
+
+TEST(AlborRendererBackendChecks, PresentsATranslucentPopupThroughItsLayer) {
+    // arrange a popup window whose panel the platform leaves non opaque (§5.2, §6.2)
+    albor::render::AlborRendererBackend backend;
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "albor-metal-popup-alpha";
+    options.size = AlborSize{120.0f, 90.0f};
+    options.content_inset = POPUP_CONTENT_INSET;
+    std::unique_ptr<MacosPlatformWindow> popup = MacosPlatformWindow::create(options);
+    if (popup == nullptr)
+        GTEST_SKIP() << "the platform adapter refused a popup";
+    const WindowMetrics metrics = popup->metrics();
+    // act assert the popup surface reports the alpha its non opaque layer carries (§5.2, §6.2)
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(popup->native_handle(), metrics);
+    ASSERT_NE(surface, nullptr);
+    EXPECT_TRUE(surface->translucent());
+    popup->show();
+    // the card fills the window, so the corner proves the frame alpha (§6.2)
+    FrameScene scene(metrics, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    DrawCommand card = DrawCommand::rounded_rectangle(AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, metrics.logical_size), 8.0f, Paint{.fill = Color::rgb(0.2f, 0.3f, 0.4f)});
+    card.set_clip(AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, metrics.logical_size));
+    scene.add_command(std::move(card));
+    backend.execute_frame(*surface, scene);
+    const std::vector<std::uint8_t> pixels = surface->read_pixels();
+    // assert the corner carries no alpha, which is the translucent edge (§5.2)
+    ASSERT_FALSE(pixels.empty());
+    EXPECT_EQ(pixels[3], 0u);
+    // cleanup the popup leaves the screen, and its surface dies before the window it borrows (§5.1)
+    popup->hide();
 }
 
 TEST(AlborRendererBackendChecks, ReadsBackInCanonicalRgbaOrder) {

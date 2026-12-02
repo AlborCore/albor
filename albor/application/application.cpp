@@ -1,5 +1,9 @@
 #include "albor/application/application.h"
 
+#include <algorithm>
+#include <cmath>
+
+#include "albor/layout/padding_layout.h"
 #include "albor/render/renderer_backend.h"
 #include "albor/text/text_engine.h"
 
@@ -208,12 +212,24 @@ namespace albor
         }
         // the stage lives as long as its window, which the closed notification drops (§6.1)
         m_stages[handle.id()] = std::move(stage);
+        // a registered stage reconciles the grant now, so the resize it raises reaches the stage (§5.2, §4.2)
+        m_stages[handle.id()]->reconcile_popup_grant();
         // a dialog takes the interaction when it opens, after its tree is wired and seeded (§5.1)
         enter_dialog(handle, resolved);
         return handle;
     }
 
     WindowHandle Application::open_popup(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed) {
+        // a caller that names no margin takes the platform's, which a card it cannot measure asks for (§5.2)
+        return open_popup_impl(anchor, anchor_rect, size, std::move(builder), background, std::move(on_closed), std::nullopt);
+    }
+
+    WindowHandle Application::open_popup_with_inset(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed, float content_inset) {
+        // a caller that names the cast its card paints decides the margin, which outranks the platform (§5.2)
+        return open_popup_impl(anchor, anchor_rect, size, std::move(builder), background, std::move(on_closed), content_inset);
+    }
+
+    WindowHandle Application::open_popup_impl(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed, std::optional<float> card_inset) {
         // a popup without an owner has no parent window to float over, so it is refused quietly (§5.1)
         const WindowHandle owner = window_for_node(anchor);
         if (!owner.valid())
@@ -221,28 +237,70 @@ namespace albor
         const Window* owner_window = m_windows.find(owner);
         if (owner_window == nullptr)
             return WindowHandle{};
+        // the platform names the cast inset its popups reserve, which a window server with a shadow leaves empty (§5.2)
+        const float platform_inset = owner_window->popup_shadow_inset();
+        // a window server that shadows the panel supplies the cast, so the card paints none of its own (§5.2)
+        const bool window_server_shadow = owner_window->popup_shadow_from_window_server();
+        // a surface that cannot present alpha cannot show a margin, so it reserves none (§5.2)
+        const bool alpha_capable = owner_window->popup_presents_alpha();
+        // a caller that named the cast its card paints decides the margin, which a fixed one would clip (§5.2)
+        const float named_inset = card_inset.has_value() ? (std::isfinite(*card_inset) ? std::max(0.0f, *card_inset) : 0.0f) : platform_inset;
+        // a platform that paints no cast of its own leaves the margin to the card it cannot see (§5.2)
+        const float inset = window_server_shadow || !alpha_capable ? 0.0f : named_inset;
         // the popup is a borderless transient owned by the trigger window, which is the native role of §5.1
         WindowOptions options;
         options.role = WindowRole::Popup;
         options.title = "Albor Popup";
-        options.size = size;
+        options.size = Size{.width = size.width + inset * 2.0f, .height = size.height + inset * 2.0f};
+        options.content_inset = inset;
         options.visible = false;
         options.resizable = false;
         options.parent = owner;
         options.anchor = anchor_rect;
-        // the surface clears with the control's plate colour, because the popup owns no window background (§6.1, §8.4)
+        // the plate colour is only the opaque fallback, because a translucent surface clears transparent (§5.2, §6.1)
         MainWindowConfig config;
         config.background = background;
+        // the card is inset so the cast it paints stays inside the surface, which is what a floating popup reads as (§6.2)
+        RootBuilder inset_root = [builder = std::move(builder), inset](BindingEngine& engine, TextEngine& text) -> std::unique_ptr<UiNode> {
+            // a builder that produced no content leaves the popup with an empty tree (§8.1)
+            std::unique_ptr<UiNode> content = builder ? builder(engine, text) : nullptr;
+            // a popup that reserves no cast margin hands its content the whole surface (§6.2)
+            if (!content || inset <= 0.0f)
+                return content;
+            // the wrapper is what keeps the cast inside the surface and the card on the anchor (§6.2)
+            auto padded = std::make_unique<PaddingLayout>();
+            padded->set_padding(inset);
+            padded->add_child(std::move(content));
+            return padded;
+        };
         // a popup keeps its tree when the native surface dismisses itself, so the control can reopen it (§5.1)
-        const WindowHandle popup = create_window_impl(options, std::move(builder), config, std::move(on_closed), true);
+        const WindowHandle popup = create_window_impl(options, std::move(inset_root), config, std::move(on_closed), true);
         if (!popup.valid())
             return popup;
+        // the card suppresses its own cast where the window server shadows the panel, so no cast is painted twice (§5.2)
+        if (window_server_shadow) {
+            if (UiNode* popup_root = root(popup))
+                popup_root->set_shadow_suppressed(true);
+        }
+        // the card is remembered, because the margin wrapper is not the node the builder returned (§5.2)
+        if (UiNode* popup_root = root(popup)) {
+            // the wrapper holds the card as its single child, which is the node a consumer drives (§8.1)
+            const std::vector<std::unique_ptr<UiNode>>& children = popup_root->children();
+            m_popup_cards[popup.id()] = inset > 0.0f && children.size() == 1U ? children.front().get() : popup_root;
+        }
         // the owner is remembered, because a window teardown has to destroy the surfaces it anchors (§5.1)
         m_owned_windows[popup.id()] = owner;
         // a popup that was built off screen is shown once its first tree is ready, which avoids a blank flash (§5.1)
         if (Window* native = m_windows.find(popup))
             native->show();
         return popup;
+    }
+
+    UiNode* Application::popup_card(WindowHandle popup) {
+        // only a popup this application opened carries a card, which a stale or foreign handle does not (§5.1)
+        const std::map<std::uint64_t, UiNode*>::const_iterator found = m_popup_cards.find(popup.id());
+        // a handle the map does not name has no card to hand out (§5.2)
+        return found == m_popup_cards.end() ? nullptr : found->second;
     }
 
     void Application::show_popup(WindowHandle popup) {
@@ -275,6 +333,36 @@ namespace albor
             close_popup(popup);
         // a window with no shown popup owns nothing the key could dismiss (§5.1)
         return !popups.empty();
+    }
+
+    bool Application::dismiss_popups_outside_anchor(WindowHandle owner, Point position) {
+        // the popups are collected first, because a dismissal changes the state the walk reads (§5.1)
+        std::vector<WindowHandle> outside;
+        for (const std::pair<const std::uint64_t, WindowHandle>& entry : m_owned_windows) {
+            // a child of another window is not this window's popup (§5.1)
+            if (entry.second != owner)
+                continue;
+            // the entry names the child, which the registry resolves to the live surface (§5.2)
+            const WindowHandle handle = WindowHandle::from_id(entry.first);
+            const Window* window = m_windows.find(handle);
+            // only a shown transient surface is dismissed, because a hidden one already is (§5.1)
+            if (window == nullptr || window->options().role != WindowRole::Popup || !window->visible())
+                continue;
+            // a press on the trigger the popup hangs from belongs to that trigger, which owns the toggle (§5.2)
+            const Rect anchor = window->options().anchor;
+            const bool on_trigger = position.x >= anchor.x && position.y >= anchor.y && position.x < anchor.x + anchor.width && position.y < anchor.y + anchor.height;
+            if (on_trigger)
+                continue;
+            // the popup joins the collection, which the dismissal walks after the scan (§5.2)
+            outside.push_back(handle);
+        }
+        // every collected popup leaves through the platform dismissal, which notifies its control (§5.1)
+        for (const WindowHandle popup : outside) {
+            if (Window* window = m_windows.find(popup); window != nullptr)
+                window->dismiss_popup();
+        }
+        // a window with no popup away from the press owns nothing to dismiss (§5.2)
+        return !outside.empty();
     }
 
     void Application::close_popup(WindowHandle popup) {
@@ -821,8 +909,11 @@ namespace albor
         // a window that returns to screen repaints whole, because its surface retained nothing while hidden (§6.1)
         window.set_shown_handler([this, handle] {
             // the stage builds the scene again, which is what maps a surface that owns its own commits (§6.1)
-            if (WindowStage* owner_stage = stage(handle); owner_stage != nullptr)
+            if (WindowStage* owner_stage = stage(handle); owner_stage != nullptr) {
                 owner_stage->request_full_frame();
+                // a popup that returns to screen is shadowed from the frame it presents again (§5.2)
+                owner_stage->rearm_popup_shadow();
+            }
         });
         // a pointer that leaves the window ends its hover, because no move can arrive from outside it (§5.3, §8.3)
         window.set_pointer_exited_handler([this, handle] {
@@ -834,6 +925,16 @@ namespace albor
             // a window an open modal constrains receives no input at all, which is what modality means (§5.1, AD-08)
             if (input_blocked(handle))
                 return;
+            // a press on the window dismisses the popups it owns unless it landed on their trigger (§5.2)
+            if (event.kind == EventKind::PointerDown) {
+                // the dismissal reaches a closer, which may tear this window down while it raises the press (§4.2)
+                m_dispatch_depth++;
+                (void)dismiss_popups_outside_anchor(handle, event.position);
+                m_dispatch_depth--;
+                // a teardown the closer requested is posted, because the window is still on its stack (§4.2)
+                if (m_dispatch_depth == 0 && !m_deferred.empty())
+                    (void)m_tasks.post([this] { drain_deferred_stages(); });
+            }
             // a main window routes into its own tree, which is where the widgets answer (§8.3)
             Event routed = event;
             // a window with a stage routes through the bracketed delivery, which defers a handler's teardown (§4.2)
@@ -909,6 +1010,8 @@ namespace albor
     void Application::release_stage(WindowHandle handle) {
         // a stage whose window is closing is erased, because no handler may reach into dead wiring (§6.1)
         m_stages.erase(handle.id());
+        // the card lived in that tree, so the record goes with it rather than naming freed memory (§5.2)
+        m_popup_cards.erase(handle.id());
     }
 
     void Application::notify_closing(WindowHandle handle) {

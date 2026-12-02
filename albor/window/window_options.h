@@ -12,6 +12,9 @@ namespace albor
     // the raster sizes a window icon carries, which the platform picks from (§5.1)
     class IconSet;
 
+    // the inset a popup reserves around its card for the cast the framework draws, in logical pixels (§5.2, §6.2)
+    inline constexpr float POPUP_CONTENT_INSET = 24.0f;
+
     // the immutable creation time OS window style of a window (AD-08, §5.1)
     enum class WindowRole
     {
@@ -95,6 +98,9 @@ namespace albor
 
         // the owner content rectangle a popup anchors to, in logical content coordinates (§5.1)
         Rect anchor{};
+
+        // the inset the platform leaves around a popup card, which the cast it paints falls into (§5.2, §6.2)
+        float content_inset = 0.0f;
 
         // the default construction of the documented 800 by 600 window
         WindowOptions();

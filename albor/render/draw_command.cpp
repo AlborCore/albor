@@ -623,8 +623,8 @@ namespace albor
     Rect DrawCommand::shadow_bounds() const {
         // the cast is read once, because both the shape and the reach come from it (§6.2)
         const ShadowGeometry& cast = shadow_geometry();
-        // three sigmas is what a blur of this radius reaches, so the bound is conservative rather than tight (§6.2)
-        const float reach = cast.shadow.blur * 3.0f;
+        // the blur's three radii are its reach, which the bound has to cover before the offset moves it (§6.2)
+        const float reach = cast.shadow.blur_reach();
         // the offset moves the whole cast, because that is what a shadow offset means (§6.2)
         return Rect{.x = cast.rect.x + cast.shadow.offset.x - reach, .y = cast.rect.y + cast.shadow.offset.y - reach, .width = cast.rect.width + reach * 2.0f, .height = cast.rect.height + reach * 2.0f};
     }

@@ -144,6 +144,12 @@ namespace albor
         // report whether the shadow would put any ink down, which a recorder culls on (§6.2)
         [[nodiscard]] bool casts() const;
 
+        // report how far the blur alone paints past the caster, which a damage bound adds the offset to (§6.1)
+        [[nodiscard]] float blur_reach() const;
+
+        // report how far the cast paints past its caster, which a popup margin reserves (§5.2, §6.2)
+        [[nodiscard]] float reach() const;
+
         // report whether the shadow is the default one, which is no shadow at all (§6.2)
         [[nodiscard]] bool empty() const;
 

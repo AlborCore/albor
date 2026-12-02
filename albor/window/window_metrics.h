@@ -16,6 +16,9 @@ namespace albor
         // the ratio between the physical and the logical size
         float scale_factor = 1.0f;
 
+        // whether the surface presents per-pixel alpha, which a popup over the desktop needs (§5.2, §6.2)
+        bool translucent = false;
+
         // derive the physical size from a logical size and a scale factor
         [[nodiscard]] static WindowMetrics from_logical(Size logical_size, float scale_factor);
 

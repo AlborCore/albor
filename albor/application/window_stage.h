@@ -53,6 +53,9 @@ namespace albor
         // request a whole frame even when the tree is clean, which a surface that returns to screen needs (§6.1)
         void request_full_frame();
 
+        // re-arm the popup shadow, which a retained surface returning to screen needs recomputed (§5.2)
+        void rearm_popup_shadow();
+
         // drain the render thread, resize the surface and remeasure the tree, which is what a resize answers (§5.3, D9.1)
         void resized(RendererBackend& renderer, const Window& window);
 
@@ -76,6 +79,15 @@ namespace albor
 
         // replace the colour the scene is cleared with, which a themed surface drives (§6.1, §8.4)
         void set_background(Color background);
+
+        // hand out the colour the scene actually clears with, which is transparent over a translucent surface (§6.1)
+        [[nodiscard]] Color background() const;
+
+        // report whether the surface presents the alpha a popup card and its margin rely on (§5.2)
+        [[nodiscard]] bool translucent() const;
+
+        // release the cast margin a surface that refused the alpha grant cannot present, once registered (§5.2)
+        void reconcile_popup_grant();
 
         // point the window's input at the accelerators of an application, which is borrowed and outlives the stage (§18.5)
         void set_command_registry(CommandRegistry* registry);
@@ -105,6 +117,12 @@ namespace albor
         void set_close_request(std::function<void()> handler);
 
     private:
+        // derive the clear colour from the configured one and the grant the surface reports (§5.2, §6.1)
+        void apply_background();
+
+        // recompute the window shadow once the first popup frame was presented, which the server shadows (§5.2)
+        void note_frame_submitted();
+
         // apply the dialog keyboard conventions to a key no control claimed (§8.3)
         void apply_dialog_key(Event& event);
 
@@ -140,6 +158,18 @@ namespace albor
 
         // whether every tick renders even when the tree is clean, which is the explicit exception (§6.1)
         bool m_always_render = false;
+
+        // the colour a caller configured, which a translucent surface replaces with a transparent clear (§6.1)
+        Color m_background;
+
+        // the colour the pipeline clears with, which is the configured one or transparent (§6.1)
+        Color m_clear;
+
+        // whether the popup shadow was invalidated for the geometry the surface currently presents (§5.2)
+        bool m_popup_shadow_invalidated = false;
+
+        // whether the margin the popup reserved was released, because its surface refused the alpha (§5.2)
+        bool m_popup_margin_released = false;
 
         // the source an application that owns its scene installs, which replaces the pipeline's own build (§6.1)
         SceneSource m_scene_source;

@@ -275,16 +275,120 @@ namespace albor
     }
 
     void Menu::set_corner_radius(float radius) {
-        // the radius is clamped at zero, because a negative one would mean nothing (§6.2)
-        const float clamped = std::max(0.0f, radius);
-        // an unchanged radius redraws nothing, because the face looks the same (§6.2)
-        if (m_radius == clamped)
+        // an unchanged authored radius redraws nothing, because the face looks the same (§6.2)
+        if (m_radius_set && m_radius == radius)
             return;
-        // the radius is stored first, so the invalidation walks a menu that already draws it (§6.2)
-        m_radius = clamped;
+        // the radius is stored as written, because a negative one asks for the hard edge (§6.2)
+        m_radius = radius;
+        // the write is recorded, because an authored radius outranks the theme card (§6.2)
+        m_radius_set = true;
         // a radius change is visual only, so the layout passes are left alone (§6.2)
         invalidate();
     }
 
-    float Menu::corner_radius() const { return m_radius; }
+    float Menu::corner_radius() const {
+        // an authored radius wins, because the author wrote it for this menu (§6.2)
+        if (m_radius_set)
+            return std::max(0.0f, m_radius);
+        // a themed menu takes the card radius the design system names (§6.2)
+        if (theme() != nullptr)
+            return theme()->metrics().panel_radius;
+        // the unthemed fallback keeps the menu visibly rounded, which is the face it always had (§6.2)
+        return 6.0f;
+    }
+
+    float Menu::border_width() const {
+        // an authored stroke wins, because the author wrote it for this menu (§8.4)
+        if (border_width_authored())
+            return UiNode::border_width();
+        // a themed menu takes the card hairline the design system names (§8.4)
+        if (theme() != nullptr)
+            return theme()->metrics().panel_border_width;
+        // the unthemed fallback strokes nothing, which is the hard edge an unthemed menu drew (§8.4)
+        return 0.0f;
+    }
+
+    Color Menu::border_color() const {
+        // an authored colour wins, because the author wrote it for this menu (§8.4)
+        if (border_color_authored())
+            return UiNode::border_color();
+        // a themed menu resolves the panel line by state, which is the card boundary (§8.4)
+        if (theme() != nullptr)
+            return resolve(theme()->palette().panel_border, UiNode::border_color());
+        // the unthemed fallback keeps the colour the node stored (§8.4)
+        return UiNode::border_color();
+    }
+
+    void Menu::set_shadow(Shadow shadow) {
+        // an unchanged authored cast redraws nothing, because the menu looks the same (§6.2)
+        if (m_shadow_set && m_shadow == shadow)
+            return;
+        // the cast is read before it changes, because a narrower one has to erase its old fringe (§6.1)
+        const Rect old_visual = visual_bounds();
+        // the cast is stored first, so the invalidation walks a menu that already carries it (§6.2)
+        m_shadow = shadow;
+        // the write is recorded, because an explicit cast outranks the theme role (§6.2)
+        m_shadow_set = true;
+        // both extents are damaged, because the menu previously painted the wider cast (§6.1)
+        invalidate(old_visual.unioned(visual_bounds()));
+    }
+
+    Shadow Menu::shadow() const {
+        // an authored cast wins, because the author named it for this menu (§6.2)
+        if (m_shadow_set)
+            return m_shadow;
+        // the generic authored cast is the same write, which `.ui` emits through set_drop_shadow (§6.2)
+        if (drop_shadow().casts())
+            return drop_shadow();
+        // a themed menu takes the panel cast the design system names (§6.2)
+        if (theme() != nullptr)
+            return theme()->metrics().panel_shadow;
+        // an unthemed menu casts nothing, because no design system named a cast (§6.2)
+        return Shadow{};
+    }
+
+    void Menu::paint_background(RenderContext& context) {
+        // a menu with no area draws nothing, which keeps an unarranged menu invisible (§6.2)
+        if (!visible() || bounds().empty())
+            return;
+        // the cast falls behind the card, which is what lifts the popup off the surface (§6.2)
+        const Shadow cast = shadow_suppressed() ? Shadow{} : shadow();
+        if (cast.casts())
+            context.draw_shadow(bounds(), corner_radius(), cast);
+        // the face and the hairline are the panel tokens, which is what a floating card reads through (§6.1, §8.4)
+        const Paint paint{.fill = background(), .stroke = border_color(), .stroke_width = border_width()};
+        // a paint that neither fills nor strokes draws nothing, because there is nothing on it (§6.2)
+        if (!paint.fills() && !paint.strokes())
+            return;
+        // a radius means a rounded card, which is the shape a menu draws (§6.2)
+        if (corner_radius() > 0.0f)
+            context.draw_rounded_rect(bounds(), corner_radius(), paint);
+        // without a radius the face is a hard rectangle, which is what an unthemed menu drew (§6.2)
+        else
+            context.draw_rect(bounds(), paint);
+    }
+
+    float Menu::shadow_reach() const {
+        // a suppressed cast paints nothing, so the popup reserves no margin for it (§5.2)
+        if (shadow_suppressed())
+            return 0.0f;
+        // the reach is the cast's own, which is what the popup margin has to cover (§5.2)
+        return shadow().reach();
+    }
+
+    Rect Menu::visual_bounds() const {
+        // a hidden menu draws nothing, which is the contract every node shares (§6.1)
+        if (!visible())
+            return Rect{};
+        // the card and the rows are the base area every menu shares (§6.1)
+        Rect visual = Component::visual_bounds();
+        // the cast is read once, because the reach and the offset both shape the damage (§6.2)
+        const Shadow cast = shadow_suppressed() ? Shadow{} : shadow();
+        if (!cast.casts() || bounds().empty())
+            return visual;
+        // the cast's rectangle moves with the offset, which the blur fringe then grows (§6.1)
+        const float reach = cast.blur_reach();
+        // the damage includes the cast, because the next frame must repaint it (§6.1)
+        return visual.unioned(Rect{.x = bounds().x + cast.offset.x - reach, .y = bounds().y + cast.offset.y - reach, .width = bounds().width + reach * 2.0f, .height = bounds().height + reach * 2.0f});
+    }
 } // namespace albor

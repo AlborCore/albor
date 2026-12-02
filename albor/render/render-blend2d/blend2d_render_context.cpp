@@ -596,8 +596,8 @@ namespace albor::blend2d
             paint_shape(Paint{.fill = shadow.color}, radius > 0.0f, cast, radius);
             return;
         }
-        // three sigmas is the reach of the blur, so the offscreen covers the whole soft edge (§6.2)
-        const float reach = shadow.blur * 3.0f;
+        // the blur's three radii are its reach, so the offscreen covers the whole soft edge (§6.2)
+        const float reach = shadow.blur_reach();
         // a reach or cast that overflows the float range has no offscreen extent (§6.2)
         if (!std::isfinite(reach) || !std::isfinite(cast.x) || !std::isfinite(cast.y))
             return;

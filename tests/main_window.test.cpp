@@ -1,6 +1,10 @@
+#include <atomic>
+#include <chrono>
 #include <functional>
+#include <future>
 #include <memory>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #include <gtest/gtest.h>
@@ -11,15 +15,21 @@
 #include "albor/application/window_stage.h"
 #include "albor/core/dev_hook.h"
 #include "albor/layout/column_layout.h"
+#include "albor/layout/padding_layout.h"
 #include "albor/platform/headless/file_dialog.h"
 #include "albor/platform/headless/headless_event_loop.h"
+#include "albor/render/render-software/software_render_surface.h"
 #include "albor/render/render-software/software_renderer_backend.h"
+#include "albor/render/renderer_backend.h"
 #include "albor/semantics/semantic_provider.h"
+#include "albor/style/theme.h"
 #include "albor/text/text_engine.h"
+#include "albor/ui/scene_builder.h"
 #include "albor/ui/semantic_tree_builder.h"
 #include "albor/ui/tooltip_view.h"
 #include "albor/widgets/button.h"
 #include "albor/widgets/label.h"
+#include "albor/widgets/menu.h"
 #include "albor/widgets/text_field.h"
 #include "albor/widgets/tool_bar.h"
 #include "albor/window/platform_window_factory.h"
@@ -56,6 +66,85 @@ namespace
             albor::set_platform_window_factory(nullptr);
             albor::set_platform_event_loop_factory(nullptr);
         }
+    };
+
+    // the platform double that records the popup shadow policy and its recomputes (§5.2)
+    class ShadowRecordingPlatformWindow final : public albor::PlatformWindow
+    {
+    public:
+        // the listener the framework attached, which the double raises events into
+        albor::PlatformWindowListener* listener = nullptr;
+
+        // the metrics the native window reports, which the stage builds its frames at
+        albor::WindowMetrics reported = albor::WindowMetrics::from_logical(albor::Size{640.0f, 480.0f}, 1.0f);
+
+        // whether the window is on screen, which a show and a hide move
+        bool is_visible = false;
+
+        // whether the platform models a translucent popup surface (§5.2)
+        bool presents_alpha = true;
+
+        // whether the platform models a window server that shadows a popup itself (§5.2)
+        bool window_server_shadow = false;
+
+        // the cast inset a popup reserves, which the platform names in logical pixels (§5.2)
+        float inset = 0.0f;
+
+        // how many times the popup shadow was recomputed, which the stage test counts (§5.2)
+        std::size_t shadow_invalidations = 0;
+
+        // how many times the native extent was replaced, which a granted margin release counts (§5.2)
+        std::size_t size_writes = 0;
+
+        void set_listener(albor::PlatformWindowListener* attached) override { listener = attached; }
+
+        void show() override { is_visible = true; }
+
+        void activate() override { is_visible = true; }
+
+        void hide() override { is_visible = false; }
+
+        void set_title(std::string_view) override {}
+
+        void set_size(albor::Size size) override {
+            // the new extent keeps the grant and the scale, because a resize does not change either (§5.3)
+            const bool translucent = reported.translucent;
+            reported = albor::WindowMetrics::from_logical(size, reported.scale_factor);
+            reported.translucent = translucent;
+            // the write is counted, because a margin release resizes the surface exactly once (§5.2)
+            size_writes++;
+        }
+
+        [[nodiscard]] albor::WindowMetrics metrics() const override { return reported; }
+
+        [[nodiscard]] albor::NativeWindowHandle native_handle() const override { return albor::NativeWindowHandle{}; }
+
+        void request_frame() override {}
+
+        [[nodiscard]] bool frame_requested() const override { return false; }
+
+        [[nodiscard]] bool visible() const override { return is_visible; }
+
+        void close() override { is_visible = false; }
+
+        [[nodiscard]] float popup_shadow_inset() const override { return inset; }
+
+        [[nodiscard]] bool popup_presents_alpha() const override { return presents_alpha; }
+
+        [[nodiscard]] bool popup_shadow_from_window_server() const override { return window_server_shadow; }
+
+        void invalidate_popup_shadow() override {
+            // a recompute is recorded, because the stage test proves it happens once per geometry (§5.2)
+            shadow_invalidations++;
+        }
+
+        void set_content_inset(float replaced) override {
+            // the margin the application replaced is recorded, because a refused grant must clear it (§5.2)
+            content_inset = replaced;
+        }
+
+        // the margin the application last wrote, which starts at the one the options named (§5.2)
+        float content_inset = 0.0f;
     };
 
     // the builder that hands the application an empty column, which the pipeline owns on the window's behalf (§8.1)
@@ -1082,7 +1171,8 @@ TEST(MainWindow, ANativelyDismissedPopupReopensWithNoHover) {
     ASSERT_NE(stage, nullptr);
     ASSERT_NE(hovered, nullptr);
     // act hover the popup's button, which a dismissal must not leave painted (§8.3)
-    albor::Event move{.kind = albor::EventKind::PointerMove, .position = albor::Point{5.0f, 5.0f}};
+    const albor::Rect button_bounds = hovered->bounds();
+    albor::Event move{.kind = albor::EventKind::PointerMove, .position = albor::Point{button_bounds.x + button_bounds.width * 0.5f, button_bounds.y + button_bounds.height * 0.5f}};
     stage->deliver(move);
     ASSERT_TRUE(hovered->hovered());
     // act dismiss the surface natively, which is the path a compositor and the system take (§5.1, §5.2)
@@ -1629,12 +1719,13 @@ TEST(MainWindow, ANativePopupOpensOverItsOwnerAndReopens) {
     const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{240.0f, 120.0f}, [](albor::BindingEngine&, albor::TextEngine&) { return std::make_unique<albor::ColumnLayout>(); }, albor::Color::rgb(0.1f, 0.1f, 0.1f), [&dismissals] { dismissals++; });
     ASSERT_TRUE(popup.valid());
     ASSERT_NE(application.window(popup), nullptr);
-    // assert the surface is a popup over the owner, sized and anchored as the control asked (§5.1)
+    // assert the surface is a popup over the owner, sized for the card plus its cast inset (§5.1, §6.2)
     EXPECT_EQ(application.window(popup)->options().role, albor::WindowRole::Popup);
     EXPECT_EQ(application.window(popup)->options().parent, handle);
     EXPECT_EQ(application.window(popup)->options().native_parent, application.window(handle)->native_window_handle());
-    EXPECT_FLOAT_EQ(application.window(popup)->options().size.width, 240.0f);
-    EXPECT_FLOAT_EQ(application.window(popup)->options().size.height, 120.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.width, 240.0f + albor::POPUP_CONTENT_INSET * 2.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.height, 120.0f + albor::POPUP_CONTENT_INSET * 2.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().content_inset, albor::POPUP_CONTENT_INSET);
     EXPECT_FLOAT_EQ(application.window(popup)->options().anchor.x, 10.0f);
     EXPECT_FLOAT_EQ(application.window(popup)->options().anchor.y, 20.0f);
     EXPECT_TRUE(application.window(popup)->visible());
@@ -1658,6 +1749,958 @@ TEST(MainWindow, ANativePopupOpensOverItsOwnerAndReopens) {
     EXPECT_EQ(application.window(popup), nullptr);
     EXPECT_TRUE(application.destroy_window(handle));
     EXPECT_EQ(application.window_count(), 0u);
+}
+
+TEST(MainWindow, APopupContentIsInsetByTheCastMargin) {
+    // arrange a popup opened over a window, whose content the card margin insets (§5.2, §6.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{240.0f, 120.0f}, [](albor::BindingEngine&, albor::TextEngine&) { return std::make_unique<albor::ColumnLayout>(); }, albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {});
+    ASSERT_TRUE(popup.valid());
+    // act the frame arranges the popup tree, which is what places the card inside the surface (§8.2)
+    application.pump();
+    albor::UiNode* wrapper = application.root(popup);
+    ASSERT_NE(wrapper, nullptr);
+    ASSERT_EQ(wrapper->children().size(), 1u);
+    // assert the wrapper fills the window while the card sits one inset inside it (§6.2)
+    EXPECT_FLOAT_EQ(wrapper->bounds().width, 240.0f + albor::POPUP_CONTENT_INSET * 2.0f);
+    EXPECT_FLOAT_EQ(wrapper->bounds().height, 120.0f + albor::POPUP_CONTENT_INSET * 2.0f);
+    const albor::Rect card = wrapper->children().front()->bounds();
+    EXPECT_FLOAT_EQ(card.x, albor::POPUP_CONTENT_INSET);
+    EXPECT_FLOAT_EQ(card.y, albor::POPUP_CONTENT_INSET);
+    EXPECT_FLOAT_EQ(card.width, 240.0f);
+    EXPECT_FLOAT_EQ(card.height, 120.0f);
+    // assert the popup reports the translucent surface its clear follows (§5.2, §6.2)
+    EXPECT_TRUE(application.window(popup)->metrics().translucent);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupWithNoBuilderBuildsAnEmptyTree) {
+    // arrange a popup opened with no builder, which a control that has nothing to show asks for (§8.1)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{80.0f, 40.0f}, albor::PopupRootBuilder{}, albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {});
+    // act assert the surface exists with an empty tree rather than no tree (§5.1)
+    EXPECT_TRUE(popup.valid());
+    EXPECT_NE(application.root(popup), nullptr);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, ATranslucentPopupKeepsItsClearAfterABackgroundWrite) {
+    // arrange a popup whose surface presents alpha and an ordinary window that owns its pixels (§5.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{240.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {});
+    ASSERT_TRUE(popup.valid());
+    albor::WindowStage* popup_stage = application.stage(popup);
+    ASSERT_NE(popup_stage, nullptr);
+    // act assert the popup clears transparent, because the scene paints the card and its cast (§5.2, §6.2)
+    EXPECT_FLOAT_EQ(popup_stage->background().alpha, 0.0f);
+    // act the colour a themed surface writes is applied, which a scheme change does (§6.1, §8.4)
+    application.set_window_background(popup, albor::Color::rgb(0.2f, 0.3f, 0.4f));
+    // assert the popup still clears transparent, because a plate colour would square its corners (§5.2)
+    EXPECT_FLOAT_EQ(popup_stage->background().alpha, 0.0f);
+    // assert an ordinary window keeps and replaces its configured clear (§6.1)
+    albor::WindowStage* owner_stage = application.stage(handle);
+    ASSERT_NE(owner_stage, nullptr);
+    EXPECT_FLOAT_EQ(owner_stage->background().alpha, 1.0f);
+    application.set_window_background(handle, albor::Color::rgb(0.2f, 0.3f, 0.4f));
+    EXPECT_EQ(owner_stage->background(), albor::Color::rgb(0.2f, 0.3f, 0.4f));
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupShadowIsRecomputedOnceAfterItsFirstFrame) {
+    // arrange a popup stage over a platform that records the recomputes, which is the window server contract (§5.2)
+    InstalledScope scope;
+    albor::WindowOptions options;
+    options.role = albor::WindowRole::Popup;
+    options.title = "popup-shadow";
+    options.size = albor::Size{200.0f, 120.0f};
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    ShadowRecordingPlatformWindow* native = platform.get();
+    native->reported.translucent = true;
+    native->window_server_shadow = true;
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    const std::unique_ptr<albor::RendererBackend> renderer = albor::create_renderer_backend();
+    ASSERT_NE(renderer, nullptr);
+    TestTextEngine text;
+    albor::WindowStage stage(window, *renderer, text, empty_form(), albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    // act the first frame lands, which is the shape the window server shadows (§5.2)
+    stage.run_frame(window);
+    // assert the shadow was recomputed once the frame was presented (§5.2)
+    EXPECT_EQ(native->shadow_invalidations, 1u);
+    // act a clean tick presents nothing, so the shadow is not recomputed again (§6.1)
+    stage.run_frame(window);
+    EXPECT_EQ(native->shadow_invalidations, 1u);
+    // act a resize changes the shape, which needs a new recompute after the next frame (§5.2)
+    stage.resized(*renderer, window);
+    stage.request_full_frame();
+    stage.run_frame(window);
+    EXPECT_EQ(native->shadow_invalidations, 2u);
+    // act a retained surface is re-shown, which needs the shadow recomputed from its next frame (§5.2)
+    stage.rearm_popup_shadow();
+    stage.request_full_frame();
+    stage.run_frame(window);
+    EXPECT_EQ(native->shadow_invalidations, 3u);
+}
+
+TEST(MainWindow, AStaleSurfaceIsRepairedBeforeTheFrameIsRebuilt) {
+    // arrange a surface that never adopted the window extent, which a refused resize leaves behind (§6.1)
+    InstalledScope scope;
+    class StaleSurface final : public albor::RenderSurface
+    {
+    public:
+        // the surface starts at the stale extent and adopts the resize it is given (§6.1)
+        explicit StaleSurface(albor::WindowMetrics metrics) :
+            m_metrics(std::move(metrics)), m_recorder(m_metrics) {}
+
+        [[nodiscard]] bool valid() const override { return true; }
+
+        [[nodiscard]] const albor::WindowMetrics& metrics() const override { return m_metrics; }
+
+        void resize(const albor::WindowMetrics& metrics) override { m_metrics = metrics; }
+
+        albor::RenderContext& begin_frame() override { return m_recorder; }
+
+        void end_frame() override {}
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override { return {}; }
+
+    private:
+        // the extent the surface presents at (§6.1)
+        albor::WindowMetrics m_metrics;
+
+        // the recorder the frame opens, which the double backend never draws through (§6.2)
+        albor::SceneRecorder m_recorder;
+    };
+    class StaleBackend final : public albor::RendererBackend
+    {
+    public:
+        // the surface the stage repairs, which the test reads back (§6.1)
+        StaleSurface* surface = nullptr;
+
+        // how many resizes and presents the backend saw (§6.1)
+        std::size_t resizes = 0;
+        std::size_t presented = 0;
+
+        [[nodiscard]] bool ready() const override { return true; }
+
+        [[nodiscard]] std::unique_ptr<albor::RenderSurface> create_surface(albor::NativeWindowHandle, const albor::WindowMetrics&) override {
+            // the surface starts at the stale extent, which the first scene cannot present at (§6.1)
+            auto created = std::make_unique<StaleSurface>(albor::WindowMetrics::from_logical(albor::Size{100.0f, 100.0f}, 1.0f));
+            surface = created.get();
+            return created;
+        }
+
+        void resize_surface(albor::RenderSurface& resized, const albor::WindowMetrics& metrics) override {
+            resizes++;
+            resized.resize(metrics);
+        }
+
+        albor::FrameOutcome execute_frame(albor::RenderSurface&, const albor::FrameScene&) override {
+            presented++;
+            return albor::FrameOutcome::Presented;
+        }
+    };
+    albor::WindowOptions options;
+    options.role = albor::WindowRole::Popup;
+    options.title = "stale-surface";
+    options.size = albor::Size{200.0f, 120.0f};
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    ShadowRecordingPlatformWindow* native = platform.get();
+    native->reported = albor::WindowMetrics::from_logical(options.size, 1.0f);
+    native->reported.translucent = true;
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    StaleBackend backend;
+    TestTextEngine text;
+    albor::WindowStage stage(window, backend, text, empty_form(), albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    ASSERT_NE(backend.surface, nullptr);
+    // act the first frame is built at the window metrics while the surface reports its old extent (§6.1)
+    stage.run_frame(window);
+    EXPECT_EQ(backend.presented, 0u);
+    // act the drop is reported by the render thread, which the next tick reads and repairs (§6.1, D9.1)
+    for (int tick = 0; tick < 200 && backend.presented == 0; tick++) {
+        // the tick reads the flag the render thread sets, which a short wait lets it publish (§6.1)
+        stage.run_frame(window);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    // assert the repair resized the surface once and the frame it rebuilt presented (§6.1)
+    EXPECT_EQ(backend.resizes, 1u);
+    EXPECT_EQ(backend.presented, 1u);
+}
+
+TEST(MainWindow, AStageThatNeverWiredPresentsNoAlpha) {
+    // arrange a backend that refuses every surface, which a device that could not come up leaves behind (§6.2)
+    class RefusingBackend final : public albor::RendererBackend
+    {
+    public:
+        [[nodiscard]] bool ready() const override { return true; }
+
+        [[nodiscard]] std::unique_ptr<albor::RenderSurface> create_surface(albor::NativeWindowHandle, const albor::WindowMetrics&) override { return nullptr; }
+
+        void resize_surface(albor::RenderSurface&, const albor::WindowMetrics&) override {}
+
+        albor::FrameOutcome execute_frame(albor::RenderSurface&, const albor::FrameScene&) override { return albor::FrameOutcome::Presented; }
+    };
+    albor::WindowOptions options;
+    options.role = albor::WindowRole::Popup;
+    options.title = "popup-unwired";
+    options.size = albor::Size{200.0f, 120.0f};
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    RefusingBackend backend;
+    TestTextEngine text;
+    // act
+    albor::WindowStage stage(window, backend, text, empty_form(), albor::MainWindowConfig{});
+    // assert a stage with no surface presents nothing, so it carries no alpha and draws no frame (§6.2)
+    EXPECT_FALSE(stage.wired());
+    EXPECT_FALSE(stage.translucent());
+}
+
+TEST(MainWindow, ASurfaceThatRefusesTheRepairEndsTheTick) {
+    // arrange a surface that keeps its stale extent whatever it is told, which a refused resize leaves behind (§6.1)
+    InstalledScope scope;
+    class StubbornSurface final : public albor::RenderSurface
+    {
+    public:
+        explicit StubbornSurface(albor::WindowMetrics metrics) :
+            m_metrics(std::move(metrics)), m_recorder(m_metrics) {}
+
+        [[nodiscard]] bool valid() const override { return true; }
+
+        [[nodiscard]] const albor::WindowMetrics& metrics() const override { return m_metrics; }
+
+        void resize(const albor::WindowMetrics&) override {}
+
+        albor::RenderContext& begin_frame() override { return m_recorder; }
+
+        void end_frame() override {}
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override { return {}; }
+
+    private:
+        // the extent the surface keeps, which no resize replaces (§6.1)
+        albor::WindowMetrics m_metrics;
+
+        // the recorder the frame opens, which the double backend never draws through (§6.2)
+        albor::SceneRecorder m_recorder;
+    };
+    class StubbornBackend final : public albor::RendererBackend
+    {
+    public:
+        // how many repairs the backend was asked for, which the stage's early return bounds (§6.1)
+        std::size_t resizes = 0;
+
+        [[nodiscard]] bool ready() const override { return true; }
+
+        [[nodiscard]] std::unique_ptr<albor::RenderSurface> create_surface(albor::NativeWindowHandle, const albor::WindowMetrics&) override { return std::make_unique<StubbornSurface>(albor::WindowMetrics::from_logical(albor::Size{100.0f, 100.0f}, 1.0f)); }
+
+        void resize_surface(albor::RenderSurface& surface, const albor::WindowMetrics& metrics) override {
+            resizes++;
+            surface.resize(metrics);
+        }
+
+        albor::FrameOutcome execute_frame(albor::RenderSurface&, const albor::FrameScene&) override { return albor::FrameOutcome::Presented; }
+    };
+    albor::WindowOptions options;
+    options.role = albor::WindowRole::Popup;
+    options.title = "popup-stubborn";
+    options.size = albor::Size{200.0f, 120.0f};
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    ShadowRecordingPlatformWindow* native = platform.get();
+    native->reported = albor::WindowMetrics::from_logical(options.size, 1.0f);
+    native->reported.translucent = true;
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    StubbornBackend backend;
+    TestTextEngine text;
+    albor::WindowStage stage(window, backend, text, empty_form(), albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    // act the first frame is dropped at stale metrics, and the repair that follows cannot move the surface (§6.1)
+    stage.run_frame(window);
+    for (int tick = 0; tick < 50 && backend.resizes == 0; tick++) {
+        stage.run_frame(window);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    // assert the repair was attempted and the tick ended without building a second frame (§6.1)
+    EXPECT_GE(backend.resizes, 1U);
+    EXPECT_EQ(stage.frame_count(), 1U);
+}
+
+TEST(MainWindow, AStageFollowsTheGrantAResizeReports) {
+    // arrange a popup surface that starts opaque, which a compositor may grant alpha to later (§5.2)
+    InstalledScope scope;
+    albor::WindowOptions options;
+    options.role = albor::WindowRole::Popup;
+    options.title = "popup-grant";
+    options.size = albor::Size{200.0f, 120.0f};
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    ShadowRecordingPlatformWindow* native = platform.get();
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    const std::unique_ptr<albor::RendererBackend> renderer = albor::create_renderer_backend();
+    ASSERT_NE(renderer, nullptr);
+    TestTextEngine text;
+    albor::WindowStage stage(window, *renderer, text, empty_form(), albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    // act assert the opaque grant keeps the configured clear (§6.1)
+    EXPECT_FLOAT_EQ(stage.background().alpha, 1.0f);
+    // act the surface reports alpha after the resize, which a renewed swapchain does (§5.2)
+    native->reported.translucent = true;
+    window.on_platform_resize(native->reported);
+    stage.resized(*renderer, window);
+    // assert the clear is derived again, so the popup does not keep an opaque plate (§5.2)
+    EXPECT_FLOAT_EQ(stage.background().alpha, 0.0f);
+}
+
+TEST(MainWindow, APopupShadowWaitsForAPresentedFrame) {
+    // arrange a backend that refuses the first frame, which is the surface that keeps no target (§6.1)
+    InstalledScope scope;
+    class RefusingFirstFrameBackend final : public albor::RendererBackend
+    {
+    public:
+        // the real backend the double forwards every frame to after the refusal (§6.3)
+        std::unique_ptr<albor::RendererBackend> inner = albor::create_renderer_backend();
+
+        // whether the first frame was already refused (§6.1)
+        bool refused = false;
+
+        [[nodiscard]] bool ready() const override { return inner != nullptr && inner->ready(); }
+
+        [[nodiscard]] std::unique_ptr<albor::RenderSurface> create_surface(albor::NativeWindowHandle handle, const albor::WindowMetrics& metrics) override { return inner->create_surface(handle, metrics); }
+
+        void resize_surface(albor::RenderSurface& surface, const albor::WindowMetrics& metrics) override { inner->resize_surface(surface, metrics); }
+
+        albor::FrameOutcome execute_frame(albor::RenderSurface& surface, const albor::FrameScene& scene) override {
+            // the first frame is refused, which the executor reports without presenting it (§6.1)
+            if (!refused) {
+                refused = true;
+                return albor::FrameOutcome::RefusedNoRetention;
+            }
+            // later frames present, which is what the ui thread's full rebuild asks for (§6.1)
+            return inner->execute_frame(surface, scene);
+        }
+    };
+    albor::WindowOptions options;
+    options.role = albor::WindowRole::Popup;
+    options.title = "popup-shadow-refused";
+    options.size = albor::Size{200.0f, 120.0f};
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    ShadowRecordingPlatformWindow* native = platform.get();
+    native->reported.translucent = true;
+    native->window_server_shadow = true;
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    RefusingFirstFrameBackend backend;
+    ASSERT_NE(backend.inner, nullptr);
+    TestTextEngine text;
+    albor::WindowStage stage(window, backend, text, empty_form(), albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    // act the first frame is refused, so nothing presented and no shadow can be read from it (§5.2)
+    stage.run_frame(window);
+    EXPECT_EQ(native->shadow_invalidations, 0u);
+    // act the refusal asks for a full rebuild, whose frame presents and shadows the card (§6.1, §5.2)
+    stage.run_frame(window);
+    EXPECT_EQ(native->shadow_invalidations, 1u);
+}
+
+TEST(MainWindow, AnOrdinaryWindowNeverInvalidatesAPopupShadow) {
+    // arrange an ordinary window stage over the same recording platform (§5.2)
+    InstalledScope scope;
+    albor::WindowOptions options;
+    options.title = "normal-shadow";
+    options.size = albor::Size{200.0f, 120.0f};
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    ShadowRecordingPlatformWindow* native = platform.get();
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    const std::unique_ptr<albor::RendererBackend> renderer = albor::create_renderer_backend();
+    ASSERT_NE(renderer, nullptr);
+    TestTextEngine text;
+    albor::WindowStage stage(window, *renderer, text, empty_form(), albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    // act
+    stage.run_frame(window);
+    // assert no popup shadow is recomputed, because an ordinary window has none (§5.2)
+    EXPECT_EQ(native->shadow_invalidations, 0u);
+}
+
+TEST(MainWindow, APopupReservesTheCastMarginItsCardRequests) {
+    // arrange a popup whose card asks for more room than the platform reserves (§5.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    // act
+    const albor::WindowHandle popup = application.open_popup_with_inset(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{160.0f, 100.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {}, 60.0f);
+    ASSERT_TRUE(popup.valid());
+    // assert the larger of the platform margin and the card margin is the one the surface holds (§5.2)
+    EXPECT_FLOAT_EQ(application.window(popup)->options().content_inset, 60.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.width, 160.0f + 120.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.height, 100.0f + 120.0f);
+    // act the frame arranges the padded tree, which places the card in the margin (§8.2)
+    application.pump();
+    albor::UiNode* wrapper = application.root(popup);
+    ASSERT_NE(wrapper, nullptr);
+    ASSERT_EQ(wrapper->children().size(), 1U);
+    // assert the card sits one requested margin inside the surface (§6.2)
+    EXPECT_EQ(wrapper->children().front()->bounds(), albor::Rect::from_origin_size(albor::Point{60.0f, 60.0f}, albor::Size{160.0f, 100.0f}));
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupOnAnOpaqueSurfaceReservesNoCastMargin) {
+    // arrange a platform whose popup visual cannot present alpha, which is the X11 path until #290 (§5.2)
+    InstalledScope scope;
+    albor::set_platform_window_factory([](const albor::WindowOptions& options) -> std::unique_ptr<albor::PlatformWindow> {
+        auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+        platform->reported = albor::WindowMetrics::from_logical(options.size, 1.0f);
+        platform->presents_alpha = false;
+        platform->inset = 0.0f;
+        return platform;
+    });
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    // act a card asks for a cast margin, which an opaque surface cannot show (§5.2)
+    const albor::WindowHandle popup = application.open_popup_with_inset(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{160.0f, 100.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {}, 60.0f);
+    // assert the platform margin stands and the card margin is dropped, because the surface is opaque (§5.2)
+    ASSERT_TRUE(popup.valid());
+    EXPECT_FLOAT_EQ(application.window(popup)->options().content_inset, 0.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.width, 160.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.height, 100.0f);
+    // assert the popup clears with the opaque fallback, because its surface reports no alpha (§6.1)
+    albor::WindowStage* stage = application.stage(popup);
+    ASSERT_NE(stage, nullptr);
+    EXPECT_FLOAT_EQ(stage->background().alpha, 1.0f);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupLeavesItsCastToAWindowServerShadow) {
+    // arrange a platform whose window server shadows the panel and reserves no inset, which is the appkit contract (§5.2)
+    InstalledScope scope;
+    std::vector<ShadowRecordingPlatformWindow*> created;
+    albor::set_platform_window_factory([&created](const albor::WindowOptions& options) -> std::unique_ptr<albor::PlatformWindow> {
+        auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+        platform->reported = albor::WindowMetrics::from_logical(options.size, 1.0f);
+        platform->reported.translucent = options.role == albor::WindowRole::Popup;
+        platform->window_server_shadow = true;
+        created.push_back(platform.get());
+        return platform;
+    });
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    // arrange a menu whose derived theme asks for a cast, which the window server already supplies (§5.2)
+    albor::Theme theme;
+    theme.set_panel_shadow(albor::Shadow{albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), albor::Point{.x = 0.0f, .y = 2.0f}, 6.0f});
+    albor::Menu* menu = nullptr;
+    const albor::PopupRootBuilder builder = [&theme, &menu](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+        auto content = std::make_unique<albor::Menu>(&engine, &text);
+        content->set_theme(&theme);
+        menu = content.get();
+        return content;
+    };
+    // act
+    const albor::WindowHandle popup = application.open_popup_with_inset(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{160.0f, 100.0f}, builder, albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {}, 60.0f);
+    // assert no cast inset is reserved and the window keeps the card extent, because the server paints the cast (§5.2)
+    ASSERT_TRUE(popup.valid());
+    EXPECT_FLOAT_EQ(application.window(popup)->options().content_inset, 0.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.width, 160.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->options().size.height, 100.0f);
+    ASSERT_NE(menu, nullptr);
+    // assert the card leaves the cast to the window server, so no shadow paints twice (§5.2)
+    EXPECT_TRUE(menu->shadow_suppressed());
+    // assert the popup root is the card itself, because no cast margin was reserved (§5.2)
+    EXPECT_EQ(application.root(popup), menu);
+    // act the first frame presents, which is what the window server shadows (§5.2)
+    application.pump();
+    ASSERT_GE(created.size(), 2U);
+    EXPECT_EQ(created.back()->shadow_invalidations, 1u);
+    // act the popup is dismissed and reopened through the application, which re-presents the retained surface (§5.1)
+    application.close_popup(popup);
+    application.show_popup(popup);
+    application.pump();
+    // assert the reopened surface recomputes its shadow from the frame it presents again (§5.2)
+    EXPECT_EQ(created.back()->shadow_invalidations, 2u);
+    // act the popup is dismissed and reopened through the raw window, which every host may drive (§5.1)
+    application.close_popup(popup);
+    application.window(popup)->show();
+    application.pump();
+    // assert both show paths re-arm the shadow, because the handler owns the re-arm (§5.2)
+    EXPECT_EQ(created.back()->shadow_invalidations, 3u);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupRootOpensTheCardTheBuilderBuilt) {
+    // arrange a popup whose card the builder hands over, which a consumer drives through the accessor (§5.1)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    albor::UiNode* built = nullptr;
+    const albor::PopupRootBuilder builder = [&built](albor::BindingEngine&, albor::TextEngine&) -> std::unique_ptr<albor::UiNode> {
+        auto card = std::make_unique<albor::ColumnLayout>();
+        built = card.get();
+        return card;
+    };
+    // act
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, builder, albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {});
+    ASSERT_TRUE(popup.valid());
+    ASSERT_NE(built, nullptr);
+    // assert the accessor hands out the card itself, which the popup root may wrap in its margin (§6.2)
+    EXPECT_EQ(application.popup_card(popup), built);
+    // assert the wrapper stays the root, so the popup surface still carries the margin (§5.2)
+    EXPECT_NE(application.root(popup), built);
+    // act the frame arranges the padded tree, which places the card inside the margin (§8.2)
+    application.pump();
+    // assert the card sits one margin inside the surface, which the accessor makes reachable (§5.2)
+    EXPECT_FLOAT_EQ(built->bounds().x, albor::POPUP_CONTENT_INSET);
+    EXPECT_FLOAT_EQ(built->bounds().y, albor::POPUP_CONTENT_INSET);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupCardIsTheBuilderNodeEvenWhenItPadsItself) {
+    // arrange a builder that hands over a padding layout of its own, which the margin wrapper also is (§8.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    albor::UiNode* built = nullptr;
+    albor::UiNode* inner = nullptr;
+    const albor::PopupRootBuilder builder = [&built, &inner](albor::BindingEngine&, albor::TextEngine&) -> std::unique_ptr<albor::UiNode> {
+        auto card = std::make_unique<albor::PaddingLayout>();
+        card->set_padding(8.0f);
+        auto content = std::make_unique<albor::ColumnLayout>();
+        inner = content.get();
+        card->add_child(std::move(content));
+        built = card.get();
+        return card;
+    };
+    // act
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, builder, albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {});
+    ASSERT_TRUE(popup.valid());
+    // assert the accessor names the node the builder returned, not the child its own padding wraps (§5.2)
+    EXPECT_EQ(application.popup_card(popup), built);
+    EXPECT_NE(application.popup_card(popup), inner);
+    EXPECT_NE(application.root(popup), built);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupCardWithNoCastReservesNoMargin) {
+    // arrange a platform that reserves a cast margin of its own (§5.2)
+    InstalledScope scope;
+    std::vector<ShadowRecordingPlatformWindow*> created;
+    albor::set_platform_window_factory([&created](const albor::WindowOptions& options) -> std::unique_ptr<albor::PlatformWindow> {
+        auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+        platform->reported = albor::WindowMetrics::from_logical(options.size, 1.0f);
+        platform->reported.translucent = options.role == albor::WindowRole::Popup;
+        platform->inset = albor::POPUP_CONTENT_INSET;
+        created.push_back(platform.get());
+        return platform;
+    });
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    // act the card names the cast it paints, which is none (§5.2)
+    const albor::WindowHandle popup = application.open_popup_with_inset(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {}, 0.0f);
+    ASSERT_TRUE(popup.valid());
+    // assert the platform margin does not stand in for the card's own, because the host measured it (§5.2)
+    EXPECT_FLOAT_EQ(application.window(popup)->options().content_inset, 0.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->metrics().logical_size.width, 200.0f);
+    EXPECT_FLOAT_EQ(application.window(popup)->metrics().logical_size.height, 120.0f);
+    // assert the popup root is the card itself, because no margin was reserved (§6.2)
+    EXPECT_EQ(application.popup_card(popup), application.root(popup));
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupWhoseSurfaceRefusesAlphaTakesTheCardExtent) {
+    // arrange a popup that reserved a cast margin and a surface that presents no alpha (§5.2)
+    InstalledScope scope;
+    class OpaqueSurface final : public albor::RenderSurface
+    {
+    public:
+        // the surface adopts the metrics it is given, which the stage reads back (§6.2)
+        explicit OpaqueSurface(albor::WindowMetrics metrics) :
+            m_metrics(std::move(metrics)), m_recorder(m_metrics) {}
+
+        [[nodiscard]] bool valid() const override { return true; }
+
+        [[nodiscard]] const albor::WindowMetrics& metrics() const override { return m_metrics; }
+
+        void resize(const albor::WindowMetrics& metrics) override { m_metrics = metrics; }
+
+        albor::RenderContext& begin_frame() override { return m_recorder; }
+
+        void end_frame() override {}
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override { return {}; }
+
+    private:
+        // the extent the surface presents at (§6.1)
+        albor::WindowMetrics m_metrics;
+
+        // the recorder the frame opens, which the double backend never draws through (§6.2)
+        albor::SceneRecorder m_recorder;
+    };
+    class OpaqueBackend final : public albor::RendererBackend
+    {
+    public:
+        [[nodiscard]] bool ready() const override { return true; }
+
+        [[nodiscard]] std::unique_ptr<albor::RenderSurface> create_surface(albor::NativeWindowHandle, const albor::WindowMetrics& metrics) override { return std::make_unique<OpaqueSurface>(metrics); }
+
+        void resize_surface(albor::RenderSurface& surface, const albor::WindowMetrics& metrics) override { surface.resize(metrics); }
+
+        albor::FrameOutcome execute_frame(albor::RenderSurface&, const albor::FrameScene&) override { return albor::FrameOutcome::Presented; }
+    };
+    const float inset = 60.0f;
+    albor::WindowOptions options;
+    options.role = albor::WindowRole::Popup;
+    options.title = "popup-refused-grant";
+    options.size = albor::Size{200.0f + inset * 2.0f, 120.0f + inset * 2.0f};
+    options.content_inset = inset;
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    ShadowRecordingPlatformWindow* native = platform.get();
+    native->reported = albor::WindowMetrics::from_logical(options.size, 1.0f);
+    native->reported.translucent = true;
+    native->presents_alpha = true;
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    OpaqueBackend backend;
+    TestTextEngine text;
+    // the tree the popup root wraps, which the stage releases with the margin it can no longer present (§6.2)
+    const albor::RootBuilder builder = [inset](albor::BindingEngine&, albor::TextEngine&) -> std::unique_ptr<albor::UiNode> {
+        auto padded = std::make_unique<albor::PaddingLayout>();
+        padded->set_padding(inset);
+        padded->add_child(std::make_unique<albor::ColumnLayout>());
+        return padded;
+    };
+    // act the stage is built, which must not resize a window the application has not registered yet (§4.2)
+    albor::WindowStage stage(window, backend, text, builder, albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    // assert the constructor asked for no native resize, because the window could not route it to a stage (§4.2)
+    EXPECT_EQ(native->size_writes, 0U);
+    // act the application registers the stage, which reconciles the grant the surface refused (§5.2)
+    stage.reconcile_popup_grant();
+    // assert the stage reports the grant the surface refused, which decides everything below (§5.2)
+    EXPECT_FALSE(stage.translucent());
+    // assert the surface shrank to the card, because an opaque margin would only paint a plate band (§5.2)
+    EXPECT_FLOAT_EQ(native->reported.logical_size.width, 200.0f);
+    EXPECT_FLOAT_EQ(native->reported.logical_size.height, 120.0f);
+    // assert the one resize is the card the refused grant left, which the platform placed (§5.2)
+    EXPECT_EQ(native->size_writes, 1U);
+    // assert the platform stopped reserving the margin it can no longer present (§5.2)
+    EXPECT_FLOAT_EQ(native->content_inset, 0.0f);
+    // assert the wrapper pads nothing, so the card fills the surface it now owns (§6.2)
+    auto* padded = dynamic_cast<albor::PaddingLayout*>(&stage.root());
+    ASSERT_NE(padded, nullptr);
+    EXPECT_TRUE(padded->padding().empty());
+    // assert the popup keeps the opaque plate as its clear, which an alpha-less surface needs (§6.1)
+    EXPECT_FLOAT_EQ(stage.background().alpha, 1.0f);
+}
+
+TEST(MainWindow, APopupCardThatPadsItselfStaysTheCardWithoutAMargin) {
+    // arrange a builder whose card is a padding layout, and a popup that reserves no margin (§5.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    albor::UiNode* built = nullptr;
+    const albor::PopupRootBuilder builder = [&built](albor::BindingEngine&, albor::TextEngine&) -> std::unique_ptr<albor::UiNode> {
+        auto card = std::make_unique<albor::PaddingLayout>();
+        card->set_padding(6.0f);
+        card->add_child(std::make_unique<albor::ColumnLayout>());
+        built = card.get();
+        return card;
+    };
+    // act the card names no cast, so no wrapper is inserted around it (§5.2)
+    const albor::WindowHandle popup = application.open_popup_with_inset(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, builder, albor::Color::rgb(0.1f, 0.1f, 0.1f), [] {}, 0.0f);
+    ASSERT_TRUE(popup.valid());
+    ASSERT_NE(built, nullptr);
+    // assert the accessor still names the card, which no margin wrapper stands in front of (§6.2)
+    EXPECT_EQ(application.popup_card(popup), built);
+    EXPECT_EQ(application.root(popup), built);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, AGrantLostInAResizeTakesTheCardExtent) {
+    // arrange a popup that reserved a margin and a surface whose grant a resize withdraws (§5.2)
+    InstalledScope scope;
+    class LosingSurface final : public albor::RenderSurface
+    {
+    public:
+        // the surface starts translucent and loses the grant when it is resized (§6.2)
+        explicit LosingSurface(albor::WindowMetrics metrics) :
+            m_metrics(std::move(metrics)), m_recorder(m_metrics) {}
+
+        [[nodiscard]] bool valid() const override { return true; }
+
+        [[nodiscard]] const albor::WindowMetrics& metrics() const override { return m_metrics; }
+
+        void resize(const albor::WindowMetrics& metrics) override {
+            // the renewed swapchain came back opaque, which is the grant a driver can refuse (§6.2)
+            m_metrics = metrics;
+            m_translucent = false;
+        }
+
+        albor::RenderContext& begin_frame() override { return m_recorder; }
+
+        void end_frame() override {}
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override { return {}; }
+
+        // the grant the surface reports, which starts with the alpha the platform promised (§6.2)
+        [[nodiscard]] bool translucent() const override { return m_translucent; }
+
+    private:
+        // the extent the surface presents at (§6.1)
+        albor::WindowMetrics m_metrics;
+
+        // whether the presentation currently carries alpha (§6.2)
+        bool m_translucent = true;
+
+        // the recorder the frame opens, which the double backend never draws through (§6.2)
+        albor::SceneRecorder m_recorder;
+    };
+    class LosingBackend final : public albor::RendererBackend
+    {
+    public:
+        [[nodiscard]] bool ready() const override { return true; }
+
+        [[nodiscard]] std::unique_ptr<albor::RenderSurface> create_surface(albor::NativeWindowHandle, const albor::WindowMetrics& metrics) override { return std::make_unique<LosingSurface>(metrics); }
+
+        void resize_surface(albor::RenderSurface& surface, const albor::WindowMetrics& metrics) override { surface.resize(metrics); }
+
+        albor::FrameOutcome execute_frame(albor::RenderSurface&, const albor::FrameScene&) override { return albor::FrameOutcome::Presented; }
+    };
+    const float inset = 60.0f;
+    albor::WindowOptions options;
+    options.role = albor::WindowRole::Popup;
+    options.title = "popup-lost-grant";
+    options.size = albor::Size{200.0f + inset * 2.0f, 120.0f + inset * 2.0f};
+    options.content_inset = inset;
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    ShadowRecordingPlatformWindow* native = platform.get();
+    native->reported = albor::WindowMetrics::from_logical(options.size, 1.0f);
+    native->reported.translucent = true;
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    LosingBackend backend;
+    TestTextEngine text;
+    const albor::RootBuilder builder = [inset](albor::BindingEngine&, albor::TextEngine&) -> std::unique_ptr<albor::UiNode> {
+        auto padded = std::make_unique<albor::PaddingLayout>();
+        padded->set_padding(inset);
+        padded->add_child(std::make_unique<albor::ColumnLayout>());
+        return padded;
+    };
+    albor::WindowStage stage(window, backend, text, builder, albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    ASSERT_TRUE(stage.translucent());
+    // act the resize withdraws the grant, which a renewed swapchain reports (§5.2)
+    stage.resized(backend, window);
+    // assert the margin was released, the surface shrank to the card and the clear turned opaque (§5.2, §6.1)
+    EXPECT_FALSE(stage.translucent());
+    EXPECT_FLOAT_EQ(native->content_inset, 0.0f);
+    EXPECT_FLOAT_EQ(native->reported.logical_size.width, 200.0f);
+    EXPECT_FLOAT_EQ(native->reported.logical_size.height, 120.0f);
+    EXPECT_FLOAT_EQ(stage.background().alpha, 1.0f);
+    EXPECT_TRUE(dynamic_cast<albor::PaddingLayout*>(&stage.root())->padding().empty());
+    // act a second resize reports the same refusal, which must not shrink the card again (§5.2)
+    stage.resized(backend, window);
+    EXPECT_FLOAT_EQ(native->reported.logical_size.width, 200.0f);
+    EXPECT_FLOAT_EQ(native->reported.logical_size.height, 120.0f);
+}
+
+TEST(MainWindow, APopupFrameDoesNotWaitForTheRenderThreadWithoutAWindowServerShadow) {
+    // arrange a backend whose frame blocks until the test releases it, which a synchronous flush would hang on (§6.1)
+    InstalledScope scope;
+    class BlockingBackend final : public albor::RendererBackend
+    {
+    public:
+        // the gate the render thread waits on, which the test opens after it asserted the frame returned (§6.1)
+        std::promise<void> release;
+
+        // the flag that says the render thread reached the block, which proves the frame really ran (§6.1)
+        std::atomic<bool> reached{false};
+
+        [[nodiscard]] bool ready() const override { return true; }
+
+        [[nodiscard]] std::unique_ptr<albor::RenderSurface> create_surface(albor::NativeWindowHandle, const albor::WindowMetrics& metrics) override { return albor::software::SoftwareRenderSurface::create(metrics); }
+
+        void resize_surface(albor::RenderSurface& surface, const albor::WindowMetrics& metrics) override { surface.resize(metrics); }
+
+        albor::FrameOutcome execute_frame(albor::RenderSurface&, const albor::FrameScene&) override {
+            // the render thread blocks here, which only a synchronous flush would wait for (§6.1)
+            reached.store(true);
+            m_released.wait();
+            return albor::FrameOutcome::Presented;
+        }
+
+        // the future the test shares with the render thread, which is created on first use (§6.1)
+        std::shared_future<void> m_released = release.get_future().share();
+    };
+    auto backend = std::make_unique<BlockingBackend>();
+    BlockingBackend* blocking = backend.get();
+    albor::WindowOptions options;
+    options.role = albor::WindowRole::Popup;
+    options.title = "popup-no-server-shadow";
+    options.size = albor::Size{200.0f, 120.0f};
+    auto platform = std::make_unique<ShadowRecordingPlatformWindow>();
+    ShadowRecordingPlatformWindow* native = platform.get();
+    native->reported.translucent = true;
+    albor::Window window(albor::WindowHandle::from_id(1u), options, std::move(platform));
+    TestTextEngine text;
+    albor::WindowStage stage(window, *backend, text, empty_form(), albor::MainWindowConfig{});
+    ASSERT_TRUE(stage.wired());
+    // act the frame is built on a worker, so a flush would have to wait for the block (§6.1)
+    std::packaged_task<void()> tick([&stage, &window] { stage.run_frame(window); });
+    std::future<void> finished = tick.get_future();
+    std::thread render(std::move(tick));
+    const std::future_status status = finished.wait_for(std::chrono::milliseconds(500));
+    // assert the tick returned while the frame was still executing, because no server shadow owes a flush (§5.2)
+    EXPECT_EQ(status, std::future_status::ready);
+    // act the render thread is given a moment to reach the block, which a real present takes (§6.1)
+    for (int attempt = 0; attempt < 2000 && !blocking->reached.load(); attempt++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // assert the frame really ran, so the tick that returned was not a frame that never reached the executor (§6.1)
+    EXPECT_TRUE(blocking->reached.load());
+    // act the block is released, so the render thread finishes whatever it was doing (§6.1)
+    blocking->release.set_value();
+    render.join();
+}
+
+TEST(MainWindow, APressOutsideThePopupDismissesIt) {
+    // arrange a popup anchored to a trigger, which the pointer may leave through the owner window (§5.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    std::size_t dismissals = 0;
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [&dismissals] { dismissals++; });
+    ASSERT_TRUE(popup.valid());
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act a press lands on the owner, well away from the trigger the popup hangs from (§5.2)
+    application.window(handle)->on_platform_event(albor::Event{.kind = albor::EventKind::PointerDown, .position = albor::Point{400.0f, 300.0f}});
+    // assert the popup left the screen and its control was told, which is what an outside press means (§5.1, §5.2)
+    EXPECT_FALSE(application.window(popup)->visible());
+    EXPECT_EQ(dismissals, 1U);
+    // assert the tree is kept, because the control reopens the same surface (§5.1)
+    EXPECT_NE(application.root(popup), nullptr);
+    // act the platform is asked to dismiss an already hidden popup, which a stale press may do (§5.2)
+    application.window(popup)->dismiss_popup();
+    // assert the control is told once, because the surface was already gone (§5.1)
+    EXPECT_EQ(dismissals, 1U);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupCloserThatClosesItsOwnerIsDeferred) {
+    // arrange a popup whose closer closes the owner, which the press that dismissed it raised (§5.2, §4.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [&application, handle] { (void)application.destroy_window(handle); });
+    ASSERT_TRUE(popup.valid());
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act the press lands outside the trigger, which dismisses the popup whose closer closes the owner (§5.2)
+    application.window(handle)->on_platform_event(albor::Event{.kind = albor::EventKind::PointerDown, .position = albor::Point{400.0f, 300.0f}});
+    // assert the owner survived the press it raised, because the teardown it asked for is deferred (§4.2)
+    EXPECT_NE(application.window(handle), nullptr);
+    EXPECT_FALSE(application.window(popup)->visible());
+    // act pump, which applies the teardown the closer deferred (§4.2)
+    application.pump();
+    // assert the owner left with the popup it anchored, so the deferred close was not lost (§5.1)
+    EXPECT_EQ(application.window(handle), nullptr);
+}
+
+TEST(MainWindow, APressOnTheTriggerKeepsThePopupOpen) {
+    // arrange a popup anchored to a trigger, which a click on the trigger toggles itself (§5.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    std::size_t dismissals = 0;
+    const albor::Rect anchor = albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f});
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), anchor, albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [&dismissals] { dismissals++; });
+    ASSERT_TRUE(popup.valid());
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act a press lands on the trigger inside its own rectangle (§5.2)
+    application.window(handle)->on_platform_event(albor::Event{.kind = albor::EventKind::PointerDown, .position = albor::Point{40.0f, 30.0f}});
+    // assert the popup stayed, because the trigger owns the toggle rather than the dismissal (§5.2)
+    EXPECT_TRUE(application.window(popup)->visible());
+    EXPECT_EQ(dismissals, 0U);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, AReleaseOutsideThePopupDoesNotDismissIt) {
+    // arrange a shown popup over its trigger, which a release alone must not close (§5.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    std::size_t dismissals = 0;
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [&dismissals] { dismissals++; });
+    ASSERT_TRUE(popup.valid());
+    // act a release arrives on the owner, which is the wrong half of a press (§8.3)
+    application.window(handle)->on_platform_event(albor::Event{.kind = albor::EventKind::PointerUp, .position = albor::Point{400.0f, 300.0f}});
+    // assert the popup is still open, because only a press dismisses it (§5.2)
+    EXPECT_TRUE(application.window(popup)->visible());
+    EXPECT_EQ(dismissals, 0U);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, AHiddenPopupIsSkippedByAnOutsidePress) {
+    // arrange two popups over the same owner, one of which is already hidden (§5.1)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    std::size_t hidden_dismissals = 0;
+    std::size_t shown_dismissals = 0;
+    const albor::WindowHandle first = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [&hidden_dismissals] { hidden_dismissals++; });
+    ASSERT_TRUE(first.valid());
+    const albor::WindowHandle second = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 200.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [&shown_dismissals] { shown_dismissals++; });
+    ASSERT_TRUE(second.valid());
+    // act the first surface is closed by its own control, which leaves it hidden rather than destroyed (§5.1)
+    application.close_popup(first);
+    // act a press lands on the owner away from both triggers (§5.2)
+    application.window(handle)->on_platform_event(albor::Event{.kind = albor::EventKind::PointerDown, .position = albor::Point{400.0f, 300.0f}});
+    // assert only the shown popup was dismissed, because a hidden one was already gone (§5.1)
+    EXPECT_EQ(hidden_dismissals, 0U);
+    EXPECT_EQ(shown_dismissals, 1U);
+    EXPECT_FALSE(application.window(second)->visible());
+    // cleanup the popups and the owner are released (§5.1)
+    application.destroy_popup(second);
+    application.destroy_popup(first);
+    EXPECT_TRUE(application.destroy_window(handle));
 }
 
 TEST(MainWindow, DestroyingAWindowDestroysThePopupsItOwns) {
