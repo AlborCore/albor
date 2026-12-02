@@ -396,6 +396,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (ALBOR_WAYLAND_FOUND OR ALBOR_X11_FOUN
     # the sources and adapters each configured linux half contributes to the one suite
     set(ALBOR_LINUX_TEST_SOURCES)
     set(ALBOR_LINUX_TEST_LINKS)
+    set(ALBOR_LINUX_TEST_DEFINITIONS)
     # the wayland suites drive the xdg adapter and its portals, which exist only where wayland was configured
     if(ALBOR_WAYLAND_FOUND)
         list(APPEND ALBOR_LINUX_TEST_SOURCES "./conditional/wayland_platform.test.linux.c++" "./conditional/portal.test.linux.c++")
@@ -405,6 +406,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (ALBOR_WAYLAND_FOUND OR ALBOR_X11_FOUN
     if(ALBOR_X11_FOUND)
         list(APPEND ALBOR_LINUX_TEST_SOURCES "./conditional/x11_platform.test.linux.c++")
         list(APPEND ALBOR_LINUX_TEST_LINKS albor-platform-x11-auto)
+        # the suites that reach the x11 adapter see the xcb half only where it was configured (§5.3)
+        list(APPEND ALBOR_LINUX_TEST_DEFINITIONS ALBOR_HAVE_X11=1)
     endif()
     # the gpu window suite presents through the same native handle, which joins only where vulkan was built (§6.3, AD-16)
     if(ALBOR_VULKAN_FOUND)
@@ -420,6 +423,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (ALBOR_WAYLAND_FOUND OR ALBOR_X11_FOUN
     add_executable(albor-linux-tests ${ALBOR_LINUX_TEST_SOURCES})
     target_include_directories(albor-linux-tests PRIVATE ${ALBOR_SOURCE_DIR})
     target_compile_features(albor-linux-tests PRIVATE cxx_std_20)
+    target_compile_definitions(albor-linux-tests PRIVATE ${ALBOR_LINUX_TEST_DEFINITIONS})
     target_link_libraries(albor-linux-tests PRIVATE ${ALBOR_LINUX_TEST_LINKS} GTest::gtest_main)
 endif()
 

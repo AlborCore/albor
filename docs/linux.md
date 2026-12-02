@@ -37,8 +37,13 @@ from 2027-04-17, and a floor package built there would be rejected by the symbol
   card as the surface window geometry, so the compositor places the card rather than the cast
   margin and a flipped popup still lands flush. The card margin the card paints is reserved for it,
   a margin press over the trigger is forwarded to it, and a press on the owner window dismisses the
-  popup even where the compositor grant is refused or ignored; X11 carries the same press rule, and
-  stays opaque with no margin until the ARGB visual and compositor detection land in #290.
+  popup even where the compositor grant is refused or ignored. X11 carries the same press rule and
+  presents through the screen's 32-bit ARGB visual while a compositing manager owns
+  `_NET_WM_CM_Sn`; the popup selects its visual when it is created, while the cast margin follows
+  the owner window's creation-time answer. An owner created before a compositor starts therefore
+  reserves no margin until it is recreated, even if a later popup takes the ARGB visual. Without a
+  compositor or a 32-bit visual the popup keeps the opaque root visual and reserves no card margin,
+  so a compositor-free session still shows a usable menu.
 - Native `xdg-decoration` chrome first, with the vendored **libdecor 0.2.2** and its
   built-in Cairo frame as the fallback where the compositor has no `xdg-decoration`.
   The frame is compiled into `albor-platform-wayland`, so it installs with the package.
@@ -286,6 +291,9 @@ unset XDG_SESSION_TYPE
 ./.build-debug/tests/albor-linux-tests --gtest_filter='X11Platform.*:AlborVulkanWindowChecks.*'
 kill "$xvfb_pid"
 ```
+
+The X11 popup tests claim `_NET_WM_CM_Sn` on a test window when no compositor owns it, so the ARGB
+path runs under Xvfb; the fallback test covers the same display without a compositor.
 
 The suite covers the two adapters together: window creation, show/hide/resize, metrics,
 a parented popup, xkb key and modifier mapping, frame pacing, the clipboard surface, the

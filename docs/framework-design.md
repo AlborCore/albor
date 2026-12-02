@@ -242,11 +242,16 @@ queue, timers, command registry, renderer backend, text engine and window stages
   card's own cast (`UiNode::set_shadow_suppressed`), reserves no margin, and recomputes the shadow
   after the first presented frame (`PlatformWindow::invalidate_popup_shadow`). A platform that cannot
   present popup alpha (`popup_presents_alpha()`) reserves no card margin, because an opaque surface
-  would show it as a plate. A composition that draws no popup shadow reserves room for the card's own
-  cast. A compositor positions the *window geometry*, which a popup reports as the card
-  (`popup_window_geometry`), so the margin never shifts the placement and both the room below and the
-  flipped room above end flush on the trigger. A press in the margin belongs to the trigger when it
-  covers one and dismisses the popup otherwise, on every platform that reserves a margin. A press on
+  would show it as a plate. An X11 popup selects the screen's 32-bit ARGB visual only while a
+  compositing manager owns `_NET_WM_CM_Sn` when the popup is created; without one it keeps the root
+  visual and reports no alpha. The cast margin follows the owner window's creation-time answer, so
+  an owner created before a compositor starts leaves the menu without its cast margin until it is
+  recreated. A composition that draws no popup shadow reserves room
+  for the card's own cast. A compositor positions the *window geometry*, which a popup reports as
+  the card (`popup_window_geometry`), so the margin never shifts the placement and both the room
+  below and the flipped room above end flush on the trigger. A press in the margin belongs to the
+  trigger when it covers one and dismisses the popup otherwise, on every platform that reserves a
+  margin. A press on
   the owner surface outside the popup dismisses it through the platform's own dismissal
   (`PlatformWindow::dismiss_popup`), because neither a compositor grab nor a window capture is
   guaranteed, and the press then reaches the window it landed on. The card is reachable through
