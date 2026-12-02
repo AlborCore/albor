@@ -41,8 +41,6 @@ namespace albor
         m_pipeline->set_surface(m_surface.get());
         // a translucent surface shows the desktop through the card margin, so the scene clears transparent (§5.2, §6.1)
         apply_background();
-        // a surface that refused the grant cannot present the margin it was created with (§5.2)
-        reconcile_popup_grant();
         // the frame tick advances the animations, and their writes settle before the scene is recorded (§7.3, AD-04d)
         m_pipeline->set_animation_engine(&m_animations);
         // an animation asks the window for the frame its next pass needs, which is the window's pacing tick (§6.1, §7.3)

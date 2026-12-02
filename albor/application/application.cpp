@@ -212,6 +212,8 @@ namespace albor
         }
         // the stage lives as long as its window, which the closed notification drops (§6.1)
         m_stages[handle.id()] = std::move(stage);
+        // a registered stage reconciles the grant now, so the resize it raises reaches the stage (§5.2, §4.2)
+        m_stages[handle.id()]->reconcile_popup_grant();
         // a dialog takes the interaction when it opens, after its tree is wired and seeded (§5.1)
         enter_dialog(handle, resolved);
         return handle;
@@ -924,8 +926,15 @@ namespace albor
             if (input_blocked(handle))
                 return;
             // a press on the window dismisses the popups it owns unless it landed on their trigger (§5.2)
-            if (event.kind == EventKind::PointerDown)
+            if (event.kind == EventKind::PointerDown) {
+                // the dismissal reaches a closer, which may tear this window down while it raises the press (§4.2)
+                m_dispatch_depth++;
                 (void)dismiss_popups_outside_anchor(handle, event.position);
+                m_dispatch_depth--;
+                // a teardown the closer requested is posted, because the window is still on its stack (§4.2)
+                if (m_dispatch_depth == 0 && !m_deferred.empty())
+                    (void)m_tasks.post([this] { drain_deferred_stages(); });
+            }
             // a main window routes into its own tree, which is where the widgets answer (§8.3)
             Event routed = event;
             // a window with a stage routes through the bracketed delivery, which defers a handler's teardown (§4.2)

@@ -45,6 +45,9 @@ namespace albor
         // whether a left press is held, which tells a popup shown from that press to leave the capture alone (§5.1)
         bool mouse_down = false;
 
+        // the release a popup owes its owner after forwarding a margin press, or zero when none is owed (§5.2)
+        UINT forwarded_release = 0;
+
         // whether the client area is being tracked, which arms the leave message once per entry (§8.3)
         bool tracking_mouse = false;
 
@@ -448,7 +451,23 @@ namespace albor
                 return true;
             // the translated point is what the owner's hit test reads, because the original was popup space (§5.1)
             (void)PostMessageW(state->owner, code, wparam, MAKELPARAM(owner_point.x, owner_point.y));
+            // a release the popup still receives completes this gesture, which it forwards in turn (§5.2)
+            state->forwarded_release = code == WM_RBUTTONDOWN || code == WM_RBUTTONDBLCLK ? WM_RBUTTONUP : (code == WM_XBUTTONDOWN || code == WM_XBUTTONDBLCLK ? WM_XBUTTONUP : 0U);
             return true;
+        }
+
+        // post the release a forwarded margin press owes the owner, which completes the gesture it began (§5.2)
+        void forward_release_owner(Win32WindowState* state, HWND popup, UINT code, WPARAM wparam, LPARAM lparam) {
+            // an owner that is gone has no gesture to complete, which the quiet drop reports (§5.1)
+            if (state->owner == nullptr)
+                return;
+            // the popup point is opened to the screen, because the owner measures its own client space (§5.1)
+            POINT owner_point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+            // a failed conversion keeps the release undelivered, which the owner sees as a cancelled gesture (§5.1)
+            if (!ClientToScreen(popup, &owner_point) || !ScreenToClient(state->owner, &owner_point))
+                return;
+            // the translated point is what the owner's hit test reads, because the original was popup space (§5.1)
+            (void)PostMessageW(state->owner, code, wparam, MAKELPARAM(owner_point.x, owner_point.y));
         }
 
         // the utf8 of one composition string the context carries, empty when it names none (§8.3)
@@ -678,6 +697,8 @@ namespace albor
             }
             case WM_LBUTTONDBLCLK:
             case WM_LBUTTONDOWN: {
+                // a new press ends any release still owed the owner, because the gesture it completed is over (§5.2)
+                state->forwarded_release = 0;
                 // a press a shown popup receives dismisses it, which the click outside the frame is (§5.1)
                 if (state->popup && state->visible && point_is_outside_card(state, window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
                     // the screen point is opened before the dismissal, which may tear the window down (§5.1)
@@ -710,11 +731,16 @@ namespace albor
             case WM_RBUTTONDBLCLK:
             case WM_MBUTTONDOWN:
             case WM_RBUTTONDOWN: {
-                // the other buttons dismiss through the same monitor, which is the outside click of §5.1
+                // a new press ends any release still owed the owner, because the gesture it completed is over (§5.2)
+                state->forwarded_release = 0;
+                // a press in the margin belongs to the trigger when it covers one, whatever the button (§5.2)
                 if (state->popup && state->visible && point_is_outside_card(state, window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
                     // the screen point is opened before the dismissal, which may tear the window down (§5.1)
                     POINT screen{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
                     ClientToScreen(window, &screen);
+                    // the trigger reclaims its own press, which the secondary button reaches the control with (§5.2)
+                    if (forward_anchor_press(state, window, screen, code, wparam))
+                        return 0;
                     // the popups the click missed are dismissed, which is what every monitor of the reference takes (§5.1)
                     dismiss_registered_popups();
                     // the press is forwarded, because the click still reaches whatever the user actually clicked (§5.1)
@@ -770,6 +796,16 @@ namespace albor
                 return 0;
             }
             case WM_RBUTTONUP: {
+                // a release that completes a press forwarded from the margin reaches the owner too (§5.2)
+                if (state->forwarded_release == code) {
+                    // the gesture ends with this release, which the owner receives even if it closed the popup (§5.2)
+                    state->forwarded_release = 0;
+                    forward_release_owner(state, window, code, wparam, lparam);
+                    // the popup keeps the capture its outside press relies on, unless another surface took it (§5.1)
+                    if (state->visible && GetCapture() == nullptr)
+                        SetCapture(window);
+                    return 0;
+                }
                 Event message;
                 message.kind = EventKind::PointerUp;
                 message.position = logical_from_client(window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));
@@ -780,11 +816,16 @@ namespace albor
             }
             case WM_XBUTTONDBLCLK:
             case WM_XBUTTONDOWN: {
-                // the extra buttons dismiss through the same monitor, which is the outside click of §5.1
+                // a new press ends any release still owed the owner, because the gesture it completed is over (§5.2)
+                state->forwarded_release = 0;
+                // a press in the margin belongs to the trigger when it covers one, whatever the button (§5.2)
                 if (state->popup && state->visible && point_is_outside_card(state, window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam))) {
                     // the screen point is opened before the dismissal, which may tear the window down (§5.1)
                     POINT screen{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
                     ClientToScreen(window, &screen);
+                    // the trigger reclaims its own press, which the extra button reaches the control with (§5.2)
+                    if (forward_anchor_press(state, window, screen, code, wparam))
+                        return 0;
                     // the popups the click missed are dismissed, which is what every monitor of the reference takes (§5.1)
                     dismiss_registered_popups();
                     // the press is forwarded, because the click still reaches whatever the user actually clicked (§5.1)
@@ -803,6 +844,16 @@ namespace albor
                 return TRUE;
             }
             case WM_XBUTTONUP: {
+                // a release that completes a press forwarded from the margin reaches the owner too (§5.2)
+                if (state->forwarded_release == code) {
+                    // the gesture ends with this release, which the owner receives even if it closed the popup (§5.2)
+                    state->forwarded_release = 0;
+                    forward_release_owner(state, window, code, wparam, lparam);
+                    // the popup keeps the capture its outside press relies on, unless another surface took it (§5.1)
+                    if (state->visible && GetCapture() == nullptr)
+                        SetCapture(window);
+                    return TRUE;
+                }
                 Event message;
                 message.kind = EventKind::PointerUp;
                 message.position = logical_from_client(window, GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam));

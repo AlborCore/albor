@@ -1229,9 +1229,10 @@ TEST(MacosPopupWindow, ARefusedGrantPlacesTheShrunkenCardOnTheAnchor) {
         padded->add_child(std::make_unique<albor::ColumnLayout>());
         return padded;
     };
-    // act
+    // act the stage is built and the application reconciles the grant the surface refused (§5.2)
     albor::WindowStage stage(window, backend, text, builder, albor::MainWindowConfig{});
     ASSERT_TRUE(stage.wired());
+    stage.reconcile_popup_grant();
     // assert the window shrank to the card the surface can present (§5.2)
     NSWindow* popup_window = (__bridge NSWindow*)native->native_window_handle().object();
     ASSERT_NE(popup_window, nil);

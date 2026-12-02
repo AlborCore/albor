@@ -93,6 +93,9 @@ namespace
         // how many times the popup shadow was recomputed, which the stage test counts (§5.2)
         std::size_t shadow_invalidations = 0;
 
+        // how many times the native extent was replaced, which a granted margin release counts (§5.2)
+        std::size_t size_writes = 0;
+
         void set_listener(albor::PlatformWindowListener* attached) override { listener = attached; }
 
         void show() override { is_visible = true; }
@@ -108,6 +111,8 @@ namespace
             const bool translucent = reported.translucent;
             reported = albor::WindowMetrics::from_logical(size, reported.scale_factor);
             reported.translucent = translucent;
+            // the write is counted, because a margin release resizes the surface exactly once (§5.2)
+            size_writes++;
         }
 
         [[nodiscard]] albor::WindowMetrics metrics() const override { return reported; }
@@ -2294,14 +2299,20 @@ TEST(MainWindow, APopupWhoseSurfaceRefusesAlphaTakesTheCardExtent) {
         padded->add_child(std::make_unique<albor::ColumnLayout>());
         return padded;
     };
-    // act
+    // act the stage is built, which must not resize a window the application has not registered yet (§4.2)
     albor::WindowStage stage(window, backend, text, builder, albor::MainWindowConfig{});
     ASSERT_TRUE(stage.wired());
+    // assert the constructor asked for no native resize, because the window could not route it to a stage (§4.2)
+    EXPECT_EQ(native->size_writes, 0U);
+    // act the application registers the stage, which reconciles the grant the surface refused (§5.2)
+    stage.reconcile_popup_grant();
     // assert the stage reports the grant the surface refused, which decides everything below (§5.2)
     EXPECT_FALSE(stage.translucent());
     // assert the surface shrank to the card, because an opaque margin would only paint a plate band (§5.2)
     EXPECT_FLOAT_EQ(native->reported.logical_size.width, 200.0f);
     EXPECT_FLOAT_EQ(native->reported.logical_size.height, 120.0f);
+    // assert the one resize is the card the refused grant left, which the platform placed (§5.2)
+    EXPECT_EQ(native->size_writes, 1U);
     // assert the platform stopped reserving the margin it can no longer present (§5.2)
     EXPECT_FLOAT_EQ(native->content_inset, 0.0f);
     // assert the wrapper pads nothing, so the card fills the surface it now owns (§6.2)
@@ -2503,6 +2514,26 @@ TEST(MainWindow, APressOutsideThePopupDismissesIt) {
     // cleanup the popup and owner are both released (§5.1)
     application.destroy_popup(popup);
     EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, APopupCloserThatClosesItsOwnerIsDeferred) {
+    // arrange a popup whose closer closes the owner, which the press that dismissed it raised (§5.2, §4.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [&application, handle] { (void)application.destroy_window(handle); });
+    ASSERT_TRUE(popup.valid());
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act the press lands outside the trigger, which dismisses the popup whose closer closes the owner (§5.2)
+    application.window(handle)->on_platform_event(albor::Event{.kind = albor::EventKind::PointerDown, .position = albor::Point{400.0f, 300.0f}});
+    // assert the owner survived the press it raised, because the teardown it asked for is deferred (§4.2)
+    EXPECT_NE(application.window(handle), nullptr);
+    EXPECT_FALSE(application.window(popup)->visible());
+    // act pump, which applies the teardown the closer deferred (§4.2)
+    application.pump();
+    // assert the owner left with the popup it anchored, so the deferred close was not lost (§5.1)
+    EXPECT_EQ(application.window(handle), nullptr);
 }
 
 TEST(MainWindow, APressOnTheTriggerKeepsThePopupOpen) {
