@@ -308,6 +308,9 @@ rather than a capability skip. Weston advertises neither `wp_fractional_scale_v1
 buffers, no protocol error) and skips only the attachment assertions. The coverage job runs the
 icon tests a second time under labwc 0.20.2 in a container, which advertises the manager, so the
 icon client path is measured instead of skipped; KWin 6.8 proves the same path on a desktop. The
+headless compositors the CI job runs advertise `zxdg_decoration_manager_v1`, so the fixed-frame
+libdecor capability assertions skip there; a compositor without it, such as GNOME, exercises the
+client-side frame path. The
 Linux CI jobs run the Wayland, X11 and example suites on lavapipe. A headless compositor has no real input devices or decorations, so a
 compositor-driven popup dismissal and the decorated desktop path still need a real Wayland
 session; the suite does not claim desktop parity.

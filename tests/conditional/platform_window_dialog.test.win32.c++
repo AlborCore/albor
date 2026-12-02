@@ -4,6 +4,7 @@
 #define NOMINMAX
 #include <windows.h>
 
+#include <cmath>
 #include <memory>
 
 #include <gtest/gtest.h>
@@ -32,6 +33,28 @@ TEST(Win32DialogWindow, AFixedDialogOffersOnlyMoveAndClose) {
     EXPECT_EQ(style & WS_THICKFRAME, 0u);
     EXPECT_EQ(style & WS_MAXIMIZEBOX, 0u);
     EXPECT_EQ(style & WS_MINIMIZEBOX, 0u);
+}
+
+TEST(Win32DialogWindow, AFixedDialogStillAcceptsAProgrammaticResize) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.resizable = false;
+    options.title = "albor-fixed-dialog-resize";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(platform, nullptr);
+    HWND window = static_cast<HWND>(const_cast<void*>(platform->native_handle().object()));
+    ASSERT_NE(window, nullptr);
+    platform->set_size(Size{300.0f, 180.0f});
+    RECT client{};
+    ASSERT_NE(GetClientRect(window, &client), 0);
+    const UINT dpi = GetDpiForWindow(window);
+    const float scale = dpi == 0 ? 1.0f : static_cast<float>(dpi) / 96.0f;
+    EXPECT_EQ(client.right - client.left, static_cast<LONG>(std::lround(300.0f * scale)));
+    EXPECT_EQ(client.bottom - client.top, static_cast<LONG>(std::lround(180.0f * scale)));
 }
 
 TEST(Win32DialogWindow, AResizableDialogOffersResizeMinimizeAndMaximize) {

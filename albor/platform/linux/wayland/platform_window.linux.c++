@@ -2653,6 +2653,26 @@ namespace albor
         return false;
     }
 
+    bool WaylandPlatformWindow::frame_moveable() const {
+#ifdef ALBOR_WAYLAND_LIBDECOR
+        // the client-side frame answers the capabilities libdecor carries (§5.1)
+        if (m_state->frame != nullptr)
+            return libdecor_frame_has_capability(m_state->frame, LIBDECOR_ACTION_MOVE);
+#endif
+        // a window without a client-side frame offers no frame action of its own (§5.1)
+        return false;
+    }
+
+    bool WaylandPlatformWindow::frame_closeable() const {
+#ifdef ALBOR_WAYLAND_LIBDECOR
+        // the client-side frame answers the capabilities libdecor carries (§5.1)
+        if (m_state->frame != nullptr)
+            return libdecor_frame_has_capability(m_state->frame, LIBDECOR_ACTION_CLOSE);
+#endif
+        // a window without a client-side frame offers no frame action of its own (§5.1)
+        return false;
+    }
+
     bool WaylandPlatformWindow::fractional_scale_active() const {
         // both objects are needed, which the fractional protocols create together (AD-27)
         return uses_fractional_scale(m_state.get());

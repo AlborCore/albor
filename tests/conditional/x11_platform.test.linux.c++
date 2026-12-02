@@ -1179,7 +1179,9 @@ TEST(X11Platform, AFixedDialogPinsItsExtentAndDropsFrameActions) {
     constexpr std::uint32_t PMIN_SIZE = 1u << 4;
     constexpr std::uint32_t PMAX_SIZE = 1u << 5;
     constexpr std::uint32_t PBASE_SIZE = 1u << 8;
-    EXPECT_NE(hint_values[0] & (PMIN_SIZE | PMAX_SIZE | PBASE_SIZE), 0u);
+    EXPECT_NE(hint_values[0] & PMIN_SIZE, 0u);
+    EXPECT_NE(hint_values[0] & PMAX_SIZE, 0u);
+    EXPECT_NE(hint_values[0] & PBASE_SIZE, 0u);
     EXPECT_EQ(hint_values[5], width);
     EXPECT_EQ(hint_values[6], height);
     EXPECT_EQ(hint_values[7], width);
@@ -1323,6 +1325,8 @@ TEST(X11Platform, AProgrammaticResizeUpdatesTheFixedExtentHints) {
     EXPECT_EQ(after_values[6], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.height)));
     EXPECT_EQ(after_values[7], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.width)));
     EXPECT_EQ(after_values[8], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.height)));
+    EXPECT_EQ(after_values[15], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.width)));
+    EXPECT_EQ(after_values[16], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.height)));
     std::free(after);
     // the normal role names no dialog type
     const xcb_intern_atom_cookie_t type_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_NET_WM_WINDOW_TYPE")), "_NET_WM_WINDOW_TYPE");

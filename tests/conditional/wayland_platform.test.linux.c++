@@ -1003,6 +1003,8 @@ TEST(WaylandPlatform, AFixedClientSideFrameDropsResizeAndMinimize) {
         GTEST_SKIP() << "the compositor draws server-side decorations, so the libdecor capabilities are not exercised";
     EXPECT_FALSE(window->frame_resizable());
     EXPECT_FALSE(window->frame_minimizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
     window->close();
 }
 
@@ -1021,6 +1023,8 @@ TEST(WaylandPlatform, AResizableClientSideDialogKeepsResizeAndMinimize) {
         GTEST_SKIP() << "the compositor draws server-side decorations, so the libdecor capabilities are not exercised";
     EXPECT_TRUE(window->frame_resizable());
     EXPECT_TRUE(window->frame_minimizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
     window->close();
 }
 

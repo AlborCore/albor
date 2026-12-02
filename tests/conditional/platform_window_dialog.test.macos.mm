@@ -164,6 +164,23 @@ TEST(MacosDialogWindow, AFixedDialogOffersOnlyMoveAndClose) {
     EXPECT_FALSE(window.isMiniaturizable);
 }
 
+TEST(MacosDialogWindow, AFixedDialogStillAcceptsAProgrammaticResize) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.resizable = false;
+    options.title = "albor-fixed-dialog-resize";
+    options.size = albor::Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(platform, nullptr);
+    platform->set_size(albor::Size{300.0f, 180.0f});
+    const WindowMetrics metrics = platform->metrics();
+    EXPECT_FLOAT_EQ(metrics.logical_size.width, 300.0f);
+    EXPECT_FLOAT_EQ(metrics.logical_size.height, 180.0f);
+}
+
 TEST(MacosDialogWindow, AResizableDialogOffersMinimizeAndZoom) {
     // arrange
     WindowOptions options;

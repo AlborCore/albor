@@ -117,6 +117,12 @@ namespace albor
         // report whether the client-side frame offers the minimize action, which a test asserts on (§5.1)
         [[nodiscard]] bool frame_minimizable() const;
 
+        // report whether the client-side frame offers the move action, which a test asserts on (§5.1)
+        [[nodiscard]] bool frame_moveable() const;
+
+        // report whether the client-side frame offers the close action, which a test asserts on (§5.1)
+        [[nodiscard]] bool frame_closeable() const;
+
         // report the origin the compositor granted the popup, which a test compares with its trigger (§5.2)
         [[nodiscard]] Point popup_configure_origin() const;
 
