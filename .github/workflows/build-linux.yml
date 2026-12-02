@@ -188,6 +188,7 @@ jobs:
           docker run --rm \
             -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" \
             -w "$GITHUB_WORKSPACE" \
+            -e GITHUB_WORKSPACE="$GITHUB_WORKSPACE" \
             -e LLVM_PROFILE_FILE="$GITHUB_WORKSPACE/coverage-icon-%p.profraw" \
             "$LABWC_IMAGE" bash -c '
               set -e
