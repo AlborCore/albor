@@ -87,7 +87,13 @@ jobs:
 
       - name: platform setup
         if: matrix.enable
-        run: sudo apt-get update && sudo apt-get install -y ccache clang-18 llvm-18 libwayland-dev libxkbcommon-dev libpango1.0-dev libcairo2-dev libdbus-1-dev libvulkan-dev libxcb1-dev mesa-vulkan-drivers xvfb weston pkg-config libgl1-mesa-dri libegl1 autoconf autoconf-archive automake libtool
+        run: |
+          # the weston VNC dependency chain recommends a 27.4 MB speech model, which the runner archive mirror stalls on
+          sudo apt-get -o Acquire::Retries=5 update
+          # the model is not needed by any test, so it is held out while every other recommendation stays
+          sudo apt-mark hold pocketsphinx-en-us
+          # a stalled transfer retries instead of hanging the job until the timeout
+          sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 install -y ccache clang-18 llvm-18 libwayland-dev libxkbcommon-dev libpango1.0-dev libcairo2-dev libdbus-1-dev libvulkan-dev libxcb1-dev mesa-vulkan-drivers xvfb weston pkg-config libgl1-mesa-dri libegl1 autoconf autoconf-archive automake libtool
 
       - name: vulkan driver
         if: matrix.enable
