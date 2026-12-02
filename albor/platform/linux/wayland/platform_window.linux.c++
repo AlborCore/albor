@@ -17,6 +17,7 @@
 #include <unistd.h>
 
 #include "albor/platform/linux/common/input_normalization.h"
+#include "albor/platform/linux/wayland/icon_buffers.h"
 #include "albor/platform/linux/wayland/native_surface.linux.h"
 #include "albor/platform/linux/wayland/portal.h"
 #include "albor/platform/linux/wayland/wayland_connection.linux.h"
@@ -209,6 +210,37 @@ namespace albor
 
         // the app id the adapter applied to the toplevel, which the compositor matches a desktop entry by (§5.3)
         std::string application_id;
+
+        // the icon the window carries, which the compositor draws from the pixels instead of a desktop entry (§5.1)
+        std::shared_ptr<const IconSet> icon;
+
+        // one shm buffer the toplevel icon reads, which stays alive until the role is destroyed (§5.1)
+        struct IconBuffer
+        {
+            // the buffer proxy the toplevel icon names
+            wl_buffer* buffer = nullptr;
+
+            // the pool the buffer was carved from
+            wl_shm_pool* pool = nullptr;
+
+            // the mapping the compositor reads pixels from
+            void* data = nullptr;
+
+            // the descriptor the mapping came from
+            int fd = -1;
+
+            // the byte extent the mapping spans
+            int size = 0;
+
+            // the square edge the buffer supplies, which a test compares with the set (§5.1)
+            std::size_t extent = 0;
+        };
+
+        // the icon buffers the toplevel carries, which the protocol forbids changing once set (§5.1)
+        std::vector<IconBuffer> icon_buffers;
+
+        // whether the icon was attached to the current toplevel role, which a rebuilt role clears (§5.1)
+        bool icon_applied = false;
 
         // the scale the compositor prefers, which separates logical pixels from physical ones (AD-27)
         float scale_factor = 1.0f;
@@ -583,6 +615,23 @@ namespace albor
             state->pending_activation = nullptr;
         }
 
+        // free the icon buffers the toplevel read, which the protocol keeps alive until the role is gone (§5.1)
+        void release_icon_buffers(WaylandWindowState* state) {
+            // every buffer the toplevel carries is released, in the order it was supplied (§5.1)
+            for (const WaylandWindowState::IconBuffer& record : state->icon_buffers) {
+                // the buffer proxy is destroyed first, because the pool it came from must outlive it (§5.1)
+                wl_buffer_destroy(record.buffer);
+                // the pool is destroyed, which the compositor no longer reads (§5.1)
+                wl_shm_pool_destroy(record.pool);
+                // the mapping is unmapped and its descriptor closed, which the pool came from (§5.1)
+                munmap(record.data, static_cast<std::size_t>(record.size));
+                close(record.fd);
+            }
+            state->icon_buffers.clear();
+            // the current role carries no icon any more, which a rebuilt one attaches again (§5.1)
+            state->icon_applied = false;
+        }
+
         // take the native proxies down, which a close and a teardown share (§5.2)
         void destroy_native(WaylandWindowState* state) {
             // a window that was never created has nothing to destroy (§5.2)
@@ -634,6 +683,8 @@ namespace albor
                 xdg_toplevel_destroy(state->toplevel);
                 state->toplevel = nullptr;
             }
+            // the icon buffers follow the role they were attached to, which the compositor no longer reads (§5.1)
+            release_icon_buffers(state);
             // the shell surface is destroyed, which the surface role follows (§5.3)
             if (state->shell_surface != nullptr) {
                 xdg_surface_destroy(state->shell_surface);
@@ -758,6 +809,8 @@ namespace albor
                 xdg_toplevel_destroy(state->toplevel);
                 state->toplevel = nullptr;
             }
+            // the icon buffers belong to the destroyed role, which the frame attaches again at map time (§5.1)
+            release_icon_buffers(state);
             // the shell surface follows, which leaves the wl_surface reusable (§5.3)
             if (state->shell_surface != nullptr) {
                 xdg_surface_destroy(state->shell_surface);
@@ -1865,6 +1918,100 @@ namespace albor
             }
             return true;
         }
+
+        // build one shm buffer the toplevel icon reads, which stays alive until the role is destroyed (§5.1)
+        bool create_icon_buffer(WaylandWindowState* state, const wayland::WaylandIconImage& image) {
+            // the descriptor is one anonymous file the compositor reads the icon pixels from (§5.1)
+            const int fd = memfd_create("albor-icon", MFD_CLOEXEC);
+            // a descriptor that could not be created leaves the buffer unbuilt (§5.1)
+            if (fd < 0)
+                return false;
+            // the extent is an integer the protocol carries, which a decoded size fits (§5.1)
+            const int extent = static_cast<int>(image.extent);
+            // the stride is the byte extent of one row of opaque pixels (§5.1)
+            const int stride = extent * 4;
+            // the pool size is the byte extent of the square buffer (§5.1)
+            const int size = stride * extent;
+            // the file is sized to the buffer, which the compositor maps its side of (§5.1)
+            if (ftruncate(fd, static_cast<off_t>(size)) != 0) {
+                // the descriptor is closed, because the pool never came up (§5.1)
+                close(fd);
+                return false;
+            }
+            // the mapping is shared, because the compositor reads its side directly (§5.1)
+            void* data = mmap(nullptr, static_cast<std::size_t>(size), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            // a mapping that failed leaves the descriptor closed (§5.1)
+            if (data == MAP_FAILED) {
+                close(fd);
+                return false;
+            }
+            // the premultiplied words are copied once, which the protocol forbids changing afterwards (§5.1)
+            std::memcpy(data, image.pixels.data(), static_cast<std::size_t>(size));
+            // the pool is created on the compositor, which reads the descriptor's bytes (§5.1)
+            wl_shm_pool* pool = wl_shm_create_pool(state->connection->shm(), fd, size);
+            // a pool the compositor refused leaves the mapping freed (§5.1)
+            if (pool == nullptr) {
+                munmap(data, static_cast<std::size_t>(size));
+                close(fd);
+                return false;
+            }
+            // the buffer is square and shm backed, which the protocol requires of an icon (§5.1)
+            wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, extent, extent, stride, WL_SHM_FORMAT_ARGB8888);
+            // a buffer that could not be created leaves the pool destroyed (§5.1)
+            if (buffer == nullptr) {
+                wl_shm_pool_destroy(pool);
+                munmap(data, static_cast<std::size_t>(size));
+                close(fd);
+                return false;
+            }
+            // the record joins the window, which the role teardown frees (§5.1)
+            state->icon_buffers.push_back(WaylandWindowState::IconBuffer{.buffer = buffer, .pool = pool, .data = data, .fd = fd, .size = size, .extent = image.extent});
+            return true;
+        }
+
+        // attach the icon the window carries to its toplevel, which a compositor without the manager leaves alone (§5.1)
+        void apply_window_icon(WaylandWindowState* state) {
+            // the current role already carries the icon, which a repeated show does not rebuild (§5.1)
+            if (state->icon_applied)
+                return;
+            // a compositor without the manager matches a desktop entry instead, which shows the generic placeholder (§5.1)
+            if (state->connection->toplevel_icons() == nullptr || state->icon == nullptr)
+                return;
+            // the role names the toplevel, which libdecor creates when it maps the frame (§5.1, §5.3)
+            xdg_toplevel* toplevel = role_toplevel(state);
+            // a popup carries no toplevel and an unmapped frame no role, so there is nothing to attach an icon to (§5.1)
+            if (toplevel == nullptr)
+                return;
+            // the plan carries the square sizes alone, because the protocol refuses a non-square buffer (§5.1)
+            const std::vector<wayland::WaylandIconImage> images = wayland::toplevel_icon_images(*state->icon);
+            // a set the protocol cannot carry leaves the compositor default, which is the app id path (§5.1)
+            if (images.empty())
+                return;
+            // every buffer is built before the icon is set, because the protocol makes the icon immutable then (§5.1)
+            for (const wayland::WaylandIconImage& image : images) {
+                // a buffer that could not be built leaves the set incomplete, which the release drops (§5.1)
+                if (!create_icon_buffer(state, image)) {
+                    release_icon_buffers(state);
+                    return;
+                }
+            }
+            // the icon collects the buffers, which the compositor reads in the order they were added (§5.1)
+            xdg_toplevel_icon_v1* icon = xdg_toplevel_icon_manager_v1_create_icon(state->connection->toplevel_icons());
+            // a manager that refused the object leaves the compositor default (§5.1)
+            if (icon == nullptr) {
+                release_icon_buffers(state);
+                return;
+            }
+            // the buffers are added at the identity scale, because the set names resolutions (§5.1)
+            for (const WaylandWindowState::IconBuffer& record : state->icon_buffers)
+                xdg_toplevel_icon_v1_add_buffer(icon, record.buffer, 1);
+            // the icon is set on the toplevel, which the next commit applies (§5.1)
+            xdg_toplevel_icon_manager_v1_set_icon(state->connection->toplevel_icons(), toplevel, icon);
+            // the object is destroyed after the set, which the toplevel icon outlives (§5.1)
+            xdg_toplevel_icon_v1_destroy(icon);
+            // the role carries the icon until it is destroyed (§5.1)
+            state->icon_applied = true;
+        }
     } // namespace
 
     std::unique_ptr<WaylandPlatformWindow> WaylandPlatformWindow::create(const WindowOptions& options) {
@@ -1885,6 +2032,8 @@ namespace albor
         state->requested_size = options.size;
         // the application id names the desktop entry the compositor associates the window with (§5.3)
         state->application_id = options.application_id.empty() ? "albor" : options.application_id;
+        // the icon travels with the window, which the resolved options already inherited (§5.1)
+        state->icon = options.icon;
         state->popup_role = options.role == WindowRole::Popup;
         // the desktop's scheme is what the window mirrors, which a host without a portal leaves at the default (§8.4)
         state->portal = PortalClient::shared();
@@ -2011,6 +2160,8 @@ namespace albor
                         zxdg_toplevel_decoration_v1_set_mode(state->decoration, ZXDG_TOPLEVEL_DECORATION_V1_MODE_SERVER_SIDE);
                     }
                 }
+                // the icon pixels ride the toplevel, which the initial commit below applies (§5.1)
+                apply_window_icon(state.get());
             }
         }
 #ifdef ALBOR_WAYLAND_LIBDECOR
@@ -2160,6 +2311,8 @@ namespace albor
             }
         }
 #endif
+        // a decorated frame created its toplevel at map time, so the icon attaches once the role exists (§5.1, §5.3)
+        apply_window_icon(m_state.get());
         // a listener may have closed the window across the frame dispatch, which leaves nothing to map (§4.2)
         if (m_state->native.state == nullptr || m_state->surface == nullptr)
             return;
@@ -2456,6 +2609,25 @@ namespace albor
     std::string WaylandPlatformWindow::application_id() const {
         // the id is what the adapter applied when the window was created (§5.3)
         return m_state->application_id;
+    }
+
+    bool WaylandPlatformWindow::icon_protocol_active() const {
+        // the manager names whether the compositor draws the icon from the pixels this window supplies (§5.1)
+        return m_state->connection->toplevel_icons() != nullptr;
+    }
+
+    bool WaylandPlatformWindow::icon_attached() const {
+        // the flag records the set_icon call on the current role, which a rebuilt role clears (§5.1)
+        return m_state->icon_applied;
+    }
+
+    std::vector<std::size_t> WaylandPlatformWindow::icon_buffer_extents() const {
+        // the extents are the square sizes the toplevel carries, which a test compares with the icon set (§5.1)
+        std::vector<std::size_t> extents;
+        // every buffer contributes its edge, in the order the set supplied (§5.1)
+        for (const WaylandWindowState::IconBuffer& record : m_state->icon_buffers)
+            extents.push_back(record.extent);
+        return extents;
     }
 
     WaylandPlatformWindow::WaylandPlatformWindow(std::shared_ptr<WaylandWindowState> state) :

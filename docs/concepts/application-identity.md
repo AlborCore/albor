@@ -84,11 +84,19 @@ process.
 | --- | --- |
 | Windows | per-window `WM_SETICON` with `ICON_SMALL` and `ICON_BIG`; `SetCurrentProcessExplicitAppUserModelID` groups the taskbar button |
 | macOS | `NSApp.applicationIconImage`; AppKit has no per-window title-bar icon, so any titled window's icon becomes the process image |
-| Linux Wayland | `xdg_toplevel_set_app_id`, which the compositor matches against a desktop entry |
+| Linux Wayland | `xdg_toplevel_set_app_id` for the identity, and `xdg-toplevel-icon-v1` buffer attachment for the icon where the compositor advertises `xdg_toplevel_icon_manager_v1` |
 | Linux X11 | `WM_CLASS` and `_NET_WM_ICON` on each top-level window |
 
 A window without an icon or identity keeps the platform default, which is the behavior before
 these values existed.
+
+On Wayland the icon travels with the application when the compositor advertises
+`xdg_toplevel_icon_manager_v1` (`xdg-toplevel-icon-v1`, staging at wayland-protocols 1.50). The adapter
+attaches one shared-memory buffer per square size in the `IconSet`, so the title bar, the task manager
+and the window switcher draw the pixels the process was built with instead of resolving a desktop
+entry. The protocol carries square buffers only, so a non-square size is skipped there while X11 still
+writes it. A compositor without the global keeps the desktop-entry behavior below, and Mutter has no
+`xdg-toplevel-icon` implementation today.
 
 ## Packaging the framework cannot generate
 
@@ -152,6 +160,11 @@ share/icons/hicolor/16x16/apps/org.example.app.png
 share/icons/hicolor/32x32/apps/org.example.app.png
 share/icons/hicolor/48x48/apps/org.example.app.png
 ```
+
+The desktop entry stays required for the launcher icon and for taskbar grouping, and for compositors
+that do not implement `xdg-toplevel-icon-v1`. A package that may not install outside its own directory
+(a KiCad plugin, an AppImage payload, an uninstalled build tree) gets its toplevel icon from the
+`IconSet` on a compositor with the protocol, and keeps the compositor placeholder where there is none.
 
 For X11, the window manager matches `WM_CLASS`; a desktop entry may name it with
 `StartupWMClass=org.example.app`.

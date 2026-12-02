@@ -6,7 +6,7 @@ generated listener structs and request tables stay identical between the RHEL/Al
 1.37) and the Ubuntu 24.04 current configuration (1.45).
 
 - Upstream: https://gitlab.freedesktop.org/wayland/wayland-protocols
-- Version: 1.37
+- Version: 1.37, except `xdg-toplevel-icon-v1.xml`, which is 1.50 staging because no release before it carries the interface
 - License: MIT (the copyright notices are in each file)
 
 | file | upstream path |
@@ -18,6 +18,7 @@ generated listener structs and request tables stay identical between the RHEL/Al
 | `fractional-scale-v1.xml` | `staging/fractional-scale/fractional-scale-v1.xml` |
 | `viewporter.xml` | `stable/viewporter/viewporter.xml` |
 | `xdg-foreign-unstable-v2.xml` | `unstable/xdg-foreign/xdg-foreign-unstable-v2.xml` |
+| `xdg-toplevel-icon-v1.xml` | `staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml` |
 
 The bindings are generated at build time by `wayland-scanner`, which still comes from the host's `libwayland`
 development package.
