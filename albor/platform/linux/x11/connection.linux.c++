@@ -32,8 +32,8 @@ namespace albor::x11
         }
     } // namespace
 
-    X11Connection::X11Connection(xcb_connection_t* connection, xcb_screen_t* screen) :
-        m_connection(connection), m_screen(screen) {}
+    X11Connection::X11Connection(xcb_connection_t* connection, xcb_screen_t* screen, int screen_number) :
+        m_connection(connection), m_screen(screen), m_screen_number(screen_number) {}
 
     X11Connection::~X11Connection() {
         // the connection is closed once, because the adapter owns it for the process (§5.3)
@@ -65,7 +65,7 @@ namespace albor::x11
             xcb_disconnect(connection);
             return nullptr;
         }
-        std::shared_ptr<X11Connection> built(new X11Connection(connection, screen));
+        std::shared_ptr<X11Connection> built(new X11Connection(connection, screen, screen_index));
         connections()[key] = built;
         return built;
     }
@@ -78,6 +78,11 @@ namespace albor::x11
     xcb_screen_t* X11Connection::screen() const {
         // the screen names the root and the default visual (§5.3)
         return m_screen;
+    }
+
+    int X11Connection::screen_number() const {
+        // the index names the compositor selection the display reports (§5.2)
+        return m_screen_number;
     }
 
     int X11Connection::fd() const {

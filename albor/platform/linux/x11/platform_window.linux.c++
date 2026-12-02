@@ -165,10 +165,10 @@ namespace albor::x11
             return found == window_registry().end() ? nullptr : found->second.lock();
         }
 
-        // intern one atom, which reports none when the display refuses
-        [[nodiscard]] xcb_atom_t intern_atom(xcb_connection_t* connection, const char* name) {
+        // intern one atom, which reports none when the display refuses or the atom does not exist
+        [[nodiscard]] xcb_atom_t intern_atom(xcb_connection_t* connection, const char* name, bool only_if_exists = false) {
             // the request is sent first, because the reply is what carries the atom
-            const xcb_intern_atom_cookie_t cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen(name)), name);
+            const xcb_intern_atom_cookie_t cookie = xcb_intern_atom(connection, only_if_exists ? 1 : 0, static_cast<std::uint16_t>(std::strlen(name)), name);
             xcb_intern_atom_reply_t* reply = xcb_intern_atom_reply(connection, cookie, nullptr);
             // a refused intern leaves no atom, which the caller treats as unsupported
             if (reply == nullptr)
@@ -176,20 +176,6 @@ namespace albor::x11
             const xcb_atom_t atom = reply->atom;
             std::free(reply);
             return atom;
-        }
-
-        // the screen index a connection reports, which names the compositor selection (§5.2)
-        [[nodiscard]] int screen_number(xcb_connection_t* connection, const xcb_screen_t* screen) {
-            // the roots are walked in order, because the setup names no index for a screen pointer (§5.3)
-            xcb_screen_iterator_t iterator = xcb_setup_roots_iterator(xcb_get_setup(connection));
-            int index = 0;
-            for (; iterator.rem != 0; xcb_screen_next(&iterator), index++) {
-                // the matching root names the index the selection atom carries (§5.2)
-                if (iterator.data == screen)
-                    return index;
-            }
-            // a screen the setup does not list keeps the default index, which the first root uses (§5.3)
-            return 0;
         }
 
         // the 32-bit true colour visual a popup presents alpha through, or none when the screen has no such depth (§5.2)
@@ -213,15 +199,12 @@ namespace albor::x11
         }
 
         // report whether a compositing manager owns the screen's selection, which an argb popup needs (§5.2)
-        [[nodiscard]] bool compositor_present(xcb_connection_t* connection, const xcb_screen_t* screen) {
+        [[nodiscard]] bool compositor_present(xcb_connection_t* connection, int screen_number) {
             // the selection name is the one every compositing manager acquires (§5.2)
             char name[64];
-            const int written = std::snprintf(name, sizeof name, "_NET_WM_CM_S%d", screen_number(connection, screen));
-            // a name the buffer cannot hold names no selection, which reports no compositor (§5.2)
-            if (written <= 0 || static_cast<std::size_t>(written) >= sizeof name)
-                return false;
-            // the atom is interned on demand, because the session may have created it already (§5.2)
-            const xcb_atom_t atom = intern_atom(connection, name);
+            std::snprintf(name, sizeof name, "_NET_WM_CM_S%d", screen_number);
+            // the atom is read only when it exists, because a session without a compositor need not have created it (§5.2)
+            const xcb_atom_t atom = intern_atom(connection, name, true);
             // a display that refuses the atom has no compositor selection to read (§5.2)
             if (atom == XCB_ATOM_NONE)
                 return false;
@@ -757,7 +740,7 @@ namespace albor::x11
         state->content_inset = options.content_inset;
         // a popup needs a compositor and a 32-bit visual to present alpha, which the owner reports (§5.2)
         const xcb_visualid_t alpha_visual = find_argb_visual(connection->screen());
-        state->popup_alpha = alpha_visual != XCB_NONE && compositor_present(connection->connection(), connection->screen());
+        state->popup_alpha = alpha_visual != XCB_NONE && compositor_present(connection->connection(), connection->screen_number());
         state->window = xcb_generate_id(connection->connection());
         const std::uint32_t event_mask = XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW | XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_PROPERTY_CHANGE;
         // the visual starts at the root the parent carries, which every opaque window keeps (§5.3)
