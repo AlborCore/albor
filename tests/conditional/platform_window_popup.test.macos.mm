@@ -1253,6 +1253,31 @@ TEST(MacosPopupWindow, ARefusedGrantPlacesTheShrunkenCardOnTheAnchor) {
     owner->hide();
 }
 
+TEST(MacosPopupWindow, APlatformDismissalReportsTheCloseOnce) {
+    // arrange a shown popup panel under a listener, which the framework may dismiss without a press (§5.1)
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-platform-dismiss";
+    options.size = albor::Size{200.0f, 120.0f};
+    std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    ASSERT_NE(platform, nullptr);
+    RecordingListener listener;
+    platform->set_listener(&listener);
+    platform->show();
+    ASSERT_TRUE(platform->visible());
+    // act the framework dismisses it, which is what an outside press asks the platform for (§5.2)
+    platform->dismiss_popup();
+    // assert the panel left the screen and its control was told once (§5.1)
+    EXPECT_FALSE(platform->visible());
+    EXPECT_EQ(listener.closed, 1);
+    // act a second dismissal
+    platform->dismiss_popup();
+    // assert an already dismissed popup reports nothing twice, because the control already closed (§5.1)
+    EXPECT_EQ(listener.closed, 1);
+    // cleanup the panel leaves the screen, so a later suite starts with no stray surface (§5.3)
+    platform->hide();
+}
+
 TEST(MacosPopupWindow, APopupWithAnInsetPlacesTheCardAndDismissesInTheMargin) {
     // arrange an owner and a popup that reserves the cast margin the shared contract names (§5.2)
     WindowOptions owner_options;

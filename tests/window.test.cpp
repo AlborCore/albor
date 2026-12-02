@@ -10,7 +10,9 @@
 #include "albor/render/icon_set.h"
 #include "albor/render/resource_factory.h"
 #include "albor/ui/ui_event.h"
+#include "albor/ui/ui_node.h"
 #include "albor/window/platform_window_factory.h"
+#include "albor/window/popup_host.h"
 #include "albor/window/popup_placement.h"
 #include "albor/window/window.h"
 #include "albor/window/window_handle.h"
@@ -123,6 +125,16 @@ namespace
 
         // the opaque object a renderer backend would attach to, which the handle wraps (§3.5)
         int layer = 0;
+
+        // how many times the framework dismissed the popup this window presents (§5.1)
+        std::size_t dismissals = 0;
+
+        // the cast margin the framework last replaced, which a refused grant clears (§5.2)
+        float content_inset = 0.0f;
+
+        void dismiss_popup() override { dismissals++; }
+
+        void set_content_inset(float inset) override { content_inset = inset; }
 
     private:
         // the counter the double reports its close into, which the test also holds
@@ -321,6 +333,101 @@ TEST(WindowOptions, AContentInsetThatLeavesNoContentIsRefused) {
     // assert a smaller inset leaves a content area, which the platform accepts (§5.2)
     options.content_inset = 39.0f;
     EXPECT_TRUE(options.valid());
+}
+
+TEST(PlatformWindow, ADefaultWindowReservesNoMarginAndDismissesNothing) {
+    // arrange a platform half that overrides nothing but the required surface, which is the smallest backend (§5.3)
+    class BareWindow final : public PlatformWindow
+    {
+    public:
+        void set_listener(PlatformWindowListener*) override {}
+        void show() override {}
+        void activate() override {}
+        void hide() override {}
+        void set_title(std::string_view) override {}
+        void set_size(Size) override {}
+        [[nodiscard]] WindowMetrics metrics() const override { return WindowMetrics::from_logical(Size{1.0f, 1.0f}, 1.0f); }
+        [[nodiscard]] NativeWindowHandle native_handle() const override { return NativeWindowHandle{}; }
+        void request_frame() override {}
+        [[nodiscard]] bool frame_requested() const override { return false; }
+        [[nodiscard]] bool visible() const override { return false; }
+        void close() override {}
+    };
+    BareWindow window;
+    // act assert a platform that answers none of the popup questions reserves nothing and claims no alpha (§5.2)
+    EXPECT_FLOAT_EQ(window.popup_shadow_inset(), 0.0f);
+    EXPECT_FALSE(window.popup_presents_alpha());
+    EXPECT_FALSE(window.popup_shadow_from_window_server());
+    EXPECT_FALSE(window.native_window_handle().valid());
+    // act the two writes are accepted as no operations, because there is no margin and no surface to dismiss (§5.2)
+    window.invalidate_popup_shadow();
+    window.set_content_inset(12.0f);
+    window.dismiss_popup();
+    // assert the default appearance is the portable one, which a backend that does not query the system reports (§5.3)
+    EXPECT_EQ(window.system_appearance().scheme, ColorScheme::Dark);
+}
+
+TEST(PopupHost, AHostWithoutItsOwnReadingForwardsToOpenPopup) {
+    // arrange a host that implements only the required surface, so the default request is the one under test (§5.2)
+    class BareHost final : public PopupHost
+    {
+    public:
+        // the request the host received, which the default forwards unchanged (§5.1)
+        Size size{};
+        float forwarded_inset = -1.0f;
+        std::size_t opens = 0;
+
+        [[nodiscard]] WindowHandle open_popup(const UiNode&, Rect, Size requested, PopupRootBuilder, Color, std::function<void()>) override {
+            size = requested;
+            opens++;
+            return WindowHandle::from_id(7u);
+        }
+
+        void close_popup(WindowHandle) override {}
+        void show_popup(WindowHandle) override {}
+        void destroy_popup(WindowHandle) override {}
+    };
+    BareHost host;
+    const UiNode anchor_node;
+    // act a control asks for a cast margin the host does not distinguish (§5.2)
+    const WindowHandle handle = host.open_popup_with_inset(anchor_node, Rect{}, Size{120.0f, 40.0f}, PopupRootBuilder{}, Color::rgb(0.0f, 0.0f, 0.0f), [] {}, 24.0f);
+    // assert the request reached the plain opening with the same extent, and its answer came back (§5.1)
+    EXPECT_TRUE(handle.valid());
+    EXPECT_EQ(host.opens, 1U);
+    EXPECT_FLOAT_EQ(host.size.width, 120.0f);
+    EXPECT_FLOAT_EQ(host.size.height, 40.0f);
+}
+
+TEST(Window, AWindowWithoutAPlatformAnswersNoPopupQuestion) {
+    // arrange a window the platform refused, which still carries the options it was created with (§5.1)
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.content_inset = 20.0f;
+    Window window(WindowHandle::from_id(3u), options, nullptr);
+    // act, assert no platform means no grant and no window server, so every popup question answers the quiet default (§5.2)
+    EXPECT_FALSE(window.popup_presents_alpha());
+    EXPECT_FALSE(window.popup_shadow_from_window_server());
+    // act the writes are accepted as no operations, because no surface stands behind them (§5.2)
+    window.invalidate_popup_shadow();
+    window.set_content_inset(0.0f);
+    window.dismiss_popup();
+}
+
+TEST(Window, ANativeWindowDismissesAndReleasesThroughItsPlatform) {
+    // arrange a window over the double, which records the two popup writes (§5.2)
+    auto platform = std::make_unique<TestPlatformWindow>();
+    TestPlatformWindow* native = platform.get();
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    Window window(WindowHandle::from_id(5u), options, std::move(platform));
+    // act assert the framework's dismissal reaches the platform, which is the one notification path (§5.1)
+    window.dismiss_popup();
+    EXPECT_EQ(native->dismissals, 1U);
+    // act assert a replaced margin reaches the platform, which its placement reads (§5.2)
+    window.set_content_inset(0.0f);
+    EXPECT_FLOAT_EQ(native->content_inset, 0.0f);
+    window.set_content_inset(18.0f);
+    EXPECT_FLOAT_EQ(native->content_inset, 18.0f);
 }
 
 TEST(PopupPlacement, TheCardGeometrySitsOneMarginInsideTheSurface) {

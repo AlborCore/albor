@@ -2330,6 +2330,20 @@ namespace albor
         return true;
     }
 
+    void WaylandPlatformWindow::deliver_pointer_button_for_test(PointerButton button, bool pressed, Point position) {
+        // the pointer is placed where the press lands, which the compositor would have reported first (§8.3)
+        m_state->pointer_position = position;
+        m_state->pointer_on_surface = true;
+        // the portable button maps back to the evdev code the listener decodes (§8.3)
+        std::uint32_t evdev = 0x110u;
+        if (button == PointerButton::Right)
+            evdev = 0x111u;
+        else if (button == PointerButton::Middle)
+            evdev = 0x112u;
+        // the listener runs exactly as a compositor event would, which is the path under test (§5.2)
+        on_pointer_button(m_state.get(), nullptr, ++m_state->last_input_serial, 0, evdev, pressed ? KEY_STATE_PRESSED : 0u);
+    }
+
     Point WaylandPlatformWindow::popup_configure_origin() const {
         // the origin the compositor granted, which a test compares against the trigger it was anchored to (§5.2)
         return m_state->popup_origin;

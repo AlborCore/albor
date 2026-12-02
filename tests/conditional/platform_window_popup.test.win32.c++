@@ -1035,6 +1035,29 @@ TEST(Win32PopupWindow, AReleasedMarginPlacesTheCardOnTheAnchor) {
     platform->hide();
 }
 
+TEST(Win32PopupWindow, APlatformDismissalReportsTheCloseOnce) {
+    // arrange a shown popup under a listener, which the framework may dismiss without a press (§5.1)
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    options.title = "popup-platform-dismiss";
+    options.size = Size{200.0f, 120.0f};
+    std::unique_ptr<Win32PlatformWindow> platform = Win32PlatformWindow::create(options);
+    ASSERT_NE(platform, nullptr);
+    RecordingListener listener;
+    platform->set_listener(&listener);
+    platform->show();
+    ASSERT_TRUE(platform->visible());
+    // act the framework dismisses it, which is what an outside press asks the platform for (§5.2)
+    platform->dismiss_popup();
+    // assert the popup left the screen and its control was told once (§5.1)
+    EXPECT_FALSE(platform->visible());
+    EXPECT_EQ(listener.closed, 1);
+    // act a second dismissal
+    platform->dismiss_popup();
+    // assert an already dismissed popup reports nothing twice, because the control already closed (§5.1)
+    EXPECT_EQ(listener.closed, 1);
+}
+
 TEST(Win32PopupWindow, APressInTheCastMarginDismissesThePopup) {
     // arrange a shown popup whose card is inset, under a listener (§5.2)
     WindowOptions options;

@@ -46,6 +46,9 @@ namespace
         // every normalized input event the platform raised, which the pointer and keyboard tests read (§8.3)
         std::size_t events = 0;
 
+        // the last normalized event, which a forwarded press is compared through (§5.2)
+        Event last_event{};
+
         // every focus loss the platform reported, which a drag cancellation follows (§8.3)
         std::size_t focus_losses = 0;
 
@@ -67,8 +70,11 @@ namespace
         // override: count the frame the pacing source raised (§4.3)
         void on_platform_frame() override { frames++; }
 
-        // override: count the normalized input event (§8.3)
-        void on_platform_event(const Event&) override { events++; }
+        // override: count the normalized input event and keep it, which a forwarded press is read through (§8.3)
+        void on_platform_event(const Event& event) override {
+            events++;
+            last_event = event;
+        }
 
         // override: count the focus loss (§8.3)
         void on_platform_focus_lost() override { focus_losses++; }
@@ -385,6 +391,160 @@ TEST(WaylandPlatform, AReleasedMarginReportsTheWholeSurfaceAsGeometry) {
     EXPECT_NEAR(native->popup_configure_origin().y, 44.0f, 1.0f);
     // cleanup both windows leave the compositor (§5.2)
     popup->close();
+    parent->close();
+}
+
+TEST(WaylandPlatform, AMarginPressOverTheTriggerReachesTheOwnerOnce) {
+    // arrange a shown owner and popup whose margin covers the trigger, under listeners on both (§5.2)
+    WindowOptions parent_options;
+    parent_options.title = "albor-wayland-forward-parent";
+    parent_options.size = Size{320.0f, 240.0f};
+    const std::unique_ptr<PlatformWindow> parent = PlatformWindow::create(parent_options);
+    ASSERT_NE(parent, nullptr);
+    TestWindowListener parent_listener;
+    parent->set_listener(&parent_listener);
+    parent->show();
+    const Rect anchor = Rect{.x = 20.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const float inset = POPUP_CONTENT_INSET;
+    WindowOptions popup_options;
+    popup_options.title = "albor-wayland-forward-popup";
+    popup_options.size = Size{120.0f + inset * 2.0f, 80.0f + inset * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = inset;
+    popup_options.native_parent = parent->native_window_handle();
+    popup_options.anchor = anchor;
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    TestWindowListener listener;
+    popup->set_listener(&listener);
+    auto* native = dynamic_cast<WaylandPlatformWindow*>(popup.get());
+    ASSERT_NE(native, nullptr);
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // the press is aimed at the trigger centre, which the popup reports in its own surface space (§5.2)
+    const Point origin = native->popup_configure_origin();
+    const Point trigger{anchor.x + anchor.width * 0.5f, anchor.y + anchor.height * 0.5f};
+    const Point surface_point{trigger.x - origin.x + inset, trigger.y - origin.y + inset};
+    // act
+    native->deliver_pointer_button_for_test(PointerButton::Left, true, surface_point);
+    // assert the owner received the press where the trigger is, and the popup stayed open (§5.2)
+    ASSERT_EQ(parent_listener.events, 1U);
+    EXPECT_EQ(parent_listener.last_event.kind, EventKind::PointerDown);
+    EXPECT_NEAR(parent_listener.last_event.position.x, trigger.x, 1.0f);
+    EXPECT_NEAR(parent_listener.last_event.position.y, trigger.y, 1.0f);
+    EXPECT_TRUE(popup->visible());
+    EXPECT_EQ(listener.closed, 0U);
+    // act the release follows, which completes the gesture the owner began (§5.2)
+    native->deliver_pointer_button_for_test(PointerButton::Left, false, surface_point);
+    // assert the owner saw the release and the popup never routed the pair into its own tree (§5.2)
+    EXPECT_EQ(parent_listener.events, 2U);
+    EXPECT_EQ(parent_listener.last_event.kind, EventKind::PointerUp);
+    EXPECT_EQ(listener.events, 0U);
+    // act the secondary and the middle button reach the same owner, which a context menu opens with (§8.3)
+    native->deliver_pointer_button_for_test(PointerButton::Right, true, surface_point);
+    native->deliver_pointer_button_for_test(PointerButton::Right, false, surface_point);
+    native->deliver_pointer_button_for_test(PointerButton::Middle, true, surface_point);
+    native->deliver_pointer_button_for_test(PointerButton::Middle, false, surface_point);
+    // assert every pair arrived, and the last one carried the middle button (§8.3)
+    EXPECT_EQ(parent_listener.events, 6U);
+    EXPECT_EQ(parent_listener.last_event.button, PointerButton::Middle);
+    popup->close();
+    parent->close();
+}
+
+TEST(WaylandPlatform, AMarginPressAwayFromTheTriggerDismissesThePopup) {
+    // arrange a shown popup whose margin the press reaches away from the trigger (§5.2)
+    WindowOptions parent_options;
+    parent_options.title = "albor-wayland-margin-parent";
+    parent_options.size = Size{320.0f, 240.0f};
+    const std::unique_ptr<PlatformWindow> parent = PlatformWindow::create(parent_options);
+    ASSERT_NE(parent, nullptr);
+    parent->show();
+    WindowOptions popup_options;
+    popup_options.title = "albor-wayland-margin-popup";
+    popup_options.size = Size{120.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = parent->native_window_handle();
+    popup_options.anchor = Rect{.x = 20.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    TestWindowListener listener;
+    popup->set_listener(&listener);
+    auto* native = dynamic_cast<WaylandPlatformWindow*>(popup.get());
+    ASSERT_NE(native, nullptr);
+    popup->show();
+    // act a press lands in the margin above the card, which is no control at all (§5.2)
+    native->deliver_pointer_button_for_test(PointerButton::Left, true, Point{2.0f, 2.0f});
+    // assert the popup left the screen and its control was told once (§5.2)
+    EXPECT_FALSE(popup->visible());
+    EXPECT_EQ(listener.closed, 1U);
+    parent->close();
+}
+
+TEST(WaylandPlatform, APressOnTheCardStaysWithThePopup) {
+    // arrange a shown popup whose card owns the press, under a listener (§5.2)
+    WindowOptions parent_options;
+    parent_options.title = "albor-wayland-card-parent";
+    parent_options.size = Size{320.0f, 240.0f};
+    const std::unique_ptr<PlatformWindow> parent = PlatformWindow::create(parent_options);
+    ASSERT_NE(parent, nullptr);
+    parent->show();
+    TestWindowListener parent_listener;
+    parent->set_listener(&parent_listener);
+    WindowOptions popup_options;
+    popup_options.title = "albor-wayland-card-popup";
+    popup_options.size = Size{120.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = parent->native_window_handle();
+    popup_options.anchor = Rect{.x = 20.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    TestWindowListener listener;
+    popup->set_listener(&listener);
+    auto* native = dynamic_cast<WaylandPlatformWindow*>(popup.get());
+    ASSERT_NE(native, nullptr);
+    popup->show();
+    // act a press lands on the card, which is the popup's own content (§5.2)
+    native->deliver_pointer_button_for_test(PointerButton::Left, true, Point{POPUP_CONTENT_INSET + 5.0f, POPUP_CONTENT_INSET + 5.0f});
+    // assert the popup kept the press and stayed open, because the card is not the margin (§5.2)
+    EXPECT_EQ(listener.events, 1U);
+    EXPECT_EQ(listener.last_event.kind, EventKind::PointerDown);
+    EXPECT_TRUE(popup->visible());
+    EXPECT_EQ(parent_listener.events, 0U);
+    popup->close();
+    parent->close();
+}
+
+TEST(WaylandPlatform, ADismissedPopupReportsItsDismissalOnce) {
+    // arrange a shown popup under a listener, which the framework may dismiss without a press (§5.1)
+    WindowOptions parent_options;
+    parent_options.title = "albor-wayland-dismiss-parent";
+    parent_options.size = Size{320.0f, 240.0f};
+    const std::unique_ptr<PlatformWindow> parent = PlatformWindow::create(parent_options);
+    ASSERT_NE(parent, nullptr);
+    parent->show();
+    WindowOptions popup_options;
+    popup_options.title = "albor-wayland-dismiss-popup";
+    popup_options.size = Size{120.0f, 80.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.native_parent = parent->native_window_handle();
+    popup_options.anchor = Rect{.x = 20.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    TestWindowListener listener;
+    popup->set_listener(&listener);
+    popup->show();
+    // act the framework dismisses it, which is what an outside press asks the platform for (§5.2)
+    popup->dismiss_popup();
+    // assert the popup left the screen and its control was told once (§5.1)
+    EXPECT_FALSE(popup->visible());
+    EXPECT_EQ(listener.closed, 1U);
+    // act a second dismissal
+    popup->dismiss_popup();
+    // assert an already dismissed popup reports nothing twice, because the control already closed (§5.1)
+    EXPECT_EQ(listener.closed, 1U);
     parent->close();
 }
 

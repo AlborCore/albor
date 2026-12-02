@@ -112,6 +112,9 @@ namespace albor
         // report the card extent the compositor granted, which excludes the cast margin (§5.2)
         [[nodiscard]] Size popup_configure_size() const;
 
+        // deliver the pointer button a compositor would send, which a test drives the margin rule with (§5.2)
+        void deliver_pointer_button_for_test(PointerButton button, bool pressed, Point position);
+
         // report whether the window honours a fractional preferred scale, which a test asserts on (AD-27)
         [[nodiscard]] bool fractional_scale_active() const;
 

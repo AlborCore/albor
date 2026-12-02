@@ -141,7 +141,7 @@ namespace albor
             // a radius means a rounded card, which is the floating surface shape (§6.2)
             if (corner_radius() > 0.0f)
                 context.draw_rounded_rect(bounds(), corner_radius(), paint);
-            // without a radius the face is a hard rectangle, which is the unthemed fallback (§6.2)
+            // a theme may name no radius at all, which draws the hard rectangle an unthemed card would (§6.2)
             else
                 context.draw_rect(bounds(), paint);
         }

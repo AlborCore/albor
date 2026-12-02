@@ -8746,6 +8746,189 @@ TEST(ComboBoxChecks, TheNativePopupCardPaintsThePanelCastAndHairline) {
     set_window_popup_host(previous);
 }
 
+TEST(ComboBoxChecks, AHiddenNativePopupCardReportsNoDamage) {
+    // arrange a native popup card that was arranged and then hidden, which a dismissal leaves behind (§5.1)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    choice->open();
+    ASSERT_TRUE(host.builder);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+    ASSERT_NE(surface, nullptr);
+    Size surface_size{};
+    surface->measure(SizeConstraints::tight(host.size), surface_size);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, surface_size));
+    // act
+    surface->set_visible(false);
+    // assert a hidden card reports no damage, which the contract every node shares (§6.1)
+    EXPECT_TRUE(surface->visual_bounds().empty());
+    choice->close();
+    set_window_popup_host(previous);
+}
+
+TEST(ComboBoxChecks, AnUnarrangedNativePopupCardPaintsNothing) {
+    // arrange a native popup card with no arranged rectangle, which a surface that never measured has (§8.2)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    choice->open();
+    ASSERT_TRUE(host.builder);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+    ASSERT_NE(surface, nullptr);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{400.0f, 400.0f}, 1.0f));
+    // act the card is drawn with no area
+    surface->render(recorder);
+    // assert no plate and no cast is recorded, because there is no rectangle to paint (§6.2)
+    EXPECT_TRUE(recorder.scene()->commands().empty());
+    choice->close();
+    set_window_popup_host(previous);
+}
+
+TEST(ComboBoxChecks, AThemeWithoutARadiusDrawsAHardPopupCard) {
+    // arrange a theme that names no corner radius, which a square design language asks for (§6.2, §8.4)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    Theme square;
+    square.set_panel_radius(0.0f);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    combo->set_theme(&square);
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    choice->open();
+    ASSERT_TRUE(host.builder);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+    ASSERT_NE(surface, nullptr);
+    Size surface_size{};
+    surface->measure(SizeConstraints::tight(host.size), surface_size);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, surface_size));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{host.size.width + 40.0f, host.size.height + 40.0f}, 1.0f));
+    // act
+    surface->render(recorder);
+    // assert the card is the hard rectangle the theme asked for, not a rounded plate (§6.2)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_FALSE(scene->commands().empty());
+    EXPECT_EQ(scene->commands().front().kind(), DrawCommandKind::Rect);
+    choice->close();
+    set_window_popup_host(previous);
+}
+
+TEST(ComboBoxChecks, ATransparentPopupCardWithNoBorderDrawsNoPlate) {
+    // arrange two themes, where one paints no face at all and the other paints an opaque card (§6.2)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    Theme clear;
+    clear.set_panel_background(Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    clear.set_panel_border_width(0.0f);
+    Theme filled;
+    filled.set_panel_background(Color::rgb(0.2f, 0.3f, 0.4f));
+    filled.set_panel_border_width(1.0f);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    // the card is built once per theme, because the surface captured the theme it was built with (§5.1)
+    const auto paint_count = [&](const Theme& theme) {
+        choice->set_theme(&theme);
+        choice->open();
+        std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+        Size extent{};
+        surface->measure(SizeConstraints::tight(host.size), extent);
+        surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, extent));
+        SceneRecorder recorder(WindowMetrics::from_logical(Size{host.size.width + 40.0f, host.size.height + 40.0f}, 1.0f));
+        surface->render(recorder);
+        const std::size_t count = recorder.scene()->commands().size();
+        choice->close();
+        return count;
+    };
+    // act
+    const std::size_t without_face = paint_count(clear);
+    const std::size_t with_face = paint_count(filled);
+    // assert the card adds exactly one command when it has a face, so a clear card records none (§6.2)
+    EXPECT_EQ(with_face, without_face + 1U);
+    set_window_popup_host(previous);
+}
+
+TEST(ComboBoxChecks, AnUnthemedNativePopupCardDrawsItsFallbackPlate) {
+    // arrange a native popup card with no theme, which the unthemed fallback serves (§8.4)
+    RecordingPopupHost host;
+    PopupHost* previous = window_popup_host();
+    set_window_popup_host(&host);
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    UiNode root;
+    auto column = std::make_unique<ColumnLayout>();
+    auto combo = std::make_unique<ComboBox>(&engine, &text_engine);
+    ComboBox* choice = combo.get();
+    choice->set_items({"Alpha"});
+    column->add_child(std::move(combo));
+    root.add_child(std::move(column));
+    Size measured{};
+    root.measure(SizeConstraints::unconstrained(), measured);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    choice->open();
+    ASSERT_TRUE(host.builder);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text_engine);
+    ASSERT_NE(surface, nullptr);
+    Size surface_size{};
+    surface->measure(SizeConstraints::tight(host.size), surface_size);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, surface_size));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{host.size.width + 40.0f, host.size.height + 40.0f}, 1.0f));
+    // act
+    surface->render(recorder);
+    // assert the unthemed card casts nothing, because no design system named a cast (§6.2)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_FALSE(scene->commands().empty());
+    for (const DrawCommand& command : scene->commands())
+        EXPECT_NE(command.kind(), DrawCommandKind::Shadow);
+    // assert the unthemed card is drawn as the rounded plate its own fallback radius names (§6.2)
+    EXPECT_EQ(scene->commands().front().kind(), DrawCommandKind::RoundedRect);
+    choice->close();
+    set_window_popup_host(previous);
+}
+
 TEST(ComboBoxChecks, AThemeChangeRebuildsTheRetainedNativeSurface) {
     // arrange a combo box whose native popup was built under the default theme (§5.1)
     RecordingPopupHost host;
@@ -9946,6 +10129,40 @@ TEST(MenuChecks, TheCardReportsTheReachThePopupHasToReserve) {
     // act a suppressed cast reserves nothing, because the window server paints it (§5.2)
     menu.set_shadow_suppressed(true);
     EXPECT_FLOAT_EQ(menu.shadow_reach(), 0.0f);
+}
+
+TEST(ComponentChecks, ASuppressedCastPaintsNoGenericShadow) {
+    // arrange a control whose cast is the generic one, in a window that is shadowed (§5.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Label label(&engine, &text_engine, "Card");
+    label.set_drop_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    label.arrange(Rect::from_origin_size(Point{10.0f, 10.0f}, Size{80.0f, 40.0f}));
+    // act the same control is drawn twice, once with its own cast and once with the window server's (§5.2)
+    SceneRecorder with_cast(WindowMetrics::from_logical(Size{160.0f, 120.0f}, 1.0f));
+    label.render(with_cast);
+    label.set_shadow_suppressed(true);
+    SceneRecorder without_cast(WindowMetrics::from_logical(Size{160.0f, 120.0f}, 1.0f));
+    label.render(without_cast);
+    // assert the suppressed render records exactly one cast fewer, because the window server supplies it (§5.2)
+    EXPECT_EQ(without_cast.scene()->commands().size(), with_cast.scene()->commands().size() - 1U);
+}
+
+TEST(UiNodeChecks, AWindowServerShadowReachesTheOverlaysToo) {
+    // arrange a root that carries one floating overlay, which a popup root may hold (§8.1)
+    UiNode root;
+    auto overlay = std::make_unique<UiNode>();
+    UiNode* floating = overlay.get();
+    root.add_overlay(std::move(overlay));
+    // act the surface reports that its window server draws the cast (§5.2)
+    root.set_shadow_suppressed(true);
+    // assert the overlay inherits the rule, because it floats inside the same window (§5.2)
+    EXPECT_TRUE(floating->shadow_suppressed());
+    // act the overlay leaves the shadowed surface (§8.1)
+    std::unique_ptr<UiNode> released = root.remove_overlay(floating);
+    ASSERT_NE(released, nullptr);
+    // assert its own cast is restored, because no window server shadow stands behind it any more (§5.2)
+    EXPECT_FALSE(released->shadow_suppressed());
 }
 
 TEST(MenuChecks, AWindowServerShadowSuppressesTheCardCast) {
