@@ -21,7 +21,7 @@ namespace albor
         // build an item over the engines it reads, with an optional authored label (§8, §18.1)
         explicit MenuItem(BindingEngine* engine, TextEngine* text_engine, std::string label = {}, std::string explicit_id = {});
 
-        // measure the label and the accelerator text, which is the full row a menu puts down (§8.2)
+        // measure the label on one line and the accelerator text, which is the full row a menu puts down (§8.2, §9.1)
         void measure(const SizeConstraints& constraints, Size& out_size) override;
 
         // assign the bounds of the row, which the owning menu does after measuring (§8.2)

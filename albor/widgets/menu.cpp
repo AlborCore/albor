@@ -118,13 +118,10 @@ namespace albor
         const float left = std::min(m_padding, bounds.width);
         const float top = std::min(m_padding, bounds.height);
         const float right = std::min(m_padding, std::max(0.0f, bounds.width - left));
-        const float bottom = std::min(m_padding, std::max(0.0f, bounds.height - top));
         // the rows are placed top to bottom inside the inset frame (§8.2)
         float y = bounds.y + top;
         // the width is what both insets leave (§8.2)
         const float width = std::max(0.0f, bounds.width - left - right);
-        // the bottom inset bounds the stack, which keeps a row from painting past the menu (§8.2)
-        const float bottom_edge = bounds.y + bounds.height - bottom;
         // the first visible row takes the top edge, while a gap precedes every later one (§8.2)
         bool first = true;
         for (const auto& child : children()) {
@@ -134,8 +131,8 @@ namespace albor
             // a gap separates this row from the previous visible one (§8.2)
             if (!first)
                 y += m_spacing;
-            // the row keeps its measured height, because a menu does not stretch its rows (§8.2)
-            const float height = std::min(child->measured_size().height, std::max(0.0f, bottom_edge - y));
+            // the row keeps its measured height, because a menu never paints a row shorter than it measured (§8.2)
+            const float height = child->measured_size().height;
             // the row takes the full inner width, because a menu row is a full-width target (§8.2)
             arrange_if_changed(*child, Rect::from_origin_size(Point{.x = bounds.x + left, .y = y}, Size{.width = width, .height = height}));
             // the next row starts below this one (§8.2)

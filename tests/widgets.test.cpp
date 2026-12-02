@@ -1,3 +1,4 @@
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -144,6 +145,9 @@ namespace
         // whether the double reports itself as able to measure (§9.1)
         bool usable = true;
 
+        // whether the double wraps a run that misses the offered width, which the real engine does at a word (§9.1)
+        bool wraps = false;
+
         [[nodiscard]] TextLayout measure(std::string_view text, float max_width) const override {
             // the default size overload forwards to the explicit one, which is the whole implementation (§9.1)
             return measure(text, max_width, DEFAULT_FONT_SIZE);
@@ -171,12 +175,14 @@ namespace
             // every character becomes one glyph placed a fixed advance apart, which is what the double measures (§9.1)
             for (const char character : text)
                 line.glyphs.push_back(ShapedGlyph{.id = static_cast<std::uint32_t>(character), .position = Point{.x = static_cast<float>(line.glyphs.size()) * ADVANCE, .y = 0.0f}, .cluster = static_cast<std::uint32_t>(line.glyphs.size())});
-            // the advance counts characters, and the ceiling clamps the result the way a container expects (§8.2)
+            // the advance counts characters, which is the whole run on one line (§9.1)
             const float advanced = static_cast<float>(text.size()) * ADVANCE;
+            // a wrapping double reports the lines the offer produces, which is the height the real engine grows to (§9.1)
+            const float lines = wraps && max_width > 0.0f && advanced > max_width ? std::ceil(advanced / max_width) : 1.0f;
             // the line width is what a caret past the last glyph resolves against (§9.1)
             line.width = advanced;
             // the shaped run travels beside the extents, which is what a measurement hands over (§9.1)
-            return TextLayout{.run = ShapedRun::make({std::move(line)}, font_size), .size = Size{.width = max_width > 0.0f ? std::min(advanced, max_width) : advanced, .height = HEIGHT}, .ascent = HEIGHT * 0.8f, .descent = HEIGHT * 0.2f};
+            return TextLayout{.run = ShapedRun::make({std::move(line)}, font_size), .size = Size{.width = max_width > 0.0f ? std::min(advanced, max_width) : advanced, .height = HEIGHT * lines}, .ascent = HEIGHT * 0.8f, .descent = HEIGHT * 0.2f};
         }
 
         [[nodiscard]] bool ready() const override {
@@ -9802,6 +9808,118 @@ TEST(MenuChecks, AHiddenCommandRemovesItsRowFromTheMenuLayout) {
     EXPECT_FALSE(middle.visible());
     EXPECT_LT(after.height, before.height);
     EXPECT_TRUE(menu.visible());
+}
+
+TEST(MenuChecks, AFractionalCardWidthKeepsEveryMenuRowOnOneLine) {
+    // arrange a menu whose widest label outgrows the card by a fraction, which is the rounded popup case (§8.2, §9.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    text_engine.wraps = true;
+    CommandRegistry registry;
+    std::unique_ptr<Command> zoom = registry.declare("chart.zoom_extent", "Zoom Abscissa Extent");
+    std::unique_ptr<Command> reset = registry.declare("chart.reset_view", "Reset View");
+    std::unique_ptr<Command> window = registry.declare("chart.new_window", "New Window");
+    Menu menu(&engine, &text_engine);
+    MenuItem& zoom_row = menu.add_item(*zoom);
+    MenuItem& reset_row = menu.add_item(*reset);
+    MenuItem& window_row = menu.add_item(*window);
+    Size intrinsic{};
+    menu.measure(SizeConstraints::unconstrained(), intrinsic);
+    // act the popup card is measured and arranged a fraction below the width the menu asked for (§5.2, §8.2)
+    const Size card{.width = intrinsic.width - 0.23f, .height = intrinsic.height};
+    Size rounded{};
+    menu.measure(SizeConstraints::at_most(card), rounded);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, card));
+    // assert the widest row stays on one line instead of wrapping at the fractional loss (§9.1)
+    EXPECT_FLOAT_EQ(zoom_row.measured_size().height, 22.0f);
+    EXPECT_FLOAT_EQ(zoom_row.bounds().height, zoom_row.measured_size().height);
+    // assert every row keeps the height it measured, including the last one (§8.2)
+    EXPECT_FLOAT_EQ(reset_row.bounds().height, reset_row.measured_size().height);
+    EXPECT_FLOAT_EQ(window_row.bounds().height, window_row.measured_size().height);
+    // assert the stack still ends inside the card, because the unwrapped rows fit it (§8.2)
+    EXPECT_FLOAT_EQ(window_row.bounds().y + window_row.bounds().height, card.height - menu.padding());
+    EXPECT_FLOAT_EQ(rounded.height, intrinsic.height);
+}
+
+TEST(MenuChecks, ATightPopupMeasureKeepsEveryMenuRowOnOneLine) {
+    // arrange a menu measured unbounded, then measured at the card the popup root actually receives (§5.2, §8.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    text_engine.wraps = true;
+    CommandRegistry registry;
+    std::unique_ptr<Command> zoom = registry.declare("chart.zoom_extent", "Zoom Abscissa Extent");
+    std::unique_ptr<Command> reset = registry.declare("chart.reset_view", "Reset View");
+    Menu menu(&engine, &text_engine);
+    MenuItem& zoom_row = menu.add_item(*zoom);
+    menu.add_item(*reset);
+    Size intrinsic{};
+    menu.measure(SizeConstraints::unconstrained(), intrinsic);
+    // act the popup root is measured tight at the rounded card, which is the stage path (§8.2)
+    const Size card{.width = intrinsic.width - 0.23f, .height = intrinsic.height};
+    Size tight{};
+    menu.measure(SizeConstraints::tight(card), tight);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, card));
+    // assert the widest row stays on one line under the tight popup measure (§9.1)
+    EXPECT_FLOAT_EQ(zoom_row.measured_size().height, 22.0f);
+    EXPECT_FLOAT_EQ(zoom_row.bounds().height, 22.0f);
+    // assert the tight card is honoured while the row keeps its own height (§8.2)
+    EXPECT_FLOAT_EQ(tight.width, card.width);
+    EXPECT_FLOAT_EQ(tight.height, card.height);
+}
+
+TEST(MenuChecks, AMenuWidensToTheWidestRowAndItsAccelerator) {
+    // arrange a menu whose widest label also carries an accelerator, which is the widest row a menu draws (§8.2, §18.5)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    CommandRegistry registry;
+    std::unique_ptr<Command> zoom = registry.declare("chart.zoom_extent", "Zoom Abscissa Extent");
+    std::unique_ptr<Command> reset = registry.declare("chart.reset_view", "Reset View");
+    const Shortcut shortcut{.key = Key::S, .modifiers = Modifiers{.command = true}};
+    ASSERT_TRUE(registry.bind_shortcut(shortcut, "chart.zoom_extent"));
+    Menu menu(&engine, &text_engine);
+    MenuItem& zoom_row = menu.add_item(*zoom, &registry.shortcuts(), shortcut);
+    menu.add_item(*reset);
+    // act the row measures without a ceiling, which is what the consumer's popup sizing pass does (§8.2)
+    Size intrinsic{};
+    menu.measure(SizeConstraints::unconstrained(), intrinsic);
+    // assert the menu widens to the label, the gap, the accelerator and both paddings (§8.2, §18.5)
+    EXPECT_FLOAT_EQ(intrinsic.width, 200.0f + 24.0f + 50.0f + 24.0f + 8.0f);
+    EXPECT_FLOAT_EQ(zoom_row.measured_size().width, 298.0f);
+    // act the rows are measured tight at a card a fraction below the width the menu asked for (§5.2)
+    const Size card{.width = intrinsic.width - 0.23f, .height = intrinsic.height};
+    Size tight{};
+    menu.measure(SizeConstraints::tight(card), tight);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, card));
+    // assert the narrowed card does not change the height the accelerated row measured (§8.2)
+    EXPECT_FLOAT_EQ(zoom_row.bounds().height, zoom_row.measured_size().height);
+    // assert the accelerator the row presents is still the one the table spelled (§18.5)
+    EXPECT_EQ(zoom_row.shortcut_text(), "Cmd+S");
+}
+
+TEST(MenuChecks, AMenuKeepsEveryRowHeightWhenTheCardIsShorter) {
+    // arrange a three row menu measured without a ceiling, which is what the popup builder does (§8.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    CommandRegistry registry;
+    std::unique_ptr<Command> first = registry.declare("edit.copy", "Copy");
+    std::unique_ptr<Command> second = registry.declare("edit.paste", "Paste");
+    std::unique_ptr<Command> third = registry.declare("edit.cut", "Cut");
+    Menu menu(&engine, &text_engine);
+    MenuItem& copy = menu.add_item(*first);
+    MenuItem& paste = menu.add_item(*second);
+    MenuItem& cut = menu.add_item(*third);
+    Size intrinsic{};
+    menu.measure(SizeConstraints::unconstrained(), intrinsic);
+    // act the card is arranged shorter than the rows it measured, so the stack cannot fit its bottom inset (§5.2, §8.2)
+    const Rect card = Rect::from_origin_size(Point{0.0f, 0.0f}, Size{.width = intrinsic.width, .height = intrinsic.height - menu.padding() - 1.0f});
+    menu.arrange(card);
+    // assert every row keeps its measured height rather than being sliced to the card (§8.2)
+    EXPECT_FLOAT_EQ(copy.bounds().height, copy.measured_size().height);
+    EXPECT_FLOAT_EQ(paste.bounds().height, paste.measured_size().height);
+    EXPECT_FLOAT_EQ(cut.bounds().height, cut.measured_size().height);
+    // assert the last row still paints its whole label, so its bottom sits past the shortened card (§8.2)
+    EXPECT_FLOAT_EQ(cut.bounds().height, 22.0f);
+    EXPECT_GT(cut.bounds().y + cut.bounds().height, card.y + card.height);
 }
 
 TEST(MenuChecks, ADisabledRowStaysInPlaceAndLeavesFocusTraversal) {
