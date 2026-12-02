@@ -208,6 +208,12 @@ namespace albor
         // the logical size the window asked for, which the compositor may adjust (§5.1)
         Size requested_size;
 
+        // whether the frame is fixed, which pins the extent and drops resize and maximize (§5.1)
+        bool fixed_frame = false;
+
+        // the content extent the fixed frame pins, which a test asserts on (§5.1)
+        Size fixed_content_size{};
+
         // the app id the adapter applied to the toplevel, which the compositor matches a desktop entry by (§5.3)
         std::string application_id;
 
@@ -1171,6 +1177,25 @@ namespace albor
             // the new position is applied by the compositor, which the next configure reports (§5.1)
         }
 
+        // pin a fixed toplevel to the content extent the framework requested, which leaves no resize or maximize (§5.1)
+        void apply_fixed_extent(WaylandWindowState* state, Size size) {
+            // the protocol sizes a toplevel in surface local units, which the logical extent is (§5.1)
+            const int width = std::max(1, static_cast<int>(std::lround(size.width)));
+            const int height = std::max(1, static_cast<int>(std::lround(size.height)));
+            // the pinned extent is recorded, which the test seam reports (§5.1)
+            state->fixed_content_size = Size{static_cast<float>(width), static_cast<float>(height)};
+#ifdef ALBOR_WAYLAND_LIBDECOR
+            // libdecor owns the toplevel limits, because it pins the frame it draws itself (§5.1)
+            if (state->frame != nullptr)
+                return;
+#endif
+            // a role without a toplevel has no xdg size limit to write (§5.1)
+            if (state->toplevel == nullptr)
+                return;
+            xdg_toplevel_set_min_size(state->toplevel, width, height);
+            xdg_toplevel_set_max_size(state->toplevel, width, height);
+        }
+
 #ifdef ALBOR_WAYLAND_LIBDECOR
         // the content size libdecor proposed, which the frame commit applies (§5.3)
         void on_frame_configure(libdecor_frame* frame, libdecor_configuration* configuration, void* data) {
@@ -1241,6 +1266,9 @@ namespace albor
                 if (parent != nullptr && parent->frame != nullptr)
                     libdecor_frame_set_parent(state->frame, parent->frame);
             }
+            // a fixed frame carries no resize, fullscreen or minimize action, which libdecor would otherwise grant (§5.1)
+            if (state->fixed_frame)
+                libdecor_frame_unset_capabilities(state->frame, static_cast<libdecor_capabilities>(LIBDECOR_ACTION_RESIZE | LIBDECOR_ACTION_FULLSCREEN | LIBDECOR_ACTION_MINIMIZE));
             return true;
         }
 #endif
@@ -2035,6 +2063,9 @@ namespace albor
         // the icon travels with the window, which the resolved options already inherited (§5.1)
         state->icon = options.icon;
         state->popup_role = options.role == WindowRole::Popup;
+        // a fixed frame pins its extent, which the toplevel or the client-side frame applies (§5.1)
+        state->fixed_frame = !state->popup_role && !options.resizable;
+        state->fixed_content_size = state->fixed_frame ? options.size : Size{};
         // the desktop's scheme is what the window mirrors, which a host without a portal leaves at the default (§8.4)
         state->portal = PortalClient::shared();
         // the window follows the scheme, which a change reports to its listener on the ui thread (§8.4)
@@ -2148,6 +2179,9 @@ namespace albor
                     if (xdg_toplevel* parent_toplevel = parent != nullptr ? role_toplevel(parent) : nullptr)
                         xdg_toplevel_set_parent(state->toplevel, parent_toplevel);
                 }
+                // a fixed frame pins its content extent, which leaves the user no resize or maximize (§5.1)
+                if (state->fixed_frame)
+                    apply_fixed_extent(state.get(), state->requested_size);
                 // the decorations are negotiated where the manager exists, and a popup rides none (§5.1, §5.3)
                 if (connection->decorations() != nullptr) {
                     // the decoration object is created for the toplevel, which carries the mode
@@ -2410,6 +2444,9 @@ namespace albor
             return;
         // the request is recorded, which the map and the next buffer build use (§5.1)
         m_state->requested_size = size;
+        // a fixed frame pins the new extent, which keeps a programmatic resize allowed (§5.1)
+        if (m_state->fixed_frame)
+            apply_fixed_extent(m_state.get(), size);
         // a resized popup reports the card it now carries, before the commit that presents it (§5.2)
         apply_popup_window_geometry(m_state.get());
         // the metrics before the request are kept, which tells a compositor configure from a silent one (§5.3)
@@ -2589,6 +2626,31 @@ namespace albor
     WaylandDecorationMode WaylandPlatformWindow::decoration_mode() const {
         // the strategy and the compositor's mode answer decide the chrome, which a test reads (§5.3)
         return m_state->decoration_mode;
+    }
+
+    Size WaylandPlatformWindow::fixed_content_size() const {
+        // a fixed frame reports the extent it pinned, while a resizable one pins nothing (§5.1)
+        return m_state->fixed_content_size;
+    }
+
+    bool WaylandPlatformWindow::frame_resizable() const {
+#ifdef ALBOR_WAYLAND_LIBDECOR
+        // the client-side frame answers the capabilities libdecor carries (§5.1)
+        if (m_state->frame != nullptr)
+            return libdecor_frame_has_capability(m_state->frame, LIBDECOR_ACTION_RESIZE);
+#endif
+        // a window without a client-side frame offers no frame action of its own (§5.1)
+        return false;
+    }
+
+    bool WaylandPlatformWindow::frame_minimizable() const {
+#ifdef ALBOR_WAYLAND_LIBDECOR
+        // the client-side frame answers the capabilities libdecor carries (§5.1)
+        if (m_state->frame != nullptr)
+            return libdecor_frame_has_capability(m_state->frame, LIBDECOR_ACTION_MINIMIZE);
+#endif
+        // a window without a client-side frame offers no frame action of its own (§5.1)
+        return false;
     }
 
     bool WaylandPlatformWindow::fractional_scale_active() const {

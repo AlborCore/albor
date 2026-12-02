@@ -288,7 +288,8 @@ kill "$xvfb_pid"
 ```
 
 The suite covers the two adapters together: window creation, show/hide/resize, metrics,
-a parented popup, xkb key and modifier mapping, frame pacing, the clipboard surface, the
+the fixed-frame size hints and the client-side decoration capabilities, a parented popup,
+xkb key and modifier mapping, frame pacing, the clipboard surface, the
 decoration strategy and client-side frame tests (native first, libdecor fallback, and a popup
 under a decorated parent), the fractional scale mapping and its integer fallback, a real
 Blend2D frame presented through `wl_shm`, including a present from a render thread while the

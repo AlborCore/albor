@@ -1145,3 +1145,195 @@ TEST(X11Platform, AWindowWithAMalformedIconWritesNoProperty) {
     std::free(icon_atom);
     std::free(icon_reply);
 }
+
+TEST(X11Platform, AFixedDialogPinsItsExtentAndDropsFrameActions) {
+    // arrange a display, which the x11 runner provides and a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.resizable = false;
+    options.title = "albor-x11-fixed-dialog";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    const std::uint32_t width = static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.width));
+    const std::uint32_t height = static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.height));
+    // the fixed extent is the icccm size hints property
+    const xcb_intern_atom_cookie_t hints_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("WM_NORMAL_HINTS")), "WM_NORMAL_HINTS");
+    xcb_intern_atom_reply_t* hints_atom = xcb_intern_atom_reply(connection, hints_atom_cookie, nullptr);
+    ASSERT_NE(hints_atom, nullptr);
+    const xcb_get_property_cookie_t hints_cookie = xcb_get_property(connection, 0, native->state->window, hints_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 18);
+    std::free(hints_atom);
+    xcb_get_property_reply_t* hints = xcb_get_property_reply(connection, hints_cookie, nullptr);
+    ASSERT_NE(hints, nullptr);
+    ASSERT_EQ(hints->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(hints), 18 * 4);
+    const auto* hint_values = static_cast<const std::uint32_t*>(xcb_get_property_value(hints));
+    constexpr std::uint32_t PMIN_SIZE = 1u << 4;
+    constexpr std::uint32_t PMAX_SIZE = 1u << 5;
+    constexpr std::uint32_t PBASE_SIZE = 1u << 8;
+    EXPECT_NE(hint_values[0] & (PMIN_SIZE | PMAX_SIZE | PBASE_SIZE), 0u);
+    EXPECT_EQ(hint_values[5], width);
+    EXPECT_EQ(hint_values[6], height);
+    EXPECT_EQ(hint_values[7], width);
+    EXPECT_EQ(hint_values[8], height);
+    EXPECT_EQ(hint_values[15], width);
+    EXPECT_EQ(hint_values[16], height);
+    std::free(hints);
+    // the motif functions drop resize, minimize and maximize, while move and close stay
+    const xcb_intern_atom_cookie_t motif_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_MOTIF_WM_HINTS")), "_MOTIF_WM_HINTS");
+    xcb_intern_atom_reply_t* motif_atom = xcb_intern_atom_reply(connection, motif_atom_cookie, nullptr);
+    ASSERT_NE(motif_atom, nullptr);
+    const xcb_get_property_cookie_t motif_cookie = xcb_get_property(connection, 0, native->state->window, motif_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 5);
+    std::free(motif_atom);
+    xcb_get_property_reply_t* motif = xcb_get_property_reply(connection, motif_cookie, nullptr);
+    ASSERT_NE(motif, nullptr);
+    ASSERT_EQ(motif->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(motif), 5 * 4);
+    const auto* motif_values = static_cast<const std::uint32_t*>(xcb_get_property_value(motif));
+    constexpr std::uint32_t MWM_HINTS_FUNCTIONS = 1u << 0;
+    constexpr std::uint32_t MWM_FUNC_RESIZE = 1u << 1;
+    constexpr std::uint32_t MWM_FUNC_MOVE = 1u << 2;
+    constexpr std::uint32_t MWM_FUNC_MINIMIZE = 1u << 3;
+    constexpr std::uint32_t MWM_FUNC_MAXIMIZE = 1u << 4;
+    constexpr std::uint32_t MWM_FUNC_CLOSE = 1u << 5;
+    EXPECT_NE(motif_values[0] & MWM_HINTS_FUNCTIONS, 0u);
+    EXPECT_EQ(motif_values[1] & (MWM_FUNC_RESIZE | MWM_FUNC_MINIMIZE | MWM_FUNC_MAXIMIZE), 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MOVE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_CLOSE, 0u);
+    std::free(motif);
+    // the window names the dialog type, which the manager draws dialog chrome for
+    const xcb_intern_atom_cookie_t type_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_NET_WM_WINDOW_TYPE")), "_NET_WM_WINDOW_TYPE");
+    xcb_intern_atom_reply_t* type_atom = xcb_intern_atom_reply(connection, type_atom_cookie, nullptr);
+    ASSERT_NE(type_atom, nullptr);
+    const xcb_intern_atom_cookie_t dialog_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_NET_WM_WINDOW_TYPE_DIALOG")), "_NET_WM_WINDOW_TYPE_DIALOG");
+    xcb_intern_atom_reply_t* dialog_atom = xcb_intern_atom_reply(connection, dialog_atom_cookie, nullptr);
+    ASSERT_NE(dialog_atom, nullptr);
+    const xcb_get_property_cookie_t type_cookie = xcb_get_property(connection, 0, native->state->window, type_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 1);
+    xcb_get_property_reply_t* type = xcb_get_property_reply(connection, type_cookie, nullptr);
+    ASSERT_NE(type, nullptr);
+    ASSERT_EQ(type->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(type), 4);
+    const auto* type_values = static_cast<const xcb_atom_t*>(xcb_get_property_value(type));
+    EXPECT_EQ(type_values[0], dialog_atom->atom);
+    std::free(type_atom);
+    std::free(dialog_atom);
+    std::free(type);
+    window->close();
+}
+
+TEST(X11Platform, AResizableDialogNamesTheDialogTypeWithoutFixedHints) {
+    // arrange a resizable dialog, whose chrome the window manager keeps (§5.1)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.title = "albor-x11-resizable-dialog";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    // the size hints and motif functions are absent, because a resizable frame keeps the manager default
+    const xcb_intern_atom_cookie_t hints_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("WM_NORMAL_HINTS")), "WM_NORMAL_HINTS");
+    xcb_intern_atom_reply_t* hints_atom = xcb_intern_atom_reply(connection, hints_atom_cookie, nullptr);
+    ASSERT_NE(hints_atom, nullptr);
+    const xcb_get_property_cookie_t hints_cookie = xcb_get_property(connection, 0, native->state->window, hints_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 18);
+    xcb_get_property_reply_t* hints = xcb_get_property_reply(connection, hints_cookie, nullptr);
+    ASSERT_NE(hints, nullptr);
+    EXPECT_EQ(hints->type, XCB_ATOM_NONE);
+    std::free(hints_atom);
+    std::free(hints);
+    const xcb_intern_atom_cookie_t motif_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_MOTIF_WM_HINTS")), "_MOTIF_WM_HINTS");
+    xcb_intern_atom_reply_t* motif_atom = xcb_intern_atom_reply(connection, motif_atom_cookie, nullptr);
+    ASSERT_NE(motif_atom, nullptr);
+    const xcb_get_property_cookie_t motif_cookie = xcb_get_property(connection, 0, native->state->window, motif_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 5);
+    xcb_get_property_reply_t* motif = xcb_get_property_reply(connection, motif_cookie, nullptr);
+    ASSERT_NE(motif, nullptr);
+    EXPECT_EQ(motif->type, XCB_ATOM_NONE);
+    std::free(motif_atom);
+    std::free(motif);
+    // the dialog type is present, because the role is the dialog role
+    const xcb_intern_atom_cookie_t type_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_NET_WM_WINDOW_TYPE")), "_NET_WM_WINDOW_TYPE");
+    xcb_intern_atom_reply_t* type_atom = xcb_intern_atom_reply(connection, type_atom_cookie, nullptr);
+    ASSERT_NE(type_atom, nullptr);
+    const xcb_intern_atom_cookie_t dialog_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_NET_WM_WINDOW_TYPE_DIALOG")), "_NET_WM_WINDOW_TYPE_DIALOG");
+    xcb_intern_atom_reply_t* dialog_atom = xcb_intern_atom_reply(connection, dialog_atom_cookie, nullptr);
+    ASSERT_NE(dialog_atom, nullptr);
+    const xcb_get_property_cookie_t type_cookie = xcb_get_property(connection, 0, native->state->window, type_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 1);
+    xcb_get_property_reply_t* type = xcb_get_property_reply(connection, type_cookie, nullptr);
+    ASSERT_NE(type, nullptr);
+    ASSERT_EQ(type->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(type), 4);
+    const auto* type_values = static_cast<const xcb_atom_t*>(xcb_get_property_value(type));
+    EXPECT_EQ(type_values[0], dialog_atom->atom);
+    std::free(type_atom);
+    std::free(dialog_atom);
+    std::free(type);
+    window->close();
+}
+
+TEST(X11Platform, AProgrammaticResizeUpdatesTheFixedExtentHints) {
+    // arrange a fixed normal window, which keeps its size hints after a programmatic resize (§5.1)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.resizable = false;
+    options.title = "albor-x11-fixed-normal";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    const xcb_intern_atom_cookie_t hints_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("WM_NORMAL_HINTS")), "WM_NORMAL_HINTS");
+    xcb_intern_atom_reply_t* hints_atom = xcb_intern_atom_reply(connection, hints_atom_cookie, nullptr);
+    ASSERT_NE(hints_atom, nullptr);
+    const xcb_get_property_cookie_t before_cookie = xcb_get_property(connection, 0, native->state->window, hints_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 18);
+    xcb_get_property_reply_t* before = xcb_get_property_reply(connection, before_cookie, nullptr);
+    ASSERT_NE(before, nullptr);
+    ASSERT_EQ(xcb_get_property_value_length(before), 18 * 4);
+    const auto* before_values = static_cast<const std::uint32_t*>(xcb_get_property_value(before));
+    EXPECT_EQ(before_values[5], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.width)));
+    EXPECT_EQ(before_values[6], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.height)));
+    std::free(before);
+    // act
+    window->set_size(Size{300.0f, 180.0f});
+    // assert
+    const xcb_get_property_cookie_t after_cookie = xcb_get_property(connection, 0, native->state->window, hints_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 18);
+    xcb_get_property_reply_t* after = xcb_get_property_reply(connection, after_cookie, nullptr);
+    ASSERT_NE(after, nullptr);
+    ASSERT_EQ(xcb_get_property_value_length(after), 18 * 4);
+    const auto* after_values = static_cast<const std::uint32_t*>(xcb_get_property_value(after));
+    EXPECT_EQ(after_values[5], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.width)));
+    EXPECT_EQ(after_values[6], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.height)));
+    EXPECT_EQ(after_values[7], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.width)));
+    EXPECT_EQ(after_values[8], static_cast<std::uint32_t>(std::round(window->metrics().pixel_size.height)));
+    std::free(after);
+    // the normal role names no dialog type
+    const xcb_intern_atom_cookie_t type_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_NET_WM_WINDOW_TYPE")), "_NET_WM_WINDOW_TYPE");
+    xcb_intern_atom_reply_t* type_atom = xcb_intern_atom_reply(connection, type_atom_cookie, nullptr);
+    ASSERT_NE(type_atom, nullptr);
+    const xcb_get_property_cookie_t type_cookie = xcb_get_property(connection, 0, native->state->window, type_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 1);
+    xcb_get_property_reply_t* type = xcb_get_property_reply(connection, type_cookie, nullptr);
+    ASSERT_NE(type, nullptr);
+    EXPECT_EQ(type->type, XCB_ATOM_NONE);
+    std::free(hints_atom);
+    std::free(type_atom);
+    std::free(type);
+    window->close();
+}

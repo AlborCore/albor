@@ -950,6 +950,80 @@ TEST(WaylandPlatform, SelectsADecorationForAWindow) {
     window->close();
 }
 
+TEST(WaylandPlatform, AFixedWindowPinsItsContentExtent) {
+    // arrange a fixed window on the compositor the suite runs against (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-fixed";
+    options.size = Size{240.0f, 160.0f};
+    options.resizable = false;
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    // the libdecor path pins through the frame, which a server-side compositor does not exercise (§5.3)
+    if (window->uses_client_side_frame())
+        GTEST_SKIP() << "the compositor uses client-side decorations, so the xdg size hints are not applied";
+    EXPECT_FLOAT_EQ(window->fixed_content_size().width, 240.0f);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().height, 160.0f);
+    // act
+    window->set_size(Size{300.0f, 200.0f});
+    // assert the pinned extent follows, which keeps a programmatic resize allowed (§5.1)
+    EXPECT_FLOAT_EQ(window->fixed_content_size().width, 300.0f);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().height, 200.0f);
+    window->close();
+}
+
+TEST(WaylandPlatform, AResizableWindowPinsNoContentExtent) {
+    // arrange a resizable window, which leaves the extent to the user and the compositor (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-resizable";
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().width, 0.0f);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().height, 0.0f);
+    window->close();
+}
+
+TEST(WaylandPlatform, AFixedClientSideFrameDropsResizeAndMinimize) {
+    // arrange a fixed dialog whose chrome the compositor leaves to libdecor (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-fixed-frame";
+    options.role = WindowRole::Dialog;
+    options.size = Size{240.0f, 160.0f};
+    options.resizable = false;
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    // the server-side compositor draws the chrome, which the protocol does not let the client restrict (§5.3)
+    if (!window->uses_client_side_frame())
+        GTEST_SKIP() << "the compositor draws server-side decorations, so the libdecor capabilities are not exercised";
+    EXPECT_FALSE(window->frame_resizable());
+    EXPECT_FALSE(window->frame_minimizable());
+    window->close();
+}
+
+TEST(WaylandPlatform, AResizableClientSideDialogKeepsResizeAndMinimize) {
+    // arrange a resizable dialog whose chrome the compositor leaves to libdecor (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-resizable-frame";
+    options.role = WindowRole::Dialog;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    // the server-side compositor draws the chrome, which the protocol does not let the client restrict (§5.3)
+    if (!window->uses_client_side_frame())
+        GTEST_SKIP() << "the compositor draws server-side decorations, so the libdecor capabilities are not exercised";
+    EXPECT_TRUE(window->frame_resizable());
+    EXPECT_TRUE(window->frame_minimizable());
+    window->close();
+}
+
 TEST(WaylandPlatform, CreatesAPopupUnderAClientSideDecoratedWindow) {
     // arrange a parent window whose decoration the compositor answers (§5.3)
     WindowOptions parent_options;

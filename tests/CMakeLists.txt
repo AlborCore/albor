@@ -179,6 +179,8 @@ endif()
 if(WIN32)
     target_sources(albor-tests PRIVATE "./conditional/platform_window_popup.test.win32.c++")
     target_link_libraries(albor-tests PRIVATE albor-platform-windows)
+    # the dialog suite asserts the native style a fixed frame omits, which the win32 half of §5.1 needs (§5.1, AD-16)
+    target_sources(albor-tests PRIVATE "./conditional/platform_window_dialog.test.win32.c++")
     # the icon suite drives the per window WM_SETICON images and the process identity, which a double cannot prove (§5.1, §5.3)
     target_sources(albor-tests PRIVATE "./conditional/platform_window_icon.test.win32.c++")
     # the input suite drives the win32 window adapter's pointer path, because the move and the leave message are

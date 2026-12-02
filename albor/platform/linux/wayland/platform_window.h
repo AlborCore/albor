@@ -108,6 +108,15 @@ namespace albor
         // report the decoration the window ended up with, which a test asserts on (§5.3)
         [[nodiscard]] WaylandDecorationMode decoration_mode() const;
 
+        // report the content extent a fixed window pins as its minimum and maximum, which zero leaves free (§5.1)
+        [[nodiscard]] Size fixed_content_size() const;
+
+        // report whether the client-side frame offers the resize action, which a test asserts on (§5.1)
+        [[nodiscard]] bool frame_resizable() const;
+
+        // report whether the client-side frame offers the minimize action, which a test asserts on (§5.1)
+        [[nodiscard]] bool frame_minimizable() const;
+
         // report the origin the compositor granted the popup, which a test compares with its trigger (§5.2)
         [[nodiscard]] Point popup_configure_origin() const;
 

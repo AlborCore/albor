@@ -1061,11 +1061,14 @@ namespace albor
                 return WS_OVERLAPPED | WS_POPUP;
             // every albor window is titled and closable, which is what the documented role mask asks for (§5.3)
             DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
-            // a window the user may resize adds the thick frame and the maximize box (§5.1)
+            // a window the user may resize adds the thick frame, which is the sizing border (§5.1)
             if (options.resizable)
-                style |= WS_THICKFRAME | WS_MAXIMIZEBOX;
-            // a dialog is a secondary window, which win32 marks as minimizable for the same reason appkit does (§5.1)
-            if (options.role == WindowRole::Dialog)
+                style |= WS_THICKFRAME;
+            // the maximize box follows the derived policy, which a fixed frame does not offer (§5.1)
+            if (options.allows_maximize())
+                style |= WS_MAXIMIZEBOX;
+            // only a resizable dialog carries the minimize box, which a fixed frame omits (§5.1)
+            if (options.allows_minimize())
                 style |= WS_MINIMIZEBOX;
             return style;
         }
