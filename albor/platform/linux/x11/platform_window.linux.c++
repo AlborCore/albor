@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -104,6 +105,9 @@ namespace albor::x11
         // whether the window is a transient popup, which the window manager never manages (§5.1)
         bool popup = false;
 
+        // whether the display can present a popup with per-pixel alpha (§5.2)
+        bool popup_alpha = false;
+
         // the owner a popup is anchored to, which the window manager uses for stacking (§5.1)
         xcb_window_t parent = 0;
 
@@ -161,10 +165,10 @@ namespace albor::x11
             return found == window_registry().end() ? nullptr : found->second.lock();
         }
 
-        // intern one atom, which reports none when the display refuses
-        [[nodiscard]] xcb_atom_t intern_atom(xcb_connection_t* connection, const char* name) {
+        // intern one atom, which reports none when the display refuses or the atom does not exist
+        [[nodiscard]] xcb_atom_t intern_atom(xcb_connection_t* connection, const char* name, bool only_if_exists = false) {
             // the request is sent first, because the reply is what carries the atom
-            const xcb_intern_atom_cookie_t cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen(name)), name);
+            const xcb_intern_atom_cookie_t cookie = xcb_intern_atom(connection, only_if_exists ? 1 : 0, static_cast<std::uint16_t>(std::strlen(name)), name);
             xcb_intern_atom_reply_t* reply = xcb_intern_atom_reply(connection, cookie, nullptr);
             // a refused intern leaves no atom, which the caller treats as unsupported
             if (reply == nullptr)
@@ -172,6 +176,45 @@ namespace albor::x11
             const xcb_atom_t atom = reply->atom;
             std::free(reply);
             return atom;
+        }
+
+        // the 32-bit true colour visual a popup presents alpha through, or none when the screen has no such depth (§5.2)
+        [[nodiscard]] xcb_visualid_t find_argb_visual(const xcb_screen_t* screen) {
+            // the screen lists its depths, and only a 32-bit true colour visual carries an alpha channel (§5.2)
+            xcb_depth_iterator_t depths = xcb_screen_allowed_depths_iterator(screen);
+            for (; depths.rem != 0; xcb_depth_next(&depths)) {
+                // another depth cannot carry an argb pixel, so its visuals are skipped (§5.2)
+                if (depths.data->depth != 32)
+                    continue;
+                // the visuals inside the depth are walked, because a screen may declare several (§5.2)
+                xcb_visualtype_iterator_t visuals = xcb_depth_visuals_iterator(depths.data);
+                for (; visuals.rem != 0; xcb_visualtype_next(&visuals)) {
+                    // the 8:8:8 masks leave the top byte for alpha, which the compositor blends (§5.2)
+                    if (visuals.data->_class == XCB_VISUAL_CLASS_TRUE_COLOR && visuals.data->red_mask == 0xFF0000u && visuals.data->green_mask == 0xFF00u && visuals.data->blue_mask == 0xFFu)
+                        return visuals.data->visual_id;
+                }
+            }
+            // a screen without a 32-bit true colour visual cannot present a transparent popup (§5.2)
+            return XCB_NONE;
+        }
+
+        // report whether a compositing manager owns the screen's selection, which an argb popup needs (§5.2)
+        [[nodiscard]] bool compositor_present(xcb_connection_t* connection, int screen_number) {
+            // the selection name is the one every compositing manager acquires (§5.2)
+            char name[64];
+            std::snprintf(name, sizeof name, "_NET_WM_CM_S%d", screen_number);
+            // the atom is read only when it exists, because a session without a compositor need not have created it (§5.2)
+            const xcb_atom_t atom = intern_atom(connection, name, true);
+            // a display that refuses the atom has no compositor selection to read (§5.2)
+            if (atom == XCB_ATOM_NONE)
+                return false;
+            // the owner is read from the server, because only the compositor acquires it (§5.2)
+            const xcb_get_selection_owner_cookie_t cookie = xcb_get_selection_owner(connection, atom);
+            xcb_get_selection_owner_reply_t* reply = xcb_get_selection_owner_reply(connection, cookie, nullptr);
+            // an owner other than none is the compositing manager that will blend the popup (§5.2)
+            const bool present = reply != nullptr && reply->owner != XCB_NONE;
+            std::free(reply);
+            return present;
         }
 
         // write the utf8 title the window manager and its switcher read
@@ -323,6 +366,8 @@ namespace albor::x11
             // the server reports device pixels, which the logical extent divides the resolved scale out of (AD-27)
             const float scale = state->scale_factor > 0.0f ? state->scale_factor : 1.0f;
             state->metrics = WindowMetrics::from_logical(Size{static_cast<float>(width) / scale, static_cast<float>(height) / scale}, scale);
+            // a popup keeps the alpha grant its 32-bit visual carries, which a configure must not wipe (§5.2)
+            state->metrics.translucent = state->popup && state->popup_alpha;
             if (state->listener != nullptr)
                 state->listener->on_platform_resize(state->metrics);
         }
@@ -693,16 +738,53 @@ namespace albor::x11
         state->anchor = options.anchor;
         // the cast inset is what places the card and tells an outside press from a content one (§5.2, §6.2)
         state->content_inset = options.content_inset;
+        // a popup needs a compositor and a 32-bit visual to present alpha, which the owner reports (§5.2)
+        const xcb_visualid_t alpha_visual = find_argb_visual(connection->screen());
+        state->popup_alpha = alpha_visual != XCB_NONE && compositor_present(connection->connection(), connection->screen_number());
         state->window = xcb_generate_id(connection->connection());
         const std::uint32_t event_mask = XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_STRUCTURE_NOTIFY | XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE | XCB_EVENT_MASK_POINTER_MOTION | XCB_EVENT_MASK_ENTER_WINDOW | XCB_EVENT_MASK_LEAVE_WINDOW | XCB_EVENT_MASK_FOCUS_CHANGE | XCB_EVENT_MASK_PROPERTY_CHANGE;
-        // a popup is override redirect, which keeps every window manager from decorating or placing it (§5.1)
-        const std::uint32_t override_redirect = state->popup ? static_cast<std::uint32_t>(XCB_CW_OVERRIDE_REDIRECT) : 0u;
-        const std::uint32_t attribute_mask = static_cast<std::uint32_t>(XCB_CW_BACK_PIXEL) | static_cast<std::uint32_t>(XCB_CW_EVENT_MASK) | override_redirect;
-        // the attribute list follows the mask bit order, which places the override flag between the other two (§5.1)
-        const std::uint32_t popup_values[] = {connection->screen()->black_pixel, 1, event_mask};
-        const std::uint32_t window_values[] = {connection->screen()->black_pixel, event_mask};
-        const std::uint32_t* values = state->popup ? popup_values : window_values;
-        xcb_create_window(connection->connection(), XCB_COPY_FROM_PARENT, state->window, connection->screen()->root, 0, 0, width, height, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, connection->screen()->root_visual, attribute_mask, values);
+        // the visual starts at the root the parent carries, which every opaque window keeps (§5.3)
+        std::uint8_t depth = XCB_COPY_FROM_PARENT;
+        xcb_visualid_t visual = connection->screen()->root_visual;
+        // a colormap exists only for the 32-bit visual, so an opaque window carries none (§5.2)
+        xcb_colormap_t colormap = XCB_NONE;
+        // the attribute list follows the mask bit order, which places each value under its bit (§5.1)
+        std::uint32_t attribute_mask = static_cast<std::uint32_t>(XCB_CW_BACK_PIXEL) | static_cast<std::uint32_t>(XCB_CW_EVENT_MASK);
+        std::uint32_t values[5] = {connection->screen()->black_pixel, 1, event_mask, 0, 0};
+        // a popup with alpha swaps the root visual for the screen's 32-bit visual, which needs its own colormap (§5.2)
+        if (state->popup && state->popup_alpha) {
+            // the depth and visual are the 32-bit pair the colormap is created for (§5.2)
+            depth = 32;
+            visual = alpha_visual;
+            // the colormap belongs to the visual, so it is created before the window names it (§5.2)
+            colormap = xcb_generate_id(connection->connection());
+            xcb_create_colormap(connection->connection(), XCB_COLORMAP_ALLOC_NONE, colormap, connection->screen()->root, visual);
+            // the mask names every value the argb window takes (§5.2)
+            attribute_mask = static_cast<std::uint32_t>(XCB_CW_BACK_PIXEL) | static_cast<std::uint32_t>(XCB_CW_BORDER_PIXEL) | static_cast<std::uint32_t>(XCB_CW_OVERRIDE_REDIRECT) | static_cast<std::uint32_t>(XCB_CW_EVENT_MASK) | static_cast<std::uint32_t>(XCB_CW_COLORMAP);
+            // the transparent back and border pixels start the popup invisible, which removes the pre-frame flash (§5.2)
+            values[0] = 0;
+            values[1] = 0;
+            // the popup stays override redirect, which keeps the window manager from managing it (§5.1)
+            values[2] = 1;
+            // the event mask is unchanged, because input reaches the popup the same way (§8.3)
+            values[3] = event_mask;
+            // the colormap closes the value list, which the mask bit order names last (§5.2)
+            values[4] = colormap;
+        }
+        else if (state->popup) {
+            // the opaque popup keeps the root visual and the server background, as it does today (§5.2)
+            attribute_mask = static_cast<std::uint32_t>(XCB_CW_BACK_PIXEL) | static_cast<std::uint32_t>(XCB_CW_OVERRIDE_REDIRECT) | static_cast<std::uint32_t>(XCB_CW_EVENT_MASK);
+            values[0] = connection->screen()->black_pixel;
+            // the override flag sits between the back pixel and the event mask in the mask order (§5.1)
+            values[1] = 1;
+            values[2] = event_mask;
+        }
+        else {
+            // an ordinary window keeps the root visual and the server background (§5.3)
+            values[0] = connection->screen()->black_pixel;
+            values[1] = event_mask;
+        }
+        xcb_create_window(connection->connection(), depth, state->window, connection->screen()->root, 0, 0, width, height, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, visual, attribute_mask, values);
         // the atoms the title and the close protocol ride are interned once per window
         state->atoms.protocols = intern_atom(connection->connection(), "WM_PROTOCOLS");
         state->atoms.delete_window = intern_atom(connection->connection(), "WM_DELETE_WINDOW");
@@ -744,8 +826,12 @@ namespace albor::x11
         state->native.state->connection = connection->connection();
         state->native.state->window = state->window;
         state->native.state->mapped = false;
+        // the colormap stays alive with the window a renderer may still present through (§10.5)
+        state->native.state->colormap = colormap;
         // the metrics start at the logical extent the options name, which a configure updates (AD-27)
         state->metrics = WindowMetrics::from_logical(options.size, state->scale_factor);
+        // a popup reports the alpha its 32-bit visual presents, while every other window stays opaque (§5.2)
+        state->metrics.translucent = state->popup && state->popup_alpha;
         // the window exists from here, which the registry and a teardown key on
         state->created = true;
         register_window(state);
@@ -869,6 +955,16 @@ namespace albor::x11
             return NativeWindowHandle{};
         // the window id crosses as an opaque handle, which no xcb type may name (§3.5, AD-05)
         return NativeWindowHandle::from_object(reinterpret_cast<void*>(static_cast<std::uintptr_t>(m_state->window)));
+    }
+
+    bool X11PlatformWindow::popup_presents_alpha() const {
+        // the display capability is what the owner reports before a popup exists, which decides its margin (§5.2)
+        return m_state->popup_alpha;
+    }
+
+    float X11PlatformWindow::popup_shadow_inset() const {
+        // a popup that can present alpha reserves the cast margin its card paints (§5.2)
+        return m_state->popup_alpha ? POPUP_CONTENT_INSET : 0.0f;
     }
 
     void X11PlatformWindow::dismiss_popup() {

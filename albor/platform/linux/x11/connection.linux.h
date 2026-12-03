@@ -28,17 +28,23 @@ namespace albor::x11
         // hand out the screen the default root belongs to
         [[nodiscard]] xcb_screen_t* screen() const;
 
+        // hand out the index of the screen the connection opened, which a selection atom carries (§5.2)
+        [[nodiscard]] int screen_number() const;
+
         // hand out the descriptor the loop polls, which carries the events
         [[nodiscard]] int fd() const;
 
     private:
         // build a connection over the display the name selects
-        explicit X11Connection(xcb_connection_t* connection, xcb_screen_t* screen);
+        explicit X11Connection(xcb_connection_t* connection, xcb_screen_t* screen, int screen_number);
 
         // the connection every request rides, which the adapter owns
         xcb_connection_t* m_connection = nullptr;
 
         // the screen the root window belongs to, which the setup owns
         xcb_screen_t* m_screen = nullptr;
+
+        // the index of the screen above, which the display reported when it connected (§5.2)
+        int m_screen_number = 0;
     };
 } // namespace albor::x11

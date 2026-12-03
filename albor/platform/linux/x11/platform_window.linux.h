@@ -62,6 +62,12 @@ namespace albor::x11
         // override: hand out the window itself, which an owned popup names as its parent (§5.1)
         [[nodiscard]] NativeWindowHandle native_window_handle() const override;
 
+        // override: report whether a popup on this display can present per-pixel alpha (§5.2)
+        [[nodiscard]] bool popup_presents_alpha() const override;
+
+        // override: hand out the cast inset a popup this window owns reserves (§5.2)
+        [[nodiscard]] float popup_shadow_inset() const override;
+
         // override: ask the window for another frame (§4.3, AD-16)
         void request_frame() override;
 
