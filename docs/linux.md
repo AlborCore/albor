@@ -296,7 +296,8 @@ The X11 popup tests claim `_NET_WM_CM_Sn` on a test window when no compositor ow
 path runs under Xvfb; the fallback test covers the same display without a compositor.
 
 The suite covers the two adapters together: window creation, show/hide/resize, metrics,
-a parented popup, xkb key and modifier mapping, frame pacing, the clipboard surface, the
+the fixed-frame size hints and the client-side decoration capabilities, a parented popup,
+xkb key and modifier mapping, frame pacing, the clipboard surface, the
 decoration strategy and client-side frame tests (native first, libdecor fallback, and a popup
 under a decorated parent), the fractional scale mapping and its integer fallback, a real
 Blend2D frame presented through `wl_shm`, including a present from a render thread while the
@@ -315,6 +316,9 @@ rather than a capability skip. Weston advertises neither `wp_fractional_scale_v1
 buffers, no protocol error) and skips only the attachment assertions. The coverage job runs the
 icon tests a second time under labwc 0.20.2 in a container, which advertises the manager, so the
 icon client path is measured instead of skipped; KWin 6.8 proves the same path on a desktop. The
+headless compositors the CI job runs advertise `zxdg_decoration_manager_v1`, so the fixed-frame
+libdecor capability assertions skip there; a compositor without it, such as GNOME, exercises the
+client-side frame path. The
 Linux CI jobs run the Wayland, X11 and example suites on lavapipe. A headless compositor has no real input devices or decorations, so a
 compositor-driven popup dismissal and the decorated desktop path still need a real Wayland
 session; the suite does not claim desktop parity.

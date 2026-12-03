@@ -42,4 +42,14 @@ namespace albor
         // only a normal and a dialog window participate in the ordinary application window layer (§5.1)
         return role == WindowRole::Normal || role == WindowRole::Dialog;
     }
+
+    bool WindowOptions::allows_minimize() const {
+        // a dialog is the one role whose frame offers minimize, and a fixed frame offers none (§5.1)
+        return resizable && role == WindowRole::Dialog;
+    }
+
+    bool WindowOptions::allows_maximize() const {
+        // maximize follows resize, because a fixed frame has no larger state the user may pick (§5.1)
+        return resizable;
+    }
 } // namespace albor

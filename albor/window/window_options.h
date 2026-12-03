@@ -84,7 +84,7 @@ namespace albor
         // the keyboard and focus conventions a dialog follows, which is default for every other role (§5.1, §8.3)
         DialogConventions dialog{};
 
-        // whether the user may resize the window
+        // whether the user may resize the window, where false is a fixed frame that offers only move and close (§5.1)
         bool resizable = true;
 
         // whether the window is on screen as soon as it is created
@@ -113,6 +113,12 @@ namespace albor
 
         // report whether the role participates in the ordinary application window layer
         [[nodiscard]] bool is_top_level() const;
+
+        // report whether the native frame offers the minimize action, which a dialog does while it is resizable (§5.1)
+        [[nodiscard]] bool allows_minimize() const;
+
+        // report whether the native frame offers the maximize action, which follows the resize flag (§5.1)
+        [[nodiscard]] bool allows_maximize() const;
 
         // compare two option sets field by field
         friend bool operator==(const WindowOptions& lhs, const WindowOptions& rhs) = default;

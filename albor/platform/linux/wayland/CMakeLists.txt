@@ -30,23 +30,27 @@ if(NOT DBUS_PC_FOUND)
     return()
 endif()
 
-# the private libdecor 0.2.2 and its cairo frame draw the client side chrome where the compositor draws none (§5.3, AD-16)
-# the frame needs pango/cairo and wayland-cursor, which a desktop host already has at runtime; a host without them keeps the xdg-decoration fallback
+# the private libdecor 0.2.2 draws the client side chrome where the compositor draws none (§5.3, AD-16)
+# the core and its built-in fallback are vendored, so the frame exists even where the optional cairo plugin does not
+set(ALBOR_LIBDECOR_AVAILABLE ON)
+set(ALBOR_LIBDECOR_CAIRO OFF)
+set(LIBDECOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/libdecor")
+set(LIBDECOR_SOURCES
+    "${LIBDECOR_DIR}/src/libdecor.c"
+    "${LIBDECOR_DIR}/src/libdecor-fallback.c"
+    "${LIBDECOR_DIR}/src/cursor-settings.c"
+    "${LIBDECOR_DIR}/src/os-compatibility.c")
+# the cairo plugin draws the frame chrome, which needs pango/cairo and wayland-cursor (§5.3)
 pkg_check_modules(PANGOCAIRO_PC IMPORTED_TARGET pangocairo)
 pkg_check_modules(WAYLAND_CURSOR_PC IMPORTED_TARGET wayland-cursor)
 if(PANGOCAIRO_PC_FOUND AND WAYLAND_CURSOR_PC_FOUND)
-    set(ALBOR_LIBDECOR_AVAILABLE ON)
-    set(LIBDECOR_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vendor/libdecor")
-    set(LIBDECOR_SOURCES
-        "${LIBDECOR_DIR}/src/libdecor.c"
-        "${LIBDECOR_DIR}/src/libdecor-fallback.c"
-        "${LIBDECOR_DIR}/src/cursor-settings.c"
-        "${LIBDECOR_DIR}/src/os-compatibility.c"
+    set(ALBOR_LIBDECOR_CAIRO ON)
+    list(APPEND LIBDECOR_SOURCES
         "${LIBDECOR_DIR}/src/plugins/cairo/libdecor-cairo.c"
         "${LIBDECOR_DIR}/src/plugins/common/libdecor-cairo-blur.c")
 else()
-    set(ALBOR_LIBDECOR_AVAILABLE OFF)
-    message(STATUS "albor-platform-wayland: libdecor's cairo dependencies are not present, the xdg-decoration fallback is used")
+    list(APPEND LIBDECOR_SOURCES "${LIBDECOR_DIR}/src/libdecor-cairo-stub.c")
+    message(STATUS "albor-platform-wayland: libdecor's cairo plugin is not present, the built-in fallback draws no chrome")
 endif()
 
 # the scanner generates the protocol bindings from the xml definitions, which the adapter builds against (§5.3)
@@ -160,7 +164,11 @@ endif()
 if(ALBOR_LIBDECOR_AVAILABLE)
     # the private libdecor is compiled into the adapter, so the consumer installs no libdecor package or runtime plugin (§5.3)
     target_compile_definitions(albor-platform-wayland PRIVATE ALBOR_WAYLAND_LIBDECOR=1)
-    target_link_libraries(albor-platform-wayland PRIVATE PkgConfig::PANGOCAIRO_PC PkgConfig::WAYLAND_CURSOR_PC ${CMAKE_DL_LIBS} m)
+    target_link_libraries(albor-platform-wayland PRIVATE ${CMAKE_DL_LIBS} m)
+    if(ALBOR_LIBDECOR_CAIRO)
+        target_compile_definitions(albor-platform-wayland PRIVATE ALBOR_WAYLAND_LIBDECOR_CAIRO=1)
+        target_link_libraries(albor-platform-wayland PRIVATE PkgConfig::PANGOCAIRO_PC PkgConfig::WAYLAND_CURSOR_PC)
+    endif()
 endif()
 
 # the third party sources and the machine generated bindings carry no fixable warnings, which the suppression records (§14.2)

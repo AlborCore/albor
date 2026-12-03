@@ -950,6 +950,127 @@ TEST(WaylandPlatform, SelectsADecorationForAWindow) {
     window->close();
 }
 
+TEST(WaylandPlatform, AFixedWindowPinsItsContentExtent) {
+    // arrange a fixed window on the compositor the suite runs against (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-fixed";
+    options.size = Size{240.0f, 160.0f};
+    options.resizable = false;
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    // the libdecor path pins through the frame, which a server-side compositor does not exercise (§5.3)
+    if (window->uses_client_side_frame())
+        GTEST_SKIP() << "the compositor uses client-side decorations, so the xdg size hints are not applied";
+    EXPECT_FLOAT_EQ(window->fixed_content_size().width, 240.0f);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().height, 160.0f);
+    // act
+    window->set_size(Size{300.0f, 200.0f});
+    // assert the pinned extent follows, which keeps a programmatic resize allowed (§5.1)
+    EXPECT_FLOAT_EQ(window->fixed_content_size().width, 300.0f);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().height, 200.0f);
+    window->close();
+}
+
+TEST(WaylandPlatform, AResizableWindowPinsNoContentExtent) {
+    // arrange a resizable window, which leaves the extent to the user and the compositor (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-resizable";
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().width, 0.0f);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().height, 0.0f);
+    window->close();
+}
+
+TEST(WaylandPlatform, AWindowReportsWhetherItsClientSideFrameCarriesEachAction) {
+    // arrange a normal window, which carries a client-side frame only where the compositor leaves the chrome (§5.3)
+    WindowOptions options;
+    options.title = "albor-wayland-frame-actions";
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const bool client_side = window->uses_client_side_frame();
+    EXPECT_EQ(window->frame_resizable(), client_side);
+    EXPECT_EQ(window->frame_minimizable(), client_side);
+    EXPECT_EQ(window->frame_moveable(), client_side);
+    EXPECT_EQ(window->frame_closeable(), client_side);
+    window->close();
+}
+
+TEST(WaylandPlatform, AClientSideFrameNamesItsClientSideParent) {
+    // arrange a parent whose frame the fallback draws (§5.1)
+    WindowOptions parent_options;
+    parent_options.title = "albor-csd-parent";
+    parent_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<WaylandPlatformWindow> parent = WaylandPlatformWindow::create_with_client_side_frame(parent_options);
+    if (parent == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    // arrange a child that names the parent frame (§5.1)
+    WindowOptions child_options;
+    child_options.title = "albor-csd-child";
+    child_options.role = WindowRole::Dialog;
+    child_options.size = Size{200.0f, 120.0f};
+    child_options.native_parent = parent->native_window_handle();
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> child = WaylandPlatformWindow::create_with_client_side_frame(child_options);
+    // assert
+    ASSERT_NE(child, nullptr);
+    EXPECT_TRUE(child->uses_client_side_frame());
+    child->close();
+    parent->close();
+}
+
+TEST(WaylandPlatform, AFixedClientSideFrameDropsResizeAndMinimize) {
+    // arrange a fixed dialog whose chrome the compositor leaves to libdecor (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-fixed-frame";
+    options.role = WindowRole::Dialog;
+    options.size = Size{240.0f, 160.0f};
+    options.resizable = false;
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_FALSE(window->frame_resizable());
+    EXPECT_FALSE(window->frame_minimizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
+    // act
+    window->set_size(Size{300.0f, 200.0f});
+    // assert the pinned extent follows, which libdecor applies on its next commit (§5.1)
+    EXPECT_FLOAT_EQ(window->fixed_content_size().width, 300.0f);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().height, 200.0f);
+    window->close();
+}
+
+TEST(WaylandPlatform, AResizableClientSideDialogKeepsResizeAndMinimize) {
+    // arrange a resizable dialog whose chrome the compositor leaves to libdecor (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-resizable-frame";
+    options.role = WindowRole::Dialog;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_TRUE(window->frame_resizable());
+    EXPECT_TRUE(window->frame_minimizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
+    window->close();
+}
+
 TEST(WaylandPlatform, CreatesAPopupUnderAClientSideDecoratedWindow) {
     // arrange a parent window whose decoration the compositor answers (§5.3)
     WindowOptions parent_options;

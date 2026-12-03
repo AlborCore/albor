@@ -58,6 +58,9 @@ namespace albor
         // build the native window for the options, reporting a refusal by returning null
         [[nodiscard]] static std::unique_ptr<WaylandPlatformWindow> create(const WindowOptions& options);
 
+        // build the native window over the client-side frame, which a test forces on a server-side compositor (§5.3)
+        [[nodiscard]] static std::unique_ptr<WaylandPlatformWindow> create_with_client_side_frame(const WindowOptions& options);
+
         // take the surface and its shell objects down
         ~WaylandPlatformWindow() override;
 
@@ -108,6 +111,21 @@ namespace albor
         // report the decoration the window ended up with, which a test asserts on (§5.3)
         [[nodiscard]] WaylandDecorationMode decoration_mode() const;
 
+        // report the content extent a fixed window pins as its minimum and maximum, which zero leaves free (§5.1)
+        [[nodiscard]] Size fixed_content_size() const;
+
+        // report whether the client-side frame offers the resize action, which a test asserts on (§5.1)
+        [[nodiscard]] bool frame_resizable() const;
+
+        // report whether the client-side frame offers the minimize action, which a test asserts on (§5.1)
+        [[nodiscard]] bool frame_minimizable() const;
+
+        // report whether the client-side frame offers the move action, which a test asserts on (§5.1)
+        [[nodiscard]] bool frame_moveable() const;
+
+        // report whether the client-side frame offers the close action, which a test asserts on (§5.1)
+        [[nodiscard]] bool frame_closeable() const;
+
         // report the origin the compositor granted the popup, which a test compares with its trigger (§5.2)
         [[nodiscard]] Point popup_configure_origin() const;
 
@@ -157,6 +175,9 @@ namespace albor
         void close() override;
 
     private:
+        // build the native window with the decoration preference the public factories share (§5.3)
+        [[nodiscard]] static std::unique_ptr<WaylandPlatformWindow> create_impl(const WindowOptions& options, bool prefer_client_side);
+
         // build the native window over its opaque state
         explicit WaylandPlatformWindow(std::shared_ptr<WaylandWindowState> state);
 

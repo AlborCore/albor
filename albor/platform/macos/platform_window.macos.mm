@@ -630,8 +630,8 @@ namespace albor
             // a window the user may not resize simply omits the resizable bit (§5.1)
             if (options.resizable)
                 mask |= NSWindowStyleMaskResizable;
-            // a dialog is a secondary window, which appkit marks as miniaturizable (§5.1)
-            if (options.role == WindowRole::Dialog)
+            // only a resizable dialog carries the minimize action, which a fixed frame omits (§5.1)
+            if (options.allows_minimize())
                 mask |= NSWindowStyleMaskMiniaturizable;
             return mask;
         }
@@ -808,7 +808,7 @@ namespace albor
             window = panel;
         }
         else {
-            // a titled window is created with the documented titled, closable and resizable mask (§5.3)
+            // a titled window is created with the documented titled and closable mask, which the options extend (§5.3)
             window = [[NSWindow alloc] initWithContentRect:frame styleMask:style_mask_for(options) backing:NSBackingStoreBuffered defer:NO];
         }
         if (window == nil)
