@@ -2110,8 +2110,14 @@ TEST(MainWindow, APopupShadowWaitsForAPresentedFrame) {
     // act the first frame is refused, so nothing presented and no shadow can be read from it (§5.2)
     stage.run_frame(window);
     EXPECT_EQ(native->shadow_invalidations, 0u);
-    // act the refusal asks for a full rebuild, whose frame presents and shadows the card (§6.1, §5.2)
-    stage.run_frame(window);
+    // act the refusal asks for a full rebuild, which presents after the executor settles (§6.1, §5.2)
+    for (int tick = 0; tick < 50 && native->shadow_invalidations == 0; tick++) {
+        // the next tick submits the rebuilt frame, which the executor may still be executing (§6.1)
+        stage.run_frame(window);
+        // the loop yields so the render thread can finish the frame (§6.1)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    // assert exactly one shadow recompute followed the presented rebuild (§5.2)
     EXPECT_EQ(native->shadow_invalidations, 1u);
 }
 
