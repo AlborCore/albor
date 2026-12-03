@@ -49,6 +49,7 @@ if(PANGOCAIRO_PC_FOUND AND WAYLAND_CURSOR_PC_FOUND)
         "${LIBDECOR_DIR}/src/plugins/cairo/libdecor-cairo.c"
         "${LIBDECOR_DIR}/src/plugins/common/libdecor-cairo-blur.c")
 else()
+    list(APPEND LIBDECOR_SOURCES "${LIBDECOR_DIR}/src/libdecor-cairo-stub.c")
     message(STATUS "albor-platform-wayland: libdecor's cairo plugin is not present, the built-in fallback draws no chrome")
 endif()
 
