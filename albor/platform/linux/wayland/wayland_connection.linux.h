@@ -271,8 +271,8 @@ namespace albor::wayland
         std::uint32_t m_toplevel_icons_name = 0;
 
 #ifdef ALBOR_WAYLAND_LIBDECOR
-        // the client side decoration context, which is null where libdecor could not start (§5.3)
-        libdecor* m_decoration_context = nullptr;
+        // the client side decoration context, which starts on first use and stays null where libdecor could not (§5.3)
+        mutable libdecor* m_decoration_context = nullptr;
 #endif
 
         // the text input manager, which is null where no input method exists (§8.3)

@@ -118,10 +118,6 @@ namespace albor::wayland
         // the first roundtrip delivers the globals, and the second delivers their initial events (§5.3)
         if (wl_display_roundtrip(display) < 0 || wl_display_roundtrip(display) < 0)
             return nullptr;
-#ifdef ALBOR_WAYLAND_LIBDECOR
-        // the libdecor context is built once per display, which every decorated window shares (§5.3)
-        connection->m_decoration_context = libdecor_new(display, const_cast<libdecor_interface*>(&LIBDECOR_INTERFACE));
-#endif
         // the connection is cached under its name, which a later connect reuses (§5.3)
         cache()[key] = connection;
         return connection;
@@ -298,6 +294,9 @@ namespace albor::wayland
 
 #ifdef ALBOR_WAYLAND_LIBDECOR
     libdecor* WaylandConnection::decoration_context() const {
+        // the context starts on first use, because a desktop with server-side chrome never needs it (§5.3)
+        if (m_decoration_context == nullptr && m_display != nullptr)
+            m_decoration_context = libdecor_new(m_display, const_cast<libdecor_interface*>(&LIBDECOR_INTERFACE));
         // the context is null where libdecor could not start, which the fallback covers (§5.3)
         return m_decoration_context;
     }
