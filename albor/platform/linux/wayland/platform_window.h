@@ -58,6 +58,9 @@ namespace albor
         // build the native window for the options, reporting a refusal by returning null
         [[nodiscard]] static std::unique_ptr<WaylandPlatformWindow> create(const WindowOptions& options);
 
+        // build the native window over the client-side frame, which a test forces on a server-side compositor (§5.3)
+        [[nodiscard]] static std::unique_ptr<WaylandPlatformWindow> create_with_client_side_frame(const WindowOptions& options);
+
         // take the surface and its shell objects down
         ~WaylandPlatformWindow() override;
 
@@ -172,6 +175,9 @@ namespace albor
         void close() override;
 
     private:
+        // build the native window with the decoration preference the public factories share (§5.3)
+        [[nodiscard]] static std::unique_ptr<WaylandPlatformWindow> create_impl(const WindowOptions& options, bool prefer_client_side);
+
         // build the native window over its opaque state
         explicit WaylandPlatformWindow(std::shared_ptr<WaylandWindowState> state);
 

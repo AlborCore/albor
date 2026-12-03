@@ -2043,6 +2043,16 @@ namespace albor
     } // namespace
 
     std::unique_ptr<WaylandPlatformWindow> WaylandPlatformWindow::create(const WindowOptions& options) {
+        // the ordinary factory leaves the decoration to the compositor's own answer (§5.3)
+        return create_impl(options, false);
+    }
+
+    std::unique_ptr<WaylandPlatformWindow> WaylandPlatformWindow::create_with_client_side_frame(const WindowOptions& options) {
+        // the client-side frame is forced, which exercises the libdecor path a server-side compositor skips (§5.3)
+        return create_impl(options, true);
+    }
+
+    std::unique_ptr<WaylandPlatformWindow> WaylandPlatformWindow::create_impl(const WindowOptions& options, bool prefer_client_side) {
         // an option set the framework refuses is never handed to the compositor (§5.1)
         if (!options.valid())
             return nullptr;
@@ -2052,6 +2062,15 @@ namespace albor
             return nullptr;
         // a compositor without a shell, a compositor or a shm pool offers no wayland window (§5.3, §6.2)
         if (connection->shell() == nullptr || connection->compositor() == nullptr || connection->shm() == nullptr)
+            return nullptr;
+        // the client-side frame is available only where libdecor was built (§5.3)
+#ifdef ALBOR_WAYLAND_LIBDECOR
+        const bool client_side_available = connection->decoration_context() != nullptr;
+#else
+        const bool client_side_available = false;
+#endif
+        // a forced client-side frame is refused where libdecor is not built, which the test reports as a skip (§5.3)
+        if (prefer_client_side && !client_side_available)
             return nullptr;
         // the state is shared, because the proxies' listeners outlive this call (§4.2)
         std::shared_ptr<WaylandWindowState> state = std::make_shared<WaylandWindowState>();
@@ -2103,12 +2122,8 @@ namespace albor
         state->native.state->mapped = false;
         // the native window exists from here, which a teardown of every proxy keys on (§5.1)
         state->created = true;
-        // native chrome is preferred, and libdecor is the fallback where the compositor has no xdg-decoration (§5.3)
-        bool client_side_available = false;
-#ifdef ALBOR_WAYLAND_LIBDECOR
-        client_side_available = connection->decoration_context() != nullptr;
-#endif
-        state->decoration_mode = choose_decoration(connection->decorations() != nullptr, client_side_available);
+        // native chrome is preferred, unless a test forced the client-side frame, which libdecor then draws (§5.3)
+        state->decoration_mode = prefer_client_side ? WaylandDecorationMode::ClientSide : choose_decoration(connection->decorations() != nullptr, client_side_available);
         const bool use_libdecor = !state->popup_role && state->decoration_mode == WaylandDecorationMode::ClientSide;
         // the raw shell path carries a popup and the xdg-decoration fallback (§5.1, §5.3)
         if (!use_libdecor) {

@@ -995,16 +995,20 @@ TEST(WaylandPlatform, AFixedClientSideFrameDropsResizeAndMinimize) {
     options.size = Size{240.0f, 160.0f};
     options.resizable = false;
     // act
-    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
     // assert
-    ASSERT_NE(window, nullptr);
-    // the server-side compositor draws the chrome, which the protocol does not let the client restrict (§5.3)
-    if (!window->uses_client_side_frame())
-        GTEST_SKIP() << "the compositor draws server-side decorations, so the libdecor capabilities are not exercised";
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
     EXPECT_FALSE(window->frame_resizable());
     EXPECT_FALSE(window->frame_minimizable());
     EXPECT_TRUE(window->frame_moveable());
     EXPECT_TRUE(window->frame_closeable());
+    // act
+    window->set_size(Size{300.0f, 200.0f});
+    // assert the pinned extent follows, which libdecor applies on its next commit (§5.1)
+    EXPECT_FLOAT_EQ(window->fixed_content_size().width, 300.0f);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().height, 200.0f);
     window->close();
 }
 
@@ -1015,12 +1019,11 @@ TEST(WaylandPlatform, AResizableClientSideDialogKeepsResizeAndMinimize) {
     options.role = WindowRole::Dialog;
     options.size = Size{240.0f, 160.0f};
     // act
-    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
     // assert
-    ASSERT_NE(window, nullptr);
-    // the server-side compositor draws the chrome, which the protocol does not let the client restrict (§5.3)
-    if (!window->uses_client_side_frame())
-        GTEST_SKIP() << "the compositor draws server-side decorations, so the libdecor capabilities are not exercised";
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
     EXPECT_TRUE(window->frame_resizable());
     EXPECT_TRUE(window->frame_minimizable());
     EXPECT_TRUE(window->frame_moveable());
