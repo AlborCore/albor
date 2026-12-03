@@ -99,6 +99,7 @@ ignore:
   - "tools/**"
   - "examples/**"
   - "third-party/**"
+  - "albor/platform/linux/wayland/vendor/**"
   - ".build-*/**"
   - "build/**"
   - "docs/**"
