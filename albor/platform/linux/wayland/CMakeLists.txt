@@ -32,7 +32,12 @@ endif()
 
 # the private libdecor 0.2.2 and its cairo frame draw the client side chrome where the compositor draws none (§5.3, AD-16)
 # the frame needs pango/cairo and wayland-cursor, which a desktop host already has at runtime; a host without them keeps the xdg-decoration fallback
+# vcpkg's newer harfbuzz shadows the system one pango was built against, so the system default path is searched first for pango/cairo (§5.3)
+execute_process(COMMAND "${PKG_CONFIG_EXECUTABLE}" --variable=pc_path pkg-config OUTPUT_VARIABLE ALBOR_SYSTEM_PC_PATH OUTPUT_STRIP_TRAILING_WHITESPACE)
+set(ALBOR_SAVED_PKG_CONFIG_PATH "$ENV{PKG_CONFIG_PATH}")
+set(ENV{PKG_CONFIG_PATH} "${ALBOR_SYSTEM_PC_PATH}:$ENV{PKG_CONFIG_PATH}")
 pkg_check_modules(PANGOCAIRO_PC IMPORTED_TARGET pangocairo)
+set(ENV{PKG_CONFIG_PATH} "${ALBOR_SAVED_PKG_CONFIG_PATH}")
 pkg_check_modules(WAYLAND_CURSOR_PC IMPORTED_TARGET wayland-cursor)
 if(PANGOCAIRO_PC_FOUND AND WAYLAND_CURSOR_PC_FOUND)
     set(ALBOR_LIBDECOR_AVAILABLE ON)
