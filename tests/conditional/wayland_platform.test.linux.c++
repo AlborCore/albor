@@ -987,6 +987,46 @@ TEST(WaylandPlatform, AResizableWindowPinsNoContentExtent) {
     window->close();
 }
 
+TEST(WaylandPlatform, AWindowReportsWhetherItsClientSideFrameCarriesEachAction) {
+    // arrange a normal window, which carries a client-side frame only where the compositor leaves the chrome (§5.3)
+    WindowOptions options;
+    options.title = "albor-wayland-frame-actions";
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const bool client_side = window->uses_client_side_frame();
+    EXPECT_EQ(window->frame_resizable(), client_side);
+    EXPECT_EQ(window->frame_minimizable(), client_side);
+    EXPECT_EQ(window->frame_moveable(), client_side);
+    EXPECT_EQ(window->frame_closeable(), client_side);
+    window->close();
+}
+
+TEST(WaylandPlatform, AClientSideFrameNamesItsClientSideParent) {
+    // arrange a parent whose frame the fallback draws (§5.1)
+    WindowOptions parent_options;
+    parent_options.title = "albor-csd-parent";
+    parent_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<WaylandPlatformWindow> parent = WaylandPlatformWindow::create_with_client_side_frame(parent_options);
+    if (parent == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    // arrange a child that names the parent frame (§5.1)
+    WindowOptions child_options;
+    child_options.title = "albor-csd-child";
+    child_options.role = WindowRole::Dialog;
+    child_options.size = Size{200.0f, 120.0f};
+    child_options.native_parent = parent->native_window_handle();
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> child = WaylandPlatformWindow::create_with_client_side_frame(child_options);
+    // assert
+    ASSERT_NE(child, nullptr);
+    EXPECT_TRUE(child->uses_client_side_frame());
+    child->close();
+    parent->close();
+}
+
 TEST(WaylandPlatform, AFixedClientSideFrameDropsResizeAndMinimize) {
     // arrange a fixed dialog whose chrome the compositor leaves to libdecor (§5.1)
     WindowOptions options;
