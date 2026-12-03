@@ -2135,9 +2135,14 @@ namespace albor
             state->decoration_mode = choose_decoration(true, false);
         }
         else {
+#ifdef ALBOR_WAYLAND_LIBDECOR_CAIRO
             // libdecor is the fallback where the compositor has no xdg-decoration, which is when it starts (§5.3)
             client_side_available = connection->decoration_context() != nullptr;
             state->decoration_mode = choose_decoration(false, client_side_available);
+#else
+            // a build without the cairo plugin draws no chrome, which is the same answer libdecor's fallback gives (§5.3)
+            state->decoration_mode = WaylandDecorationMode::None;
+#endif
         }
         const bool use_libdecor = !state->popup_role && state->decoration_mode == WaylandDecorationMode::ClientSide;
         // the raw shell path carries a popup and the xdg-decoration fallback (§5.1, §5.3)
