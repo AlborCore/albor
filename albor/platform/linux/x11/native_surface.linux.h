@@ -27,6 +27,9 @@ namespace albor::x11
         // the window teardown handed to the state, which the last holder destroys (§10.5)
         xcb_window_t pending_window = 0;
 
+        // the colormap a 32-bit popup created, which must outlive the window that names it (§5.2)
+        xcb_colormap_t colormap = XCB_NONE;
+
         // whether the window is mapped, which a hidden or dismissed window leaves false (§5.3)
         bool mapped = false;
     };
@@ -34,8 +37,14 @@ namespace albor::x11
     // destroy the window a teardown handed over, which runs once the renderer released the state (§10.5)
     inline void destroy_surface_state(X11SurfaceState* state) {
         // the connection still stands, because the owner member outlives this call (§10.5)
-        if (state->pending_window != 0 && state->connection != nullptr) {
-            xcb_destroy_window(state->connection, state->pending_window);
+        if (state->connection != nullptr) {
+            // the window is destroyed first, because the colormap it names must outlive it (§10.5)
+            if (state->pending_window != 0)
+                xcb_destroy_window(state->connection, state->pending_window);
+            // the colormap a 32-bit popup created is released after its window (§5.2)
+            if (state->colormap != XCB_NONE)
+                xcb_free_colormap(state->connection, state->colormap);
+            // the requests are flushed together, which leaves the server no half torn window (§10.5)
             xcb_flush(state->connection);
         }
         delete state;

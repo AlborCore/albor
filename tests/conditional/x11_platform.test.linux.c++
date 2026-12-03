@@ -472,10 +472,10 @@ TEST(X11Platform, CreatesAPopupAsAnUndecoratedTransientAtItsAnchor) {
     popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
     const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
     ASSERT_NE(popup, nullptr);
-    // assert the x11 popup stays opaque and reserves no cast inset until the ARGB visual lands in #290 (§5.2)
-    EXPECT_FALSE(popup->metrics().translucent);
-    EXPECT_FALSE(popup->popup_presents_alpha());
-    EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), 0.0f);
+    // assert the display capability decides the alpha and the margin the popup reports (§5.2)
+    const bool alpha = popup->popup_presents_alpha();
+    EXPECT_EQ(popup->metrics().translucent, alpha);
+    EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), alpha ? POPUP_CONTENT_INSET : 0.0f);
     X11TestListener listener;
     popup->set_listener(&listener);
     const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
@@ -527,6 +527,267 @@ TEST(X11Platform, CreatesAPopupAsAnUndecoratedTransientAtItsAnchor) {
     // assert the popup left the screen and the framework was told, so the control closes (§5.1)
     EXPECT_FALSE(popup->visible());
     EXPECT_EQ(listener.closed, 1u);
+}
+
+TEST(X11Platform, APopupPresentsAlphaWhenACompositorAndArgbVisualExist) {
+    // arrange a display, which the x11 runner provides and a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions selection_options;
+    selection_options.title = "albor-x11-alpha-selection";
+    selection_options.size = Size{120.0f, 80.0f};
+    const std::unique_ptr<PlatformWindow> selection_owner = PlatformWindow::create(selection_options);
+    ASSERT_NE(selection_owner, nullptr);
+    const auto* selection_native = static_cast<const x11::X11NativeSurface*>(selection_owner->native_handle().object());
+    ASSERT_NE(selection_native, nullptr);
+    ASSERT_NE(selection_native->state, nullptr);
+    xcb_connection_t* connection = selection_native->state->connection;
+    // the window root names the screen index the selection atom carries, which is not always zero (§5.2)
+    xcb_get_geometry_cookie_t screen_geometry_cookie = xcb_get_geometry(connection, selection_native->state->window);
+    xcb_get_geometry_reply_t* screen_geometry = xcb_get_geometry_reply(connection, screen_geometry_cookie, nullptr);
+    ASSERT_NE(screen_geometry, nullptr);
+    xcb_screen_iterator_t roots = xcb_setup_roots_iterator(xcb_get_setup(connection));
+    xcb_screen_t* screen = roots.data;
+    int screen_index = 0;
+    for (; roots.rem != 0; xcb_screen_next(&roots), screen_index++) {
+        // the root the window reports names the screen the adapter reads (§5.2)
+        if (roots.data->root == screen_geometry->root) {
+            screen = roots.data;
+            break;
+        }
+    }
+    std::free(screen_geometry);
+    ASSERT_NE(screen, nullptr);
+    // the compositor selection is read first, because a real manager must not be displaced (§5.2)
+    const std::string atom_name = "_NET_WM_CM_S" + std::to_string(screen_index);
+    const xcb_intern_atom_cookie_t atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(atom_name.size()), atom_name.c_str());
+    xcb_intern_atom_reply_t* atom_reply = xcb_intern_atom_reply(connection, atom_cookie, nullptr);
+    ASSERT_NE(atom_reply, nullptr);
+    const xcb_atom_t compositor_atom = atom_reply->atom;
+    std::free(atom_reply);
+    const xcb_get_selection_owner_cookie_t selection_cookie = xcb_get_selection_owner(connection, compositor_atom);
+    xcb_get_selection_owner_reply_t* selection = xcb_get_selection_owner_reply(connection, selection_cookie, nullptr);
+    ASSERT_NE(selection, nullptr);
+    const xcb_window_t previous_owner = selection->owner;
+    std::free(selection);
+    // the selection is claimed only when no manager owns it, which leaves a real compositor in place (§5.2)
+    const bool claimed = previous_owner == XCB_NONE;
+    if (claimed) {
+        // the selection window holds the compositor selection, which is all the adapter reads (§5.2)
+        xcb_set_selection_owner(connection, selection_native->state->window, compositor_atom, XCB_CURRENT_TIME);
+        // the request is flushed, because the owner and popup creation read the selection next (§5.2)
+        xcb_flush(connection);
+    }
+    // act the popup owner is created after the compositor exists, which is the order a real session follows (§5.1)
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-alpha-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    const auto* owner_native = static_cast<const x11::X11NativeSurface*>(owner->native_handle().object());
+    ASSERT_NE(owner_native, nullptr);
+    ASSERT_NE(owner_native->state, nullptr);
+    // act the popup asks for the margin a soft cast needs, which the display must present with alpha (§5.2)
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-alpha-popup";
+    popup_options.size = Size{180.0f + POPUP_CONTENT_INSET * 2.0f, 80.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    // a display without a 32-bit visual keeps the opaque fallback, which the suite reports rather than passing (§5.2)
+    if (!popup->popup_presents_alpha()) {
+        // the claimed selection is released, because the test leaves the display as it found it (§5.2)
+        if (claimed) {
+            // the owner window gives the selection back, which no compositor needs after the test (§5.2)
+            xcb_set_selection_owner(connection, XCB_NONE, compositor_atom, XCB_CURRENT_TIME);
+            // the release is flushed before the windows go away (§5.2)
+            xcb_flush(connection);
+        }
+        GTEST_SKIP() << "no 32-bit visual on this display";
+    }
+    // assert the popup reports the grant and the margin the card's cast needs (§5.2)
+    EXPECT_TRUE(popup->popup_presents_alpha());
+    EXPECT_TRUE(popup->metrics().translucent);
+    EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), POPUP_CONTENT_INSET);
+    // assert the ordinary owner reports the display capability but never presents alpha itself (§5.2)
+    EXPECT_TRUE(owner->popup_presents_alpha());
+    EXPECT_FALSE(owner->metrics().translucent);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    ASSERT_NE(popup_native->state, nullptr);
+    // assert the popup window took the 32-bit depth, which is the visual the compositor blends (§5.2)
+    xcb_get_geometry_cookie_t popup_geometry_cookie = xcb_get_geometry(connection, popup_native->state->window);
+    xcb_get_geometry_reply_t* popup_geometry = xcb_get_geometry_reply(connection, popup_geometry_cookie, nullptr);
+    ASSERT_NE(popup_geometry, nullptr);
+    EXPECT_EQ(popup_geometry->depth, 32);
+    std::free(popup_geometry);
+    // assert the popup visual and colormap are the argb pair rather than the root pair (§5.2)
+    xcb_get_window_attributes_cookie_t attributes_cookie = xcb_get_window_attributes(connection, popup_native->state->window);
+    xcb_get_window_attributes_reply_t* attributes = xcb_get_window_attributes_reply(connection, attributes_cookie, nullptr);
+    ASSERT_NE(attributes, nullptr);
+    EXPECT_NE(attributes->visual, screen->root_visual);
+    EXPECT_NE(attributes->colormap, XCB_NONE);
+    const xcb_visualid_t popup_visual_id = attributes->visual;
+    std::free(attributes);
+    // assert the chosen visual carries the 8:8:8 masks, whose top byte is the alpha channel (§5.2)
+    xcb_visualtype_t* popup_visual = nullptr;
+    xcb_depth_iterator_t depths = xcb_screen_allowed_depths_iterator(screen);
+    for (; depths.rem != 0 && popup_visual == nullptr; xcb_depth_next(&depths)) {
+        // the visuals inside the depth are walked, because the window names one of them (§5.2)
+        xcb_visualtype_iterator_t visuals = xcb_depth_visuals_iterator(depths.data);
+        for (; visuals.rem != 0; xcb_visualtype_next(&visuals)) {
+            // the match is the visual the popup window reports (§5.2)
+            if (visuals.data->visual_id == popup_visual_id) {
+                popup_visual = visuals.data;
+                break;
+            }
+        }
+    }
+    ASSERT_NE(popup_visual, nullptr);
+    EXPECT_EQ(popup_visual->red_mask, 0xFF0000u);
+    EXPECT_EQ(popup_visual->green_mask, 0xFF00u);
+    EXPECT_EQ(popup_visual->blue_mask, 0xFFu);
+    // assert the ordinary window kept the root depth, because alpha is a popup capability only (§5.2)
+    xcb_get_geometry_cookie_t owner_geometry_cookie = xcb_get_geometry(connection, owner_native->state->window);
+    xcb_get_geometry_reply_t* owner_geometry = xcb_get_geometry_reply(connection, owner_geometry_cookie, nullptr);
+    ASSERT_NE(owner_geometry, nullptr);
+    EXPECT_EQ(owner_geometry->depth, screen->root_depth);
+    std::free(owner_geometry);
+    // act the popup is shown, which maps the 32-bit surface before its first frame (§5.1)
+    popup->show();
+    ASSERT_TRUE(popup->visible());
+    // assert the initial pixel is transparent, which removes the black flash before the first frame (§5.2)
+    xcb_get_image_cookie_t image_cookie = xcb_get_image(connection, XCB_IMAGE_FORMAT_Z_PIXMAP, popup_native->state->window, 0, 0, 1, 1, std::numeric_limits<std::uint32_t>::max());
+    xcb_generic_error_t* image_error = nullptr;
+    xcb_get_image_reply_t* image = xcb_get_image_reply(connection, image_cookie, &image_error);
+    ASSERT_NE(image, nullptr);
+    ASSERT_GE(xcb_get_image_data_length(image), 4);
+    const auto* first_pixel = reinterpret_cast<const std::uint32_t*>(xcb_get_image_data(image));
+    EXPECT_EQ((*first_pixel >> 24) & 0xFFu, 0u);
+    std::free(image);
+    std::free(image_error);
+    // act the popup is resized, which reprocesses the metrics on the configure path (§5.2)
+    popup->set_size(Size{160.0f + POPUP_CONTENT_INSET * 2.0f, 70.0f + POPUP_CONTENT_INSET * 2.0f});
+    // assert the alpha grant survives the resize, because a configure must not wipe it (§5.2)
+    EXPECT_TRUE(popup->metrics().translucent);
+    EXPECT_TRUE(popup->popup_presents_alpha());
+    // act the owner moves, which the popup follows on its next show (§5.1)
+    const std::uint32_t moved[] = {200, 120};
+    xcb_configure_window(connection, owner_native->state->window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, moved);
+    xcb_flush(connection);
+    popup->hide();
+    popup->show();
+    // assert the reopened popup still presents alpha, which keeps the margin after a move (§5.2)
+    EXPECT_TRUE(popup->metrics().translucent);
+    EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), POPUP_CONTENT_INSET);
+    // assert the reopened popup still carries a transparent corner, which an opaque surface would not (§5.2)
+    xcb_get_image_cookie_t reopened_cookie = xcb_get_image(connection, XCB_IMAGE_FORMAT_Z_PIXMAP, popup_native->state->window, 0, 0, 1, 1, std::numeric_limits<std::uint32_t>::max());
+    xcb_get_image_reply_t* reopened = xcb_get_image_reply(connection, reopened_cookie, nullptr);
+    ASSERT_NE(reopened, nullptr);
+    ASSERT_GE(xcb_get_image_data_length(reopened), 4);
+    const auto* reopened_pixel = reinterpret_cast<const std::uint32_t*>(xcb_get_image_data(reopened));
+    EXPECT_EQ((*reopened_pixel >> 24) & 0xFFu, 0u);
+    std::free(reopened);
+    // cleanup the claimed selection is released, and both windows leave the display (§5.2)
+    if (claimed) {
+        // the owner window gives the selection back, which restores the compositor-free display (§5.2)
+        xcb_set_selection_owner(connection, XCB_NONE, compositor_atom, XCB_CURRENT_TIME);
+        // the release is flushed before the windows are destroyed (§5.2)
+        xcb_flush(connection);
+    }
+    popup->close();
+    owner->close();
+    selection_owner->close();
+}
+
+TEST(X11Platform, APopupStaysOpaqueWithoutACompositor) {
+    // arrange a display, which the x11 runner provides and a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions owner_options;
+    owner_options.title = "albor-x11-opaque-owner";
+    owner_options.size = Size{240.0f, 160.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    const auto* owner_native = static_cast<const x11::X11NativeSurface*>(owner->native_handle().object());
+    ASSERT_NE(owner_native, nullptr);
+    ASSERT_NE(owner_native->state, nullptr);
+    xcb_connection_t* connection = owner_native->state->connection;
+    // the window root names the screen index the selection atom carries, which is not always zero (§5.2)
+    xcb_get_geometry_cookie_t screen_geometry_cookie = xcb_get_geometry(connection, owner_native->state->window);
+    xcb_get_geometry_reply_t* screen_geometry = xcb_get_geometry_reply(connection, screen_geometry_cookie, nullptr);
+    ASSERT_NE(screen_geometry, nullptr);
+    xcb_screen_iterator_t roots = xcb_setup_roots_iterator(xcb_get_setup(connection));
+    xcb_screen_t* screen = roots.data;
+    int screen_index = 0;
+    for (; roots.rem != 0; xcb_screen_next(&roots), screen_index++) {
+        // the root the window reports names the screen the adapter reads (§5.2)
+        if (roots.data->root == screen_geometry->root) {
+            screen = roots.data;
+            break;
+        }
+    }
+    std::free(screen_geometry);
+    ASSERT_NE(screen, nullptr);
+    // the compositor selection is read first, because a managed display cannot prove the fallback (§5.2)
+    const std::string atom_name = "_NET_WM_CM_S" + std::to_string(screen_index);
+    const xcb_intern_atom_cookie_t atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(atom_name.size()), atom_name.c_str());
+    xcb_intern_atom_reply_t* atom_reply = xcb_intern_atom_reply(connection, atom_cookie, nullptr);
+    ASSERT_NE(atom_reply, nullptr);
+    const xcb_atom_t compositor_atom = atom_reply->atom;
+    std::free(atom_reply);
+    const xcb_get_selection_owner_cookie_t selection_cookie = xcb_get_selection_owner(connection, compositor_atom);
+    xcb_get_selection_owner_reply_t* selection = xcb_get_selection_owner_reply(connection, selection_cookie, nullptr);
+    ASSERT_NE(selection, nullptr);
+    const bool managed = selection->owner != XCB_NONE;
+    std::free(selection);
+    // a display with a compositor owns the alpha path, so the fallback is reported rather than guessed (§5.2)
+    if (managed)
+        GTEST_SKIP() << "a compositor owns the display";
+    // act a popup is created on a compositor-free display, which is the Xvfb runner (§5.2)
+    WindowOptions popup_options;
+    popup_options.title = "albor-x11-opaque-popup";
+    popup_options.size = Size{120.0f, 80.0f};
+    popup_options.role = WindowRole::Popup;
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect{.x = 10.0f, .y = 20.0f, .width = 80.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    // assert the fallback reports no alpha and reserves no margin, which keeps the card on the whole surface (§5.2)
+    EXPECT_FALSE(popup->popup_presents_alpha());
+    EXPECT_FALSE(popup->metrics().translucent);
+    EXPECT_FLOAT_EQ(popup->popup_shadow_inset(), 0.0f);
+    const auto* popup_native = static_cast<const x11::X11NativeSurface*>(popup->native_handle().object());
+    ASSERT_NE(popup_native, nullptr);
+    ASSERT_NE(popup_native->state, nullptr);
+    // assert the fallback window kept the root depth determined by the display (§5.2)
+    xcb_get_geometry_cookie_t popup_geometry_cookie = xcb_get_geometry(connection, popup_native->state->window);
+    xcb_get_geometry_reply_t* popup_geometry = xcb_get_geometry_reply(connection, popup_geometry_cookie, nullptr);
+    ASSERT_NE(popup_geometry, nullptr);
+    EXPECT_EQ(popup_geometry->depth, screen->root_depth);
+    std::free(popup_geometry);
+    // assert the fallback window kept the root visual rather than requesting an argb one (§5.2)
+    xcb_get_window_attributes_cookie_t attributes_cookie = xcb_get_window_attributes(connection, popup_native->state->window);
+    xcb_get_window_attributes_reply_t* attributes = xcb_get_window_attributes_reply(connection, attributes_cookie, nullptr);
+    ASSERT_NE(attributes, nullptr);
+    EXPECT_EQ(attributes->visual, screen->root_visual);
+    std::free(attributes);
+    // act the opaque popup is shown, which proves the degraded display still offers a usable menu (§5.2)
+    popup->show();
+    // assert the popup is on screen even though no compositor blends it (§5.2)
+    EXPECT_TRUE(popup->visible());
+    // assert the server mapped the window, which the flag alone cannot prove (§5.2)
+    xcb_get_window_attributes_cookie_t shown_cookie = xcb_get_window_attributes(connection, popup_native->state->window);
+    xcb_get_window_attributes_reply_t* shown = xcb_get_window_attributes_reply(connection, shown_cookie, nullptr);
+    ASSERT_NE(shown, nullptr);
+    EXPECT_EQ(shown->map_state, XCB_MAP_STATE_VIEWABLE);
+    std::free(shown);
+    // cleanup both windows leave the display (§5.2)
+    popup->close();
+    owner->close();
 }
 
 TEST(X11Platform, ACardInsetPlacesThePopupAroundItsCard) {

@@ -1,10 +1,18 @@
 #include <cstdlib>
 #include <memory>
+#include <vector>
+#if defined(ALBOR_HAVE_X11)
+#include <string>
+#include <xcb/xcb.h>
+#endif
 
 #include <gtest/gtest.h>
 
 #include "albor/core/env.h"
 #include "albor/core/paint.h"
+#if defined(ALBOR_HAVE_X11)
+#include "albor/platform/linux/x11/native_surface.linux.h"
+#endif
 #include "albor/render/draw_command.h"
 #include "albor/render/frame_scene.h"
 #include "albor/render/render-albor/albor_renderer_backend.h"
@@ -258,3 +266,130 @@ TEST(AlborVulkanWindowChecks, PresentsThroughAPopupShownHiddenAndShownAgain) {
     // assert the reopened surface presents again, which a stale wsi surface would refuse (§6.3)
     EXPECT_GE(vulkan_presented_frames(), reopened + 4u);
 }
+
+#if defined(ALBOR_HAVE_X11)
+TEST(AlborVulkanWindowChecks, APopupSurfacePresentsATransparentCorner) {
+    // arrange an x11 display, which a compositor blends and a wayland session does not reach (§5.2)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions selection_options;
+    selection_options.title = "albor-vulkan-x11-alpha-selection";
+    selection_options.size = Size{120.0f, 80.0f};
+    const std::unique_ptr<PlatformWindow> selection_owner = PlatformWindow::create(selection_options);
+    ASSERT_NE(selection_owner, nullptr);
+    const auto* selection_native = static_cast<const x11::X11NativeSurface*>(selection_owner->native_handle().object());
+    ASSERT_NE(selection_native, nullptr);
+    ASSERT_NE(selection_native->state, nullptr);
+    xcb_connection_t* connection = selection_native->state->connection;
+    // the window root names the screen index the selection atom carries, which is not always zero (§5.2)
+    xcb_get_geometry_cookie_t screen_geometry_cookie = xcb_get_geometry(connection, selection_native->state->window);
+    xcb_get_geometry_reply_t* screen_geometry = xcb_get_geometry_reply(connection, screen_geometry_cookie, nullptr);
+    ASSERT_NE(screen_geometry, nullptr);
+    xcb_screen_iterator_t roots = xcb_setup_roots_iterator(xcb_get_setup(connection));
+    int screen_index = 0;
+    for (; roots.rem != 0; xcb_screen_next(&roots), screen_index++) {
+        // the root the window reports names the screen the adapter reads (§5.2)
+        if (roots.data->root == screen_geometry->root)
+            break;
+    }
+    std::free(screen_geometry);
+    // the compositor selection is read first, because a real manager must not be displaced (§5.2)
+    const std::string atom_name = "_NET_WM_CM_S" + std::to_string(screen_index);
+    const xcb_intern_atom_cookie_t atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(atom_name.size()), atom_name.c_str());
+    xcb_intern_atom_reply_t* atom_reply = xcb_intern_atom_reply(connection, atom_cookie, nullptr);
+    ASSERT_NE(atom_reply, nullptr);
+    const xcb_atom_t compositor_atom = atom_reply->atom;
+    std::free(atom_reply);
+    const xcb_get_selection_owner_cookie_t selection_cookie = xcb_get_selection_owner(connection, compositor_atom);
+    xcb_get_selection_owner_reply_t* selection = xcb_get_selection_owner_reply(connection, selection_cookie, nullptr);
+    ASSERT_NE(selection, nullptr);
+    const bool claimed = selection->owner == XCB_NONE;
+    std::free(selection);
+    if (claimed) {
+        // the selection window holds the compositor selection, which is all the adapter reads (§5.2)
+        xcb_set_selection_owner(connection, selection_native->state->window, compositor_atom, XCB_CURRENT_TIME);
+        // the request is flushed, because the owner and popup creation read the selection next (§5.2)
+        xcb_flush(connection);
+    }
+    // the claimed selection is released with the window the test owns, which restores the display (§5.2)
+    const auto release_selection = [connection, compositor_atom, claimed] {
+        // an unclaimed display is left alone, because a real compositor owns it (§5.2)
+        if (!claimed)
+            return;
+        // the owner window gives the selection back, which no compositor needs after the test (§5.2)
+        xcb_set_selection_owner(connection, XCB_NONE, compositor_atom, XCB_CURRENT_TIME);
+        // the release is flushed before the windows are destroyed (§5.2)
+        xcb_flush(connection);
+    };
+    // act the popup owner is created after the compositor exists, which is the order a real session follows (§5.1)
+    WindowOptions owner_options;
+    owner_options.title = "albor-vulkan-x11-alpha-owner";
+    owner_options.size = Size{240.0f, 180.0f};
+    const std::unique_ptr<PlatformWindow> owner = PlatformWindow::create(owner_options);
+    ASSERT_NE(owner, nullptr);
+    // act the popup asks for the card and the cast margin the compositor blends (§5.2)
+    WindowOptions popup_options;
+    popup_options.role = WindowRole::Popup;
+    popup_options.title = "albor-vulkan-x11-alpha-popup";
+    popup_options.size = Size{160.0f + POPUP_CONTENT_INSET * 2.0f, 120.0f + POPUP_CONTENT_INSET * 2.0f};
+    popup_options.content_inset = POPUP_CONTENT_INSET;
+    popup_options.visible = false;
+    popup_options.parent = WindowHandle::from_id(1u);
+    popup_options.native_parent = owner->native_window_handle();
+    popup_options.anchor = Rect{.x = 0.0f, .y = 0.0f, .width = 120.0f, .height = 24.0f};
+    const std::unique_ptr<PlatformWindow> popup = PlatformWindow::create(popup_options);
+    ASSERT_NE(popup, nullptr);
+    // a display without a 32-bit visual keeps the opaque fallback, which the platform suite pins (§5.2)
+    if (!popup->popup_presents_alpha()) {
+        release_selection();
+        GTEST_SKIP() << "no 32-bit visual on this display";
+    }
+    // assert the owner reports the display capability while its own window stays opaque (§5.2)
+    EXPECT_TRUE(owner->popup_presents_alpha());
+    EXPECT_FALSE(owner->metrics().translucent);
+    AlborRendererBackend backend;
+    if (!backend.ready()) {
+        release_selection();
+        GTEST_SKIP() << "no vulkan device on this host";
+    }
+    const WindowMetrics metrics = popup->metrics();
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(popup->native_handle(), metrics);
+    ASSERT_NE(surface, nullptr);
+    // a driver that grants only opaque alpha keeps the framework fallback, which the platform test covers (§5.2)
+    if (!surface->translucent()) {
+        release_selection();
+        GTEST_SKIP() << "the vulkan surface grants only opaque alpha";
+    }
+    // act the popup presents a transparent scene with the card inside its cast margin (§6.2)
+    popup->show();
+    FrameScene scene(metrics, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    DrawCommand card = DrawCommand::rounded_rectangle(Rect::from_origin_size(Point{POPUP_CONTENT_INSET, POPUP_CONTENT_INSET}, Size{metrics.logical_size.width - POPUP_CONTENT_INSET * 2.0f, metrics.logical_size.height - POPUP_CONTENT_INSET * 2.0f}), 8.0f, Paint{.fill = Color::rgb(0.2f, 0.3f, 0.4f)});
+    card.set_clip(Rect::from_origin_size(Point{0.0f, 0.0f}, metrics.logical_size));
+    scene.add_command(card);
+    backend.execute_frame(*surface, scene);
+    const std::vector<std::uint8_t> pixels = surface->read_pixels();
+    // assert the corner outside the card is transparent and the card centre stays opaque (§5.2, §6.2)
+    const std::size_t width = static_cast<std::size_t>(metrics.pixel_size.width);
+    const std::size_t height = static_cast<std::size_t>(metrics.pixel_size.height);
+    ASSERT_EQ(pixels.size(), width * height * 4u);
+    EXPECT_EQ(pixels[3], 0u);
+    const std::size_t centre = ((height / 2u) * width + width / 2u) * 4u;
+    EXPECT_EQ(pixels[centre + 3u], 255u);
+    // act the popup is dismissed and opened again, which a control does when it reopens (§5.1)
+    const std::uint64_t reopened_presented = vulkan_presented_frames();
+    popup->hide();
+    popup->show();
+    backend.execute_frame(*surface, scene);
+    const std::vector<std::uint8_t> reopened = surface->read_pixels();
+    // assert the reopened surface presented another frame, which a stale wsi surface would refuse (§6.3)
+    EXPECT_GE(vulkan_presented_frames(), reopened_presented + 1u);
+    // assert the reopened surface still carries a transparent corner (§5.2)
+    ASSERT_EQ(reopened.size(), width * height * 4u);
+    EXPECT_EQ(reopened[3], 0u);
+    // cleanup the claimed selection is released, and both windows leave the display (§5.2)
+    release_selection();
+    popup->close();
+    owner->close();
+    selection_owner->close();
+}
+#endif
