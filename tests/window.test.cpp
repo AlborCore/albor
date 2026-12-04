@@ -170,6 +170,69 @@ TEST(WindowOptions, DefaultIsANormalUnrestrictedWindow) {
     EXPECT_TRUE(options.visible);
 }
 
+TEST(WindowOptions, AResizableDialogOffersMinimizeAndMaximize) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    // act, assert
+    EXPECT_TRUE(options.allows_minimize());
+    EXPECT_TRUE(options.allows_maximize());
+}
+
+TEST(WindowOptions, AFixedDialogOffersNeitherMinimizeNorMaximize) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.resizable = false;
+    // act, assert
+    EXPECT_FALSE(options.allows_minimize());
+    EXPECT_FALSE(options.allows_maximize());
+}
+
+TEST(WindowOptions, AResizableNormalWindowOffersMaximizeButNotMinimize) {
+    // arrange, act
+    const WindowOptions options;
+    // assert
+    EXPECT_FALSE(options.allows_minimize());
+    EXPECT_TRUE(options.allows_maximize());
+}
+
+TEST(WindowOptions, AFixedNormalWindowOffersNeitherMinimizeNorMaximize) {
+    // arrange
+    WindowOptions options;
+    options.resizable = false;
+    // act, assert
+    EXPECT_FALSE(options.allows_minimize());
+    EXPECT_FALSE(options.allows_maximize());
+}
+
+TEST(WindowOptions, AResizableToolWindowOffersMaximizeButNotMinimize) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Tool;
+    // act, assert
+    EXPECT_FALSE(options.allows_minimize());
+    EXPECT_TRUE(options.allows_maximize());
+}
+
+TEST(WindowOptions, AFixedToolWindowOffersNeitherMinimizeNorMaximize) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Tool;
+    options.resizable = false;
+    // act, assert
+    EXPECT_FALSE(options.allows_minimize());
+    EXPECT_FALSE(options.allows_maximize());
+}
+
+TEST(WindowOptions, APopupNeverOffersMinimize) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Popup;
+    // act, assert
+    EXPECT_FALSE(options.allows_minimize());
+}
+
 TEST(WindowOptions, TheDefaultOptionsAreValid) {
     // arrange, act
     const WindowOptions options;

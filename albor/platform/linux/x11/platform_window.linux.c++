@@ -59,6 +59,18 @@ namespace albor::x11
         // the popup menu type, which a compositor draws without chrome or shadow (§5.1)
         xcb_atom_t net_wm_window_type_popup_menu = XCB_ATOM_NONE;
 
+        // the dialog type, which a window manager draws dialog chrome for (§5.1)
+        xcb_atom_t net_wm_window_type_dialog = XCB_ATOM_NONE;
+
+        // the size hints property a fixed window pins its extent with (§5.1)
+        xcb_atom_t wm_normal_hints = XCB_ATOM_NONE;
+
+        // the size hints type the property carries (§5.1)
+        xcb_atom_t wm_size_hints = XCB_ATOM_NONE;
+
+        // the motif hints property a fixed window drops resize, minimize and maximize with (§5.1)
+        xcb_atom_t motif_wm_hints = XCB_ATOM_NONE;
+
         // the icon property, which the window manager and its switcher read (§5.1)
         xcb_atom_t net_wm_icon = XCB_ATOM_NONE;
     };
@@ -104,6 +116,9 @@ namespace albor::x11
 
         // whether the window is a transient popup, which the window manager never manages (§5.1)
         bool popup = false;
+
+        // whether the frame is fixed, which pins the extent and drops resize and maximize (§5.1)
+        bool fixed_frame = false;
 
         // whether the display can present a popup with per-pixel alpha (§5.2)
         bool popup_alpha = false;
@@ -225,6 +240,46 @@ namespace albor::x11
                 xcb_change_property(connection, XCB_PROP_MODE_REPLACE, state->window, state->atoms.net_wm_name, state->atoms.utf8_string, 8, static_cast<std::uint32_t>(title.size()), title.data());
             // the legacy property carries the same bytes, which a client without the modern property reads
             xcb_change_property(connection, XCB_PROP_MODE_REPLACE, state->window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, static_cast<std::uint32_t>(title.size()), title.data());
+        }
+
+        // the icccm size hint flags a fixed window pins its extent with (§5.1)
+        constexpr std::uint32_t PMIN_SIZE = 1u << 4;
+        constexpr std::uint32_t PMAX_SIZE = 1u << 5;
+        constexpr std::uint32_t PBASE_SIZE = 1u << 8;
+
+        // the motif hint flag and functions a fixed frame keeps (§5.1)
+        constexpr std::uint32_t MOTIF_HINTS_FUNCTIONS = 1u << 0;
+        constexpr std::uint32_t MOTIF_FUNC_MOVE = 1u << 2;
+        constexpr std::uint32_t MOTIF_FUNC_CLOSE = 1u << 5;
+
+        // write the icccm size hints that pin a fixed window to one extent (§5.1)
+        void write_fixed_size_hints(X11WindowState* state, std::uint16_t width, std::uint16_t height) {
+            // a display without either atom cannot carry the hint, which leaves the manager default (§5.1)
+            if (state->atoms.wm_normal_hints == XCB_ATOM_NONE || state->atoms.wm_size_hints == XCB_ATOM_NONE)
+                return;
+            // the icccm block always carries every field, and the flags name the ones that apply (§5.1)
+            const std::uint32_t hints[18] = {
+                PMIN_SIZE | PMAX_SIZE | PBASE_SIZE, 0, 0, 0, 0, width, height, width, height, 0, 0, 0, 0, 0, 0, width, height, 0,
+            };
+            xcb_change_property(state->connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.wm_normal_hints, state->atoms.wm_size_hints, 32, 18, hints);
+        }
+
+        // write the motif functions a fixed frame keeps, which drops resize, minimize and maximize (§5.1)
+        void write_fixed_frame_hints(X11WindowState* state) {
+            // a display without the motif atom keeps the manager default (§5.1)
+            if (state->atoms.motif_wm_hints == XCB_ATOM_NONE)
+                return;
+            // the five motif words are flags, functions, decorations, input mode and status (§5.1)
+            const std::uint32_t hints[5] = {MOTIF_HINTS_FUNCTIONS, MOTIF_FUNC_MOVE | MOTIF_FUNC_CLOSE, 0, 0, 0};
+            xcb_change_property(state->connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.motif_wm_hints, state->atoms.motif_wm_hints, 32, 5, hints);
+        }
+
+        // write the dialog type a window manager draws with its dialog chrome (§5.1)
+        void write_dialog_type(X11WindowState* state) {
+            // a display without either atom cannot name the type, which leaves the manager default (§5.1)
+            if (state->atoms.net_wm_window_type == XCB_ATOM_NONE || state->atoms.net_wm_window_type_dialog == XCB_ATOM_NONE)
+                return;
+            xcb_change_property(state->connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.net_wm_window_type, XCB_ATOM_ATOM, 32, 1, &state->atoms.net_wm_window_type_dialog);
         }
 
         // recover a straight colour channel from a premultiplied one, which a window manager blends with (§5.1)
@@ -794,6 +849,10 @@ namespace albor::x11
         state->atoms.wm_transient_for = intern_atom(connection->connection(), "WM_TRANSIENT_FOR");
         state->atoms.net_wm_window_type = intern_atom(connection->connection(), "_NET_WM_WINDOW_TYPE");
         state->atoms.net_wm_window_type_popup_menu = intern_atom(connection->connection(), "_NET_WM_WINDOW_TYPE_POPUP_MENU");
+        state->atoms.net_wm_window_type_dialog = intern_atom(connection->connection(), "_NET_WM_WINDOW_TYPE_DIALOG");
+        state->atoms.wm_normal_hints = intern_atom(connection->connection(), "WM_NORMAL_HINTS");
+        state->atoms.wm_size_hints = intern_atom(connection->connection(), "WM_SIZE_HINTS");
+        state->atoms.motif_wm_hints = intern_atom(connection->connection(), "_MOTIF_WM_HINTS");
         state->atoms.net_wm_icon = intern_atom(connection->connection(), "_NET_WM_ICON");
         // a popup names its owner and its menu type, which a compositor draws without chrome or shadow (§5.1)
         if (state->popup) {
@@ -803,6 +862,15 @@ namespace albor::x11
             // the menu type is what tells the compositor the surface is a popup rather than a window (§5.1)
             if (state->atoms.net_wm_window_type != XCB_ATOM_NONE && state->atoms.net_wm_window_type_popup_menu != XCB_ATOM_NONE)
                 xcb_change_property(connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.net_wm_window_type, XCB_ATOM_ATOM, 32, 1, &state->atoms.net_wm_window_type_popup_menu);
+        }
+        // a dialog names the type a window manager draws dialog chrome for, which is best effort (§5.1)
+        if (!state->popup && options.role == WindowRole::Dialog)
+            write_dialog_type(state.get());
+        // a fixed frame pins its extent and drops resize, minimize and maximize where motif hints are honored (§5.1)
+        state->fixed_frame = !state->popup && !options.resizable;
+        if (state->fixed_frame) {
+            write_fixed_size_hints(state.get(), width, height);
+            write_fixed_frame_hints(state.get());
         }
         // the close request is registered, so the window manager asks instead of killing the client
         if (!state->popup && state->atoms.protocols != XCB_ATOM_NONE && state->atoms.delete_window != XCB_ATOM_NONE)
@@ -929,6 +997,9 @@ namespace albor::x11
         // the request is logical, which the server sizes in device pixels (AD-27)
         const std::uint16_t width = pixel_extent(size.width, m_state->scale_factor);
         const std::uint16_t height = pixel_extent(size.height, m_state->scale_factor);
+        // a fixed frame pins the new extent, which keeps a programmatic resize allowed (§5.1)
+        if (m_state->fixed_frame)
+            write_fixed_size_hints(m_state.get(), width, height);
         const std::uint32_t values[] = {width, height};
         // the metrics follow the request at once, which a configure event later confirms (AD-27)
         update_metrics(m_state.get(), width, height);
