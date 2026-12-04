@@ -116,13 +116,15 @@ namespace albor
             if (m_frame_hook)
                 m_frame_hook();
             const FrameProfileScope submit_scope;
+            // the presented count is read before the hand off, because the render thread may finish the frame first (§5.2)
+            const std::uint64_t presented = m_executor->executed_count();
             const bool submitted = m_executor->submit(*m_surface, scene);
             // the source path reports the same split as the tree path, so the two runs stay comparable (§6.1)
             profile_ui_frame(build_ms, submit_scope.elapsed_ms());
             m_frame_index++;
             // a popup's first presented frame is the shape the window server shadows (§5.2)
             if (submitted)
-                note_frame_submitted();
+                note_frame_submitted(presented);
             return;
         }
         // the instant is read first, because the delta is measured against the frame before this one (§7.3)
@@ -157,13 +159,15 @@ namespace albor
         if (m_frame_hook)
             m_frame_hook();
         const FrameProfileScope submit_scope;
+        // the presented count is read before the hand off, because the render thread may finish the frame first (§5.2)
+        const std::uint64_t presented = m_executor->executed_count();
         const bool submitted = m_pipeline->submit(scene);
         // the build and the submit are what the ui thread spends on the frame, which the profile reports (§6.1)
         profile_ui_frame(build_ms, submit_scope.elapsed_ms());
         m_frame_index++;
         // a popup's first presented frame is the shape the window server shadows (§5.2)
         if (submitted)
-            note_frame_submitted();
+            note_frame_submitted(presented);
     }
 
     void WindowStage::request_full_frame() {
@@ -326,19 +330,17 @@ namespace albor
         m_pipeline->set_background(m_clear);
     }
 
-    void WindowStage::note_frame_submitted() {
+    void WindowStage::note_frame_submitted(std::uint64_t presented_before) {
         // only a popup the window server shadows has a shadow to recompute, which skips every other frame (§5.2)
         if (m_window == nullptr || m_window->options().role != WindowRole::Popup || m_popup_shadow_invalidated)
             return;
         // a platform that draws no window shadow has nothing to read from the frame, so no flush is owed (§5.2)
         if (!m_window->popup_shadow_from_window_server())
             return;
-        // the presented count is read first, because a dropped or refused scene never presents (§6.1)
-        const std::uint64_t presented = m_executor->executed_count();
         // the frame must land before the shadow shape is read, which the server reads from it (§5.2)
         m_executor->flush();
         // a scene that did not present leaves the latch open, so a later frame retries the recompute (§5.2)
-        if (m_executor->executed_count() == presented)
+        if (m_executor->executed_count() == presented_before)
             return;
         // the platform recomputes the shadow from the frame it just presented (§5.2)
         m_window->invalidate_popup_shadow();
