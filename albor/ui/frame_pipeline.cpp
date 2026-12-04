@@ -58,8 +58,8 @@ namespace albor
             if (m_root != nullptr)
                 m_root->clear_damage_region();
         }
-        // stage one culls only when the surface keeps its target between frames (§6.1)
-        const bool cull_commands = m_surface != nullptr && m_surface->retains_target();
+        // a translucent surface is rebuilt whole, because the damage copy cannot reproduce its clear (§6.1)
+        const bool cull_commands = m_surface != nullptr && m_surface->retains_target() && m_background.alpha >= 1.0f;
         // the layout and the record pass run on the ui thread, which is what stage one is (§6.1, AD-18)
         m_last_scene = m_builder.build(*m_root, metrics, m_background, cull_commands);
         // the frame is counted after a successful build, so a failed build is not counted (§6.1)

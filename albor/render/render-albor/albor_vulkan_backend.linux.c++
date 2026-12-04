@@ -783,6 +783,9 @@ namespace albor::render
             // the byte offset of the range the stage indexes (§6.3)
             VkDeviceSize offset = 0;
 
+            // the byte range the stage may read, which a one vertex shadow query and a full batch cannot share (§6.3)
+            VkDeviceSize range = 0;
+
             // the texel the fragment samples, which a white texel stands in for a solid draw (§6.3, §6.4)
             VkImageView paint = VK_NULL_HANDLE;
 
@@ -2567,9 +2570,9 @@ namespace albor::render
         VkDescriptorSet AlborRenderSurface::descriptor_for(FrameSlot& slot, VkBuffer vertices, VkDeviceSize vertex_offset, VkDeviceSize vertex_range, VkImageView paint, VkImageView blur) {
             DeviceState& state = device_state();
             // a set the frame already wrote for this exact key is rebound rather than allocated again (§6.3)
-            const DescriptorKey key{.vertices = vertices, .offset = vertex_offset, .paint = paint, .blur = blur};
+            const DescriptorKey key{.vertices = vertices, .offset = vertex_offset, .range = vertex_range, .paint = paint, .blur = blur};
             for (const DescriptorEntry& entry : slot.descriptors) {
-                if (entry.key.vertices == key.vertices && entry.key.offset == key.offset && entry.key.paint == key.paint && entry.key.blur == key.blur)
+                if (entry.key.vertices == key.vertices && entry.key.offset == key.offset && entry.key.range == key.range && entry.key.paint == key.paint && entry.key.blur == key.blur)
                     return entry.set;
             }
             // the set is allocated from the slot pool, which a reset recycles (§6.3)

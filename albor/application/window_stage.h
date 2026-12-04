@@ -121,7 +121,7 @@ namespace albor
         void apply_background();
 
         // recompute the window shadow once the first popup frame was presented, which the server shadows (§5.2)
-        void note_frame_submitted();
+        void note_frame_submitted(std::uint64_t presented_before);
 
         // apply the dialog keyboard conventions to a key no control claimed (§8.3)
         void apply_dialog_key(Event& event);
