@@ -301,6 +301,39 @@ TEST(HeadlessPipelineChecks, AHeadlessWindowKeepsItsTitle) {
     EXPECT_EQ(window->title(), "Headless Run");
 }
 
+TEST(HeadlessPipelineChecks, AHeadlessNormalWindowExposesEveryChromeAction) {
+    // arrange a default normal window, whose role carries the standard frame (§5.1)
+    WindowOptions options;
+    options.size = Size{SURFACE_WIDTH, SURFACE_HEIGHT};
+    // act
+    const std::unique_ptr<headless::HeadlessPlatformWindow> window = headless::HeadlessPlatformWindow::create(options);
+    // assert the resolved chrome is what every adapter receives (§5.1, §5.3)
+    ASSERT_NE(window, nullptr);
+    const WindowChrome chrome = window->chrome();
+    EXPECT_TRUE(chrome.resizable);
+    EXPECT_TRUE(chrome.minimizable);
+    EXPECT_TRUE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+}
+
+TEST(HeadlessPipelineChecks, AHeadlessDialogExposesItsResolvedOverrides) {
+    // arrange a dialog that overrides resize and minimize only (§5.1)
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.resizable = true;
+    options.minimizable = true;
+    options.size = Size{SURFACE_WIDTH, SURFACE_HEIGHT};
+    // act
+    const std::unique_ptr<headless::HeadlessPlatformWindow> window = headless::HeadlessPlatformWindow::create(options);
+    // assert the resolved chrome keeps the dialog defaults for the two unset flags (§5.1, §5.3)
+    ASSERT_NE(window, nullptr);
+    const WindowChrome chrome = window->chrome();
+    EXPECT_TRUE(chrome.resizable);
+    EXPECT_TRUE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+}
+
 TEST(HeadlessPipelineChecks, AHeadlessEventLoopPumpsOnce) {
     // arrange a loop that counts how many times it was pumped (§4.1)
     headless::HeadlessEventLoop loop;

@@ -87,6 +87,9 @@ namespace albor::headless
         // hand out the title, which a headless test asserts on because nothing is drawn (§5.3)
         [[nodiscard]] const std::string& title() const;
 
+        // report the frame actions the options resolved, which a headless test asserts on (§5.1, §5.3)
+        [[nodiscard]] WindowChrome chrome() const;
+
         // hand out how many times the window was activated, which a modality test asserts on (§5.1)
         [[nodiscard]] std::size_t activation_count() const;
 
@@ -105,6 +108,9 @@ namespace albor::headless
 
         // the title this window keeps, because a headless run has nothing to draw it on (§5.3)
         std::string m_title;
+
+        // the frame actions the options resolved, which no display re-derives (§5.1)
+        WindowChrome m_chrome;
 
         // whether a frame was asked for and not yet drawn, which is the per window pacing flag (§4.3, AD-18b)
         bool m_frame_requested = false;

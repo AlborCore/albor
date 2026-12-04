@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "albor/core/geometry.h"
@@ -60,6 +61,28 @@ namespace albor
         friend bool operator==(const DialogConventions& lhs, const DialogConventions& rhs) = default;
     };
 
+    // the native frame actions a window offers, which the role defaults supply unless an option overrides them (§5.1)
+    struct WindowChrome
+    {
+        // whether the user may resize the frame, where false pins its extent
+        bool resizable = true;
+
+        // whether the frame offers the minimize action
+        bool minimizable = true;
+
+        // whether the frame offers the maximize action, which requires resize
+        bool maximizable = true;
+
+        // whether the frame offers the title bar close action
+        bool closable = true;
+
+        // compare two chrome sets field by field
+        friend bool operator==(const WindowChrome& lhs, const WindowChrome& rhs) = default;
+    };
+
+    // the chrome the role carries when an option does not override it (§5.1)
+    [[nodiscard]] WindowChrome default_window_chrome(WindowRole role);
+
     // the creation time description of a window, which the platform turns into a native window (§5.1)
     struct WindowOptions
     {
@@ -84,8 +107,17 @@ namespace albor
         // the keyboard and focus conventions a dialog follows, which is default for every other role (§5.1, §8.3)
         DialogConventions dialog{};
 
-        // whether the user may resize the window, where false is a fixed frame that offers only move and close (§5.1)
-        bool resizable = true;
+        // whether the user may resize the window, where unset adopts the role default and false pins the frame (§5.1)
+        std::optional<bool> resizable;
+
+        // whether the frame offers minimize, where unset adopts the role default (§5.1)
+        std::optional<bool> minimizable;
+
+        // whether the frame offers maximize, where unset adopts the role default and true requires resize (§5.1)
+        std::optional<bool> maximizable;
+
+        // whether the frame offers the title bar close action, where unset adopts the role default (§5.1)
+        std::optional<bool> closable;
 
         // whether the window is on screen as soon as it is created
         bool visible = true;
@@ -114,11 +146,20 @@ namespace albor
         // report whether the role participates in the ordinary application window layer
         [[nodiscard]] bool is_top_level() const;
 
-        // report whether the native frame offers the minimize action, which a dialog does while it is resizable (§5.1)
+        // resolve the four frame flags once against the role defaults (§5.1)
+        [[nodiscard]] WindowChrome chrome() const;
+
+        // report whether the native frame may be resized (§5.1)
+        [[nodiscard]] bool allows_resize() const;
+
+        // report whether the native frame offers the minimize action (§5.1)
         [[nodiscard]] bool allows_minimize() const;
 
-        // report whether the native frame offers the maximize action, which follows the resize flag (§5.1)
+        // report whether the native frame offers the maximize action (§5.1)
         [[nodiscard]] bool allows_maximize() const;
+
+        // report whether the native frame offers the close action (§5.1)
+        [[nodiscard]] bool allows_close() const;
 
         // compare two option sets field by field
         friend bool operator==(const WindowOptions& lhs, const WindowOptions& rhs) = default;

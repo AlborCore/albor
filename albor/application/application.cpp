@@ -254,7 +254,6 @@ namespace albor
         options.size = Size{.width = size.width + inset * 2.0f, .height = size.height + inset * 2.0f};
         options.content_inset = inset;
         options.visible = false;
-        options.resizable = false;
         options.parent = owner;
         options.anchor = anchor_rect;
         // the plate colour is only the opaque fallback, because a translucent surface clears transparent (§5.2, §6.1)

@@ -333,6 +333,14 @@ minimizable(struct libdecor_frame_cairo *frame_cairo) {
 }
 
 static bool
+maximizable(struct libdecor_frame_cairo *frame_cairo) {
+	return libdecor_frame_has_capability(&frame_cairo->frame,
+					     LIBDECOR_ACTION_RESIZE) &&
+	       libdecor_frame_has_capability(&frame_cairo->frame,
+					     LIBDECOR_ACTION_FULLSCREEN);
+}
+
+static bool
 closeable(struct libdecor_frame_cairo *frame_cairo) {
 	return libdecor_frame_has_capability(&frame_cairo->frame,
 					     LIBDECOR_ACTION_CLOSE);
@@ -553,7 +561,7 @@ libdecor_plugin_cairo_frame_new(struct libdecor_plugin *plugin)
 static void
 toggle_maximized(struct libdecor_frame *const frame)
 {
-	if (!resizable((struct libdecor_frame_cairo *)frame))
+	if (!maximizable((struct libdecor_frame_cairo *)frame))
 		return;
 
 	if (!(libdecor_frame_get_window_state(frame) &
@@ -1207,7 +1215,7 @@ draw_component_content(struct libdecor_frame_cairo *frame_cairo,
 
 	/* capabilities of decorations */
 	cap_min = minimizable(frame_cairo);
-	cap_max = resizable(frame_cairo);
+	cap_max = maximizable(frame_cairo);
 	cap_close = closeable(frame_cairo);
 
 	scale = border_component_get_scale(border_component);
