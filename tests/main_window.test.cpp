@@ -1848,12 +1848,22 @@ TEST(MainWindow, APopupShadowIsRecomputedOnceAfterItsFirstFrame) {
     // act a resize changes the shape, which needs a new recompute after the next frame (§5.2)
     stage.resized(*renderer, window);
     stage.request_full_frame();
-    stage.run_frame(window);
+    for (int tick = 0; tick < 50 && native->shadow_invalidations < 2; tick++) {
+        // the next tick submits the rebuilt frame, which the executor may still be executing (§6.1)
+        stage.run_frame(window);
+        // the loop yields so the render thread can finish the frame (§6.1)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     EXPECT_EQ(native->shadow_invalidations, 2u);
     // act a retained surface is re-shown, which needs the shadow recomputed from its next frame (§5.2)
     stage.rearm_popup_shadow();
     stage.request_full_frame();
-    stage.run_frame(window);
+    for (int tick = 0; tick < 50 && native->shadow_invalidations < 3; tick++) {
+        // the next tick submits the re-shown frame, which the executor may still be executing (§6.1)
+        stage.run_frame(window);
+        // the loop yields so the render thread can finish the frame (§6.1)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     EXPECT_EQ(native->shadow_invalidations, 3u);
 }
 
