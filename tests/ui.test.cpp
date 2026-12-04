@@ -2607,6 +2607,34 @@ TEST(FramePipeline, ARetainingSurfaceLetsTheBuildCull) {
     EXPECT_EQ(untouched->draws, untouched_draws);
 }
 
+TEST(FramePipeline, ATranslucentBackgroundKeepsTheWholeCommandList) {
+    // arrange a column whose child changes under a background a damage copy cannot reproduce (§6.1)
+    BindingEngine engine;
+    auto root = std::make_unique<ColumnLayout>();
+    root->set_gap(20.0f);
+    auto first = std::make_unique<TestNode>();
+    auto second = std::make_unique<TestNode>();
+    TestNode* changed = first.get();
+    TestNode* untouched = second.get();
+    root->add_child(std::move(first));
+    root->add_child(std::move(second));
+    FramePipeline pipeline(engine, std::move(root));
+    RetainingPipelineSurface surface;
+    pipeline.set_surface(&surface);
+    pipeline.set_background(Color::rgba(0.0f, 0.0f, 0.0f, 0.5f));
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{100.0f, 200.0f}, 1.0f);
+    const std::shared_ptr<const FrameScene> full = pipeline.build(metrics);
+    const std::size_t untouched_draws = untouched->draws;
+    changed->invalidate();
+    // act
+    const std::shared_ptr<const FrameScene> scene = pipeline.build_if_dirty(metrics);
+    // assert a translucent frame stays whole, because its clear has no opaque replacement (§6.1)
+    ASSERT_NE(scene, nullptr);
+    EXPECT_FALSE(scene->culls_commands());
+    EXPECT_EQ(scene->command_count(), full->command_count());
+    EXPECT_EQ(untouched->draws, untouched_draws + 1u);
+}
+
 TEST(FramePipeline, ANonRetainingSurfaceReceivesTheWholeCommandList) {
     // arrange a column whose child changes, presented by a surface that keeps no pixels (§6.1)
     BindingEngine engine;

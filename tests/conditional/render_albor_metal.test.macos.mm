@@ -143,6 +143,33 @@ TEST(AlborRendererBackendChecks, ATranslucentSurfaceKeepsTheCardCornerTransparen
     EXPECT_EQ(pixels[centre + 3u], 255u);
 }
 
+TEST(AlborRendererBackendChecks, ACardAfterASoftShadowSurvivesARetainedFrame) {
+    // arrange a transparent popup whose card paints over a cast on every retained frame (§5.2, §6.1)
+    albor::render::AlborRendererBackend backend;
+    const WindowMetrics metrics = WindowMetrics::from_logical(AlborSize{48.0f, 48.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    FrameScene scene(metrics, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+    scene.add_command(DrawCommand::shadow(AlborRect::from_origin_size(AlborPoint{8.0f, 8.0f}, AlborSize{32.0f, 32.0f}), 6.0f, Shadow{.color = Color::rgba(0.0f, 0.0f, 0.0f, 0.6f), .offset = AlborPoint{0.0f, 4.0f}, .blur = 8.0f}));
+    DrawCommand card = DrawCommand::rounded_rectangle(AlborRect::from_origin_size(AlborPoint{10.0f, 10.0f}, AlborSize{28.0f, 28.0f}), 4.0f, Paint{.fill = Color::rgb(0.0f, 0.0f, 1.0f)});
+    card.set_clip(AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, metrics.logical_size));
+    scene.add_command(std::move(card));
+    // act three frames reuse the retained slots, which a warm frame must keep drawing (§6.1, AD-06)
+    for (int frame = 0; frame < 3; frame++)
+        backend.execute_frame(*surface, scene);
+    const std::vector<std::uint8_t> pixels = surface->read_pixels();
+    // assert the card still paints over the cast, which a skipped card would leave in shadow
+    ASSERT_EQ(pixels.size(), 48u * 48u * 4u);
+    const std::size_t card_pixel = (24u * 48u + 24u) * 4u;
+    EXPECT_EQ(pixels[card_pixel], 0u);
+    EXPECT_EQ(pixels[card_pixel + 1u], 0u);
+    EXPECT_EQ(pixels[card_pixel + 2u], 255u);
+    EXPECT_EQ(pixels[card_pixel + 3u], 255u);
+    // assert the cast beside the card also survived, which a shadow dropped from the frame would leave clear
+    const std::size_t cast_pixel = (24u * 48u + 9u) * 4u;
+    EXPECT_GT(pixels[cast_pixel + 3u], 0u);
+}
+
 TEST(AlborRendererBackendChecks, APartialFramePreservesPixelsOutsideItsDamage) {
     // arrange a full frame that paints the whole target blue (§6.1)
     albor::render::AlborRendererBackend backend;
