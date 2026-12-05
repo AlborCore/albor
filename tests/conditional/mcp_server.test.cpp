@@ -8,6 +8,7 @@
 #include "albor/automation/automation_registry.h"
 #include "albor/automation/automation_session.h"
 #include "albor/automation/capture_commands.h"
+#include "albor/automation/deferred_reply.h"
 #include "albor/automation/mcp_server.h"
 #include "albor/automation/semantic_commands.h"
 #include "albor/core/json.h"
@@ -781,6 +782,105 @@ TEST(McpServer, AnArgumentThatSkipsASlotIsRefusedRatherThanShifted) {
     ASSERT_NE(error, nullptr);
     EXPECT_EQ(error->member("code")->as_number(), -32602.0);
     EXPECT_EQ(fixture.server->layer_calls(), 0U);
+}
+
+TEST(McpServer, ADeferredToolCallAnswersOnTheNextPoll) {
+    // arrange a route whose capture is still on a worker (§6.1, §10.3)
+    const std::shared_ptr<DeferredReply> reply = std::make_shared<DeferredReply>();
+    McpRoute route;
+    route.permitted_commands = [] { return std::vector<std::string>{"capture.screenshot"}; };
+    route.run = [reply](std::string_view) { return AutomationResult::deferred(reply); };
+    McpServer server(std::move(route));
+    // act the call arrives while the worker is still running (§10.3)
+    const std::optional<std::string> first = server.handle_line(R"({"jsonrpc":"2.0","id":50,"method":"tools/call","params":{"name":"capture.screenshot","arguments":{}}})");
+    // assert the transport is told to wait, because no answer exists yet (§6.1, §10.3)
+    EXPECT_FALSE(first.has_value());
+    EXPECT_TRUE(server.waiting());
+    EXPECT_FALSE(server.poll().has_value());
+    // act the worker completes the picture (§6.1)
+    reply->complete(AutomationResult::answered(ValueKind::Image, std::string("\x89PNG", 4)));
+    const std::optional<std::string> answered = server.poll();
+    // assert the reply echoes the request id as an image block (§10.3)
+    ASSERT_TRUE(answered.has_value());
+    const std::optional<core::Json> parsed = core::Json::parse(*answered);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->member("id")->as_number(), 50.0);
+    const core::Json* content = parsed->member("result")->member("content");
+    ASSERT_NE(content, nullptr);
+    ASSERT_EQ(content->as_array().size(), 1U);
+    const core::Json& block = content->as_array().at(0);
+    EXPECT_EQ(block.member("type")->as_string(), "image");
+    EXPECT_EQ(block.member("mimeType")->as_string(), "image/png");
+    EXPECT_EQ(block.member("data")->as_string(), "iVBORw==");
+    // assert the pending state ended, because the reply was delivered once (§10.3)
+    EXPECT_FALSE(server.waiting());
+    EXPECT_FALSE(server.poll().has_value());
+}
+
+TEST(McpServer, ADeferredRefusalBecomesAJsonRpcError) {
+    // arrange a route whose worker will refuse the call (§6.1, §10.3)
+    const std::shared_ptr<DeferredReply> reply = std::make_shared<DeferredReply>();
+    McpRoute route;
+    route.permitted_commands = [] { return std::vector<std::string>{"capture.screenshot"}; };
+    route.run = [reply](std::string_view) { return AutomationResult::deferred(reply); };
+    McpServer server(std::move(route));
+    (void)server.handle_line(R"({"jsonrpc":"2.0","id":51,"method":"tools/call","params":{"name":"capture.screenshot","arguments":{}}})");
+    // act the worker refuses with the layer's own reason (§6.3)
+    reply->complete(AutomationResult::refused("the frame could not be encoded as a png"));
+    const std::optional<std::string> answered = server.poll();
+    // assert the refusal reaches the client as a json-rpc error with that reason (§10.3, AD-20)
+    ASSERT_TRUE(answered.has_value());
+    const std::optional<core::Json> parsed = core::Json::parse(*answered);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->member("id")->as_number(), 51.0);
+    const core::Json* error = parsed->member("error");
+    ASSERT_NE(error, nullptr);
+    EXPECT_EQ(error->member("code")->as_number(), -32000.0);
+    EXPECT_EQ(error->member("message")->as_string(), "the frame could not be encoded as a png");
+}
+
+TEST(McpServer, ADeferredBinaryAnswerNamesItsToolResource) {
+    // arrange a route whose raw capture is still on a worker (§6.3, §10.3)
+    const std::shared_ptr<DeferredReply> reply = std::make_shared<DeferredReply>();
+    McpRoute route;
+    route.permitted_commands = [] { return std::vector<std::string>{"capture.screenshot"}; };
+    route.run = [reply](std::string_view) { return AutomationResult::deferred(reply); };
+    McpServer server(std::move(route));
+    (void)server.handle_line(tools_call("54", "capture.screenshot", R"({"format":"raw"})"));
+    // act the worker completes the exact bytes (§6.3)
+    reply->complete(AutomationResult::answered(ValueKind::Binary, std::string("\x00\x01", 2)));
+    const std::optional<std::string> answered = server.poll();
+    // assert the polled block is the same resource shape the immediate path carries (§10.3)
+    ASSERT_TRUE(answered.has_value());
+    const std::optional<core::Json> parsed = core::Json::parse(*answered);
+    ASSERT_TRUE(parsed.has_value());
+    EXPECT_EQ(parsed->member("id")->as_number(), 54.0);
+    const core::Json& block = parsed->member("result")->member("content")->as_array().at(0);
+    EXPECT_EQ(block.member("type")->as_string(), "resource");
+    const core::Json* resource = block.member("resource");
+    ASSERT_NE(resource, nullptr);
+    EXPECT_EQ(resource->member("uri")->as_string(), "albor://capture.screenshot/1");
+    EXPECT_EQ(resource->member("blob")->as_string(), "AAE=");
+}
+
+TEST(McpServer, ASecondCallCannotStartWhileAReplyIsPending) {
+    // arrange a route that leaves its first call on a worker (§6.1, §10.3)
+    const std::shared_ptr<DeferredReply> reply = std::make_shared<DeferredReply>();
+    McpRoute route;
+    route.permitted_commands = [] { return std::vector<std::string>{"capture.screenshot"}; };
+    route.run = [reply](std::string_view) { return AutomationResult::deferred(reply); };
+    McpServer server(std::move(route));
+    (void)server.handle_line(tools_call("52", "capture.screenshot", "{}"));
+    // act a second call arrives before the first worker finished (§10.3)
+    const std::string second = *server.handle_line(tools_call("53", "capture.screenshot", "{}"));
+    // assert the call is refused rather than answered out of order (§10.3)
+    const std::optional<core::Json> parsed = core::Json::parse(second);
+    ASSERT_TRUE(parsed.has_value());
+    const core::Json* error = parsed->member("error");
+    ASSERT_NE(error, nullptr);
+    EXPECT_EQ(error->member("message")->as_string(), "the previous call has not completed");
+    // assert the refused call never reached the layer, because only one call may own the wire (§10.3)
+    EXPECT_EQ(server.layer_calls(), 1U);
 }
 
 TEST(McpServer, TheCaptureTakesItsFormatFromAPositionalArray) {

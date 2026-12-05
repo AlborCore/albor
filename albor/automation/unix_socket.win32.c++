@@ -161,6 +161,9 @@ namespace albor::automation::platform
                 // a reply that could not be written last frame is retried before anything is read (§10.3)
                 if (!flush_output())
                     return true;
+                // a reply a worker finished since the last pass is delivered before more input is read (§6.1, §10.3)
+                if (deliver_pending())
+                    return true;
                 // whatever the client has sent is answered, and a frame never waits for more (§6.1, §10.3)
                 converse();
                 return true;
@@ -305,10 +308,38 @@ namespace albor::automation::platform
 
             // serve whatever one client has already sent, without waiting, because a frame may not block (§6.1, §10.3)
             void converse() {
-                // whatever has arrived is read, and a client that has sent nothing costs one read (§10.3)
-                char buffer[4096];
                 // the loop drains the pipe, because one non blocking read may leave a line for the next frame (§10.3)
                 for (;;) {
+                    // a request an earlier read already buffered is served before more bytes are read (§10.3)
+                    const std::size_t newline = m_pending.find('\n');
+                    // a buffered line is handled first, because a pending reply must not lose it (§6.1, §10.3)
+                    if (newline != std::string::npos) {
+                        // the line is copied before it is erased, because the handler may not see the next request (§10.3)
+                        std::string line = m_pending.substr(0, newline);
+                        // a carriage return is dropped, so a windows client still works (§10.3)
+                        std::erase(line, '\r');
+                        // the consumed line leaves the buffer, which keeps the next request readable (§10.3)
+                        m_pending.erase(0, newline + 1);
+                        // the line is handled by the connection, which is the only protocol seam (§10.3, AD-20)
+                        const std::optional<std::string> reply = m_connection->handle(line);
+                        // a notification takes no reply, so nothing joins the output (§10.3, §12.2)
+                        if (reply) {
+                            // the reply joins the output, which is flushed before more input is read (§10.3)
+                            m_output += *reply;
+                            // the newline frames the reply for the next read on the client side (§10.3)
+                            m_output.push_back('\n');
+                        }
+                        // a reply that cannot be written ends the conversation (§10.3)
+                        if (!flush_output())
+                            return;
+                        // a reply a worker still owns holds every later line until it lands (§6.1, §10.3)
+                        if (m_connection->waiting())
+                            return;
+                        // the loop continues, because one read may carry several lines (§10.3)
+                        continue;
+                    }
+                    // whatever has arrived is read, and a client that has sent nothing costs one read (§10.3)
+                    char buffer[4096];
                     // the read is attempted, because the pipe is non blocking and a wait would stall the ui (§6.1, §10.3)
                     DWORD got = 0;
                     if (!::ReadFile(m_pipe, buffer, sizeof(buffer), &got, nullptr)) {
@@ -325,42 +356,38 @@ namespace albor::automation::platform
                         drop_client();
                         return;
                     }
-                    // each byte that arrived is placed in the pending line, which is what the protocol frames on (§10.3)
-                    for (DWORD index = 0; index < got; index++) {
-                        const char byte = buffer[index];
-                        // a carriage return is dropped, so a windows client still works (§10.3)
-                        if (byte == '\r')
-                            continue;
-                        // a newline completes a line, which is what a request is (§10.3)
-                        if (byte == '\n') {
-                            // the line is handled by the connection, which is the only protocol seam (§10.3, AD-20)
-                            const std::optional<std::string> reply = m_connection->handle(m_pending);
-                            // the line is cleared, so the next one starts fresh (§10.3)
-                            m_pending.clear();
-                            // a notification takes no reply, so nothing joins the output (§10.3, §12.2)
-                            if (reply) {
-                                // the reply joins the output, which is flushed when the read is done (§10.3)
-                                m_output += *reply;
-                                // the newline frames the reply for the next read on the client side (§10.3)
-                                m_output.push_back('\n');
-                            }
-                            // a reply that cannot be written ends the conversation (§10.3)
-                            if (!flush_output())
-                                return;
-                            // the loop continues, because one read may carry several lines (§10.3)
-                            continue;
-                        }
-                        // a full budget drops the client, because an unfinished line must not grow forever (§10.3, AD-10)
-                        if (m_pending.size() >= MAX_PENDING_LINE) {
-                            // the client is dropped, which releases its pipe and its partial line (§10.3)
-                            drop_client();
-                            // no answer goes to a client that exceeded the budget (§10.3)
-                            return;
-                        }
-                        // any other byte joins the line, which is how the request accumulates (§10.3)
-                        m_pending.push_back(byte);
+                    // the bytes join the pending buffer, which is what the next loop frames on (§10.3)
+                    m_pending.append(buffer, static_cast<std::size_t>(got));
+                    // the partial tail after the last newline is what the budget bounds (§10.3, AD-10)
+                    const std::size_t last = m_pending.find_last_of('\n');
+                    const std::size_t partial = last == std::string::npos ? m_pending.size() : m_pending.size() - last - 1;
+                    // a full budget drops the client, because an unfinished line must not grow forever (§10.3, AD-10)
+                    if (partial >= MAX_PENDING_LINE) {
+                        // the client is dropped, which releases its pipe and its partial line (§10.3)
+                        drop_client();
+                        // no answer goes to a client that exceeded the budget (§10.3)
+                        return;
                     }
                 }
+            }
+
+            // take a reply a worker finished, which reports whether the pass must stop for it (§6.1, §10.3)
+            [[nodiscard]] bool deliver_pending() {
+                // a connection with no pending request is answered by reading the client instead (§10.3)
+                if (!m_connection || !m_connection->waiting())
+                    return false;
+                // the reply is taken when the worker has finished it, and nothing is written while it runs (§6.1)
+                if (const std::optional<std::string> reply = m_connection->poll()) {
+                    // the reply joins the output, which the same pass tries to deliver (§10.3)
+                    m_output += *reply;
+                    // the newline frames the reply for the next read on the client side (§10.3)
+                    m_output.push_back('\n');
+                }
+                // the output is flushed before the pending state is read, because a failure drops the client (§10.3)
+                if (!flush_output())
+                    return true;
+                // a reply that still waits on the worker holds the pass, because no later request may start (§6.1, §10.3)
+                return m_connection && m_connection->waiting();
             }
 
             // write whatever the output buffer holds, retaining the remainder when the client cannot take it now (§10.3)

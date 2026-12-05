@@ -2,11 +2,13 @@
 
 #include <chrono>
 #include <cstdio>
+#include <exception>
 #include <string>
 #include <string_view>
 
 #include "albor/application/application.h"
 #include "albor/automation/capture_commands.h"
+#include "albor/automation/capture_worker.h"
 #include "albor/automation/command_commands.h"
 #include "albor/automation/host/capture_target.h"
 #include "albor/automation/host/input_commands.h"
@@ -119,8 +121,19 @@ namespace albor::automation
         register_semantic_commands(*m_registry, [this] { return semantic_tree(); });
         // commands read the process-wide registry (§10.3, §18.1)
         register_command_commands(*m_registry, [] { return &Application::instance().commands(); });
+        // the encoder is created once and kept across stops, because a close must not join an encode (§6.1, §10.3)
+        if (!m_capture_encoder) {
+            try {
+                // the worker thread starts here, which is the only allocation a start may fail on (§10.3)
+                m_capture_encoder = std::make_unique<CaptureWorker>();
+            }
+            catch (const std::exception&) {
+                // a host without the worker captures synchronously, because automation never breaks a window (§10.3)
+                report("the capture worker could not start; png captures encode on the ui thread");
+            }
+        }
         // the capture reads the active window on demand, which is the only handle a command has (§10.3, §6.3)
-        register_capture_commands(*m_registry, [this](bool popup) { return capture_frame(popup); });
+        register_capture_commands(*m_registry, [this](bool popup) { return capture_frame(popup); }, m_capture_encoder.get());
         // the typing command focuses a control and delivers the text the way a keyboard does (§8.3, §10.3)
         register_input_commands(*m_registry, [this] { return active_root(); });
         // the standard surface is permitted explicitly, because registration alone is not consent (§10.3, AD-10)

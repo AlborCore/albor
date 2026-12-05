@@ -230,3 +230,46 @@ TEST(PngWriter, TheAlphaConversionsRoundAndClamp) {
     EXPECT_EQ(raw[5], 255U);
     EXPECT_EQ(raw[9], 254U);
 }
+
+TEST(PngWriter, TheDenseLevelRoundTripsTheFrame) {
+    // arrange a two by two opaque frame whose four pixels differ, which a reader compares (§6.3)
+    const std::array<std::uint8_t, 16> pixels = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255};
+    // act the worker's level encodes the picture, which must carry the same pixels (§6.1, §10.3)
+    const std::string png = encode_png(2, 2, pixels, PngCompression::Dense);
+    // assert the signature and header are the ones every png carries (ISO 15948)
+    ASSERT_GT(png.size(), 29U);
+    EXPECT_EQ(static_cast<std::uint8_t>(png[0]), 0x89U);
+    EXPECT_EQ(png.substr(1, 3), "PNG");
+    EXPECT_EQ(png.substr(12, 4), "IHDR");
+    EXPECT_EQ(static_cast<std::uint8_t>(png[19]), 2U);
+    EXPECT_EQ(static_cast<std::uint8_t>(png[23]), 2U);
+    // act the chunks are walked, which is what a decoder does before it inflates (§6.3)
+    std::string compressed;
+    std::size_t at = 8;
+    while (at + 12 <= png.size()) {
+        // the length is a big endian word, which the chunk header spells (§6.3)
+        const std::uint32_t length = (static_cast<std::uint32_t>(static_cast<std::uint8_t>(png[at])) << 24) | (static_cast<std::uint32_t>(static_cast<std::uint8_t>(png[at + 1])) << 16) | (static_cast<std::uint32_t>(static_cast<std::uint8_t>(png[at + 2])) << 8) | static_cast<std::uint32_t>(static_cast<std::uint8_t>(png[at + 3]));
+        const std::string type = png.substr(at + 4, 4);
+        if (type == "IDAT")
+            compressed.append(png, at + 8, length);
+        at += 12 + length;
+        if (type == "IEND")
+            break;
+    }
+    ASSERT_FALSE(compressed.empty());
+    // act the stream is inflated, which is the inverse of the denser level too (§6.3)
+    std::vector<std::uint8_t> raw((2U * 4U + 1U) * 2U);
+    uLongf raw_size = static_cast<uLongf>(raw.size());
+    ASSERT_EQ(uncompress(raw.data(), &raw_size, reinterpret_cast<const Bytef*>(compressed.data()), static_cast<uLong>(compressed.size())), Z_OK);
+    ASSERT_EQ(raw_size, raw.size());
+    // assert the first row is the frame's own, because an opaque pixel needs no conversion (§6.3)
+    EXPECT_EQ(raw[0], 0U);
+    for (std::size_t index = 0; index < 8; index++)
+        EXPECT_EQ(raw[1U + index], pixels[index]);
+    // assert the second row adds the row above back, which the up filter subtracts (ISO 15948)
+    for (std::size_t index = 0; index < 8; index++)
+        EXPECT_EQ(static_cast<std::uint8_t>(raw[10U + index] + raw[1U + index]), pixels[8U + index]);
+    // assert the denser level spends no more bytes on this frame, which is the trade it makes (§6.1, §10.3)
+    const std::string fast = encode_png(2, 2, pixels, PngCompression::Fast);
+    EXPECT_LE(png.size(), fast.size());
+}

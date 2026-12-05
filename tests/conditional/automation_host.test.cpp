@@ -213,6 +213,9 @@ struct HostClient
     // read one reply, pumping the host while the transport has nothing to hand over (§10.3)
     std::string read_line(albor::automation::AutomationHost& host);
 
+    // read one buffered line without pumping, which lets a test observe whether a reply exists (§10.3)
+    std::optional<std::string> try_read_line();
+
     // close the descriptor, which ends only this conversation (§10.3)
     ~HostClient() {
         if (fd >= 0)
@@ -270,6 +273,33 @@ std::string HostClient::read_line(albor::automation::AutomationHost& host) {
             pending.append(chunk, static_cast<std::size_t>(got));
     }
     return {};
+}
+
+std::optional<std::string> HostClient::try_read_line() {
+    // a buffered line is handed back before the socket is read again (§10.3)
+    const std::size_t buffered = pending.find('\n');
+    if (buffered != std::string::npos) {
+        std::string line = pending.substr(0, buffered);
+        pending.erase(0, buffered + 1);
+        return line;
+    }
+    // the socket is drained without waiting, because the caller measures the pump alone (§2.2)
+    char chunk[4096];
+    for (;;) {
+        const ssize_t got = ::recv(fd, chunk, sizeof(chunk), MSG_DONTWAIT);
+        if (got <= 0)
+            break;
+        pending.append(chunk, static_cast<std::size_t>(got));
+        if (pending.find('\n') != std::string::npos)
+            break;
+    }
+    // a line completed by the read is handed back (§10.3)
+    const std::size_t newline = pending.find('\n');
+    if (newline == std::string::npos)
+        return std::nullopt;
+    std::string line = pending.substr(0, newline);
+    pending.erase(0, newline + 1);
+    return line;
 }
 
 TEST(AutomationHost, AScreenshotCrossesTheSocketAsAnImage) {
@@ -343,6 +373,57 @@ TEST(AutomationHost, AScreenshotCrossesTheSocketAsAnImage) {
     ASSERT_GE(png.size(), 8U);
     EXPECT_EQ(static_cast<std::uint8_t>(png[0]), 0x89U);
     EXPECT_EQ(png.substr(1, 3), "PNG");
+    // cleanup the binding releases the endpoint, which the next test starts again (§10.3)
+    host.unbind(&root);
+}
+
+TEST(AutomationHost, ACaptureAnswersOnALaterPump) {
+    // arrange a real surface holding one presented frame, which is what a capture reads (§6.3)
+    albor::software::SoftwareRendererBackend backend;
+    const albor::WindowMetrics metrics = albor::WindowMetrics::from_logical(albor::Size{64.0f, 64.0f}, 1.0f);
+    const std::unique_ptr<albor::RenderSurface> surface = backend.create_surface(albor::NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    albor::RenderContext& frame = surface->begin_frame();
+    frame.draw_rect(albor::Rect::from_origin_size(albor::Point{0.0f, 0.0f}, albor::Size{64.0f, 64.0f}), albor::Paint{.fill = albor::Color::rgb(0.1f, 0.2f, 0.8f)});
+    surface->end_frame();
+    albor::RenderExecutor executor(&backend);
+    // act the host observes the surface, which starts the endpoint and permits the capture (§10.3)
+    int root = 0;
+    albor::automation::AutomationHost& host = albor::automation::AutomationHost::instance();
+    host.bind(albor::dev::WindowBinding{.root = &root, .surface = surface.get(), .executor = &executor, .has_tree = false});
+    ASSERT_TRUE(host.running());
+    // the token the client presents is the one the transport published (§10.3, AD-10)
+    std::ifstream token_file(host.paths().token);
+    std::string token;
+    std::getline(token_file, token);
+    ASSERT_FALSE(token.empty());
+    HostClient client = HostClient::connect_to(host.paths().socket);
+    ASSERT_GE(client.fd, 0);
+    // the handshake is answered before the capture, because every request needs it (§10.3, AD-10)
+    const std::string handshake = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"_meta\":{\"albor/token\":" + albor::core::Json(token).to_string() + "}}}";
+    client.send(handshake);
+    (void)client.read_line(host);
+    // act the client asks for the default png, which the worker must encode off the ui thread (§6.1)
+    client.send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"capture.screenshot\",\"arguments\":{}}}");
+    host.pump();
+    // assert the first pump dispatched the capture without encoding it, because a synchronous encoder answers now (§6.1)
+    EXPECT_FALSE(client.try_read_line().has_value());
+    // the deadline keeps a worker that never finishes from hanging the suite (§2.2)
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    std::optional<std::string> answered;
+    while (!answered && std::chrono::steady_clock::now() < deadline) {
+        // the next pass polls the worker, which is what lets the ui thread return without the encode (§6.1)
+        host.pump();
+        answered = client.try_read_line();
+    }
+    // assert the deferred image reply arrives, which is the answer the client reads (§10.3)
+    ASSERT_TRUE(answered.has_value());
+    const std::optional<albor::core::Json> reply = albor::core::Json::parse(*answered);
+    ASSERT_TRUE(reply.has_value());
+    const albor::core::Json* content = reply->member("result")->member("content");
+    ASSERT_NE(content, nullptr);
+    ASSERT_EQ(content->as_array().size(), 1U);
+    EXPECT_EQ(content->as_array().at(0).member("type")->as_string(), "image");
     // cleanup the binding releases the endpoint, which the next test starts again (§10.3)
     host.unbind(&root);
 }

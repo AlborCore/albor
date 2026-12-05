@@ -20,6 +20,12 @@ namespace albor::automation
         // handle one MCP request line, or nothing when a notification takes no reply (§10.3, §12.2)
         [[nodiscard]] std::optional<std::string> handle(std::string_view line) override;
 
+        // take the reply a worker completed since the last pass, or nothing while it is still running (§6.1, §10.3)
+        [[nodiscard]] std::optional<std::string> poll() override;
+
+        // report whether a tool call is still waiting for a worker (§6.1, §10.3)
+        [[nodiscard]] bool waiting() const override;
+
     private:
         // the conversation the client authenticates, which every tool call still traverses (AD-20)
         AutomationSession m_session;
