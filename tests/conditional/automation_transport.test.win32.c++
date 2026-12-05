@@ -44,13 +44,21 @@ namespace
         (void)::WriteFile(client, bytes.data(), static_cast<DWORD>(bytes.size()), &written, nullptr);
     }
 
-    // read one reply, polling the pipe because a nonblocking server writes when the client is ready (§10.3)
-    std::string read_line(HANDLE client) {
+    // read one reply, retaining the bytes after its newline, which a pipelined client may have triggered (§10.3)
+    std::string read_line(HANDLE client, std::string& pending) {
         // the deadline keeps a server that never answers from hanging the suite (§2.2)
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        // the reply accumulates until its framing newline arrives (§10.3)
-        std::string out;
         while (std::chrono::steady_clock::now() < deadline) {
+            // a buffered line is handed back before the pipe is read again (§10.3)
+            const std::size_t newline = pending.find('\n');
+            if (newline != std::string::npos) {
+                std::string line = pending.substr(0, newline);
+                pending.erase(0, newline + 1);
+                // a carriage return is dropped, so a windows client still works (§10.3)
+                if (!line.empty() && line.back() == '\r')
+                    line.pop_back();
+                return line;
+            }
             // the available byte count is the nonblocking read, which avoids a blocking call on an idle pipe (§10.3)
             DWORD available = 0;
             if (!::PeekNamedPipe(client, nullptr, 0, nullptr, &available, nullptr)) {
@@ -68,17 +76,16 @@ namespace
             if (!::ReadFile(client, buffer, want, &got, nullptr) || got == 0) {
                 return {};
             }
-            for (DWORD index = 0; index < got; index++) {
-                // a newline ends one reply, which is what the caller waits for (§10.3)
-                if (buffer[index] == '\n') {
-                    if (!out.empty() && out.back() == '\r')
-                        out.pop_back();
-                    return out;
-                }
-                out.push_back(buffer[index]);
-            }
+            // the bytes join the buffer, because one chunk may carry more than one reply (§10.3)
+            pending.append(buffer, static_cast<std::size_t>(got));
         }
         return {};
+    }
+
+    // read one reply without retaining a tail, which a client that waits for each line does not need (§10.3)
+    std::string read_line(HANDLE client) {
+        std::string pending;
+        return read_line(client, pending);
     }
 
     // pump the server until the caller is done, because one frame serves what arrived rather than a whole one (§10.3)
@@ -432,14 +439,15 @@ TEST(AutomationTransport, ADeferredReplyArrivesOnALaterPump) {
     std::thread server([&] { pump_until(done, *transport); });
     const HANDLE client = connect_to(pipe);
     ASSERT_NE(client, INVALID_HANDLE_VALUE);
+    std::string pending;
     write_line(client, encode_handshake(token));
-    EXPECT_EQ(read_line(client), "!ok text ");
+    EXPECT_EQ(read_line(client, pending), "!ok text ");
     // act two requests are pipelined, where the first one has not finished yet (§10.3)
     write_line(client, "deferred");
     write_line(client, "probe");
     // assert the deferred reply lands first, because the transport holds the later request (§6.1, §10.3)
-    EXPECT_EQ(read_line(client), "!ok text late");
-    EXPECT_EQ(read_line(client), "!ok text yes");
+    EXPECT_EQ(read_line(client, pending), "!ok text late");
+    EXPECT_EQ(read_line(client, pending), "!ok text yes");
     ::CloseHandle(client);
     done.store(true);
     server.join();
