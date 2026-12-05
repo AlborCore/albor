@@ -103,6 +103,17 @@ MeshResource     // a retained textured triangle mesh
 GlyphOutline     // a retained embedded-font outline
 ```
 
+A picture that carries embedded text needs the outline resolver the text engine provides:
+take `TextEngine::glyph_outline_resolver()` and pass it to
+`PictureRecorder::set_outline_resolver` before `draw_text`. The recorder expands each embedded
+glyph into a retained `GlyphOutline` command, so the picture replays on every backend without
+reshaping text (§6.2, §9.1). Without a resolver the recorder keeps a raw text command, which only
+a backend that resolves the face by content hash can draw.
+
+The resolver is borrowed: its captures must outlive the recorder, and it is called synchronously
+on the thread that records the picture. A recorder driven by a worker needs a resolver owned by
+that worker, or one that is thread-safe; do not share a provider another thread is shaping with.
+
 The node's draw happens on the render side of the two-stage frame through the `RenderContext`
 — the same portable surface the software backend implements, which is what makes the
 GPU/software parity suite meaningful. The `chart` example (`examples/chart/`) is the

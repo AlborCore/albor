@@ -4,6 +4,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -15,6 +16,7 @@
 #include "albor/render/render-software/software_glyph_atlas.h"
 #include "albor/render/render-software/software_render_surface.h"
 #include "albor/render/render-software/software_renderer_backend.h"
+#include "albor/render/resource_factory.h"
 #include "albor/render/screenshot.h"
 #include "albor/render/shaped_run.h"
 #include "albor/resources/embedded_font.h"
@@ -967,6 +969,99 @@ TEST(EmbeddedTextDrawChecks, AnEmbeddedCounterDrawsAsAHole) {
     ASSERT_LT(ring + 2u, drawn.pixels.size());
     // assert the ring carries ink beside the hole, which proves the letter drew rather than vanished (§6.2)
     EXPECT_LT(drawn.pixels[ring], 200u);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(RetainedPictureChecks, AnEmbeddedRunRecordsOutlinesAtRecordTime) {
+    // arrange a carried font and an engine whose runs reach the surface as outlines (§9.1, AD-34)
+    std::ifstream font_file(FONT_PATH, std::ios::binary);
+    // a host without the carried font cannot exercise the picture path, so the test is skipped (§15)
+    if (!font_file)
+        GTEST_SKIP() << "no conformance font on this host";
+    // the bytes are read whole, because a face is built from a complete font (§9.1)
+    std::vector<std::uint8_t> font_bytes((std::istreambuf_iterator<char>(font_file)), std::istreambuf_iterator<char>());
+    // the registry starts empty, because a registration from another test would answer this (§2.2)
+    resources::FontRegistry::clear();
+    // the carried face is registered under the family the engine asks for (§15, AD-34)
+    resources::FontRegistry::register_font(resources::EmbeddedFont{.family = FONT_FAMILY, .bytes = std::move(font_bytes)});
+    // the engine shapes from the registered bytes rather than a platform face (§15, AD-34)
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    // the run carries no platform typeface, which is the state the picture must preserve (§9.1, AD-34)
+    const TextLayout layout = engine->measure("Albor", 0.0f, 40.0f);
+    ASSERT_NE(layout.run, nullptr);
+    ASSERT_EQ(layout.run->shape_source(), ShapeSource::Embedded);
+    harfbuzz::EmbeddedGlyphProvider provider;
+    PictureRecorder recorder;
+    // the resolver is installed, which is the seam a caller uses to make the picture portable (§6.2)
+    recorder.set_outline_resolver(provider.resolver());
+    // act the embedded run is recorded through the ordinary text call (§6.1)
+    recorder.draw_text(layout, Point{0.0f, 0.0f}, Paint{.fill = Color::rgb(1.0f, 1.0f, 1.0f)});
+    ResourceFactory factory;
+    const std::shared_ptr<const PictureResource> picture = factory.create_picture(recorder);
+    // assert the picture carries one outline per glyph rather than a raw text command (§6.2, AD-34)
+    ASSERT_NE(picture, nullptr);
+    EXPECT_EQ(picture->command_count(), layout.run->glyph_count());
+    for (const DrawCommand& command : picture->commands())
+        EXPECT_EQ(command.kind(), DrawCommandKind::GlyphOutline);
+    // assert the resolver was reached, because an empty picture would pass a weaker check (§6.2)
+    EXPECT_EQ(provider.engine_count(), 1u);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(RetainedPictureChecks, AnEmbeddedPicturePutsInkOnTheReferenceSurface) {
+    // arrange the carried font and the engine that shapes a run no platform renderer can hold (§15, AD-34)
+    std::ifstream font_file(FONT_PATH, std::ios::binary);
+    // a host without the carried font cannot exercise the picture path, so the test is skipped (§15)
+    if (!font_file)
+        GTEST_SKIP() << "no conformance font on this host";
+    // the bytes are read whole, because a face is built from a complete font (§9.1)
+    std::vector<std::uint8_t> font_bytes((std::istreambuf_iterator<char>(font_file)), std::istreambuf_iterator<char>());
+    // the registry starts empty, because a registration from another test would answer this (§2.2)
+    resources::FontRegistry::clear();
+    // the carried face is registered under the family the engine asks for (§15, AD-34)
+    resources::FontRegistry::register_font(resources::EmbeddedFont{.family = FONT_FAMILY, .bytes = std::move(font_bytes)});
+    // the engine shapes from the registered bytes rather than a platform face (§15, AD-34)
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    const TextLayout layout = engine->measure("Albor", 0.0f, 40.0f);
+    ASSERT_NE(layout.run, nullptr);
+    harfbuzz::EmbeddedGlyphProvider provider;
+    PictureRecorder recorder;
+    // the resolver is installed, which expands the embedded run at record time (§6.2, AD-34)
+    recorder.set_outline_resolver(provider.resolver());
+    // the run is recorded into the retained picture at its own origin (§6.1)
+    recorder.draw_text(layout, Point{0.0f, 0.0f}, Paint{.fill = Color::rgb(1.0f, 1.0f, 1.0f)});
+    ResourceFactory factory;
+    const std::shared_ptr<const PictureResource> picture = factory.create_picture(recorder);
+    ASSERT_NE(picture, nullptr);
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{200.0f, 80.0f}, 1.0f);
+    // the frame clears to black, so any lit channel is ink the retained picture put down (§6.1)
+    FrameScene scene(metrics, Color::rgb(0.0f, 0.0f, 0.0f));
+    // the picture is the one command the reference surface replays (§6.2, AD-06)
+    DrawCommand command = DrawCommand::picture(picture, Transform{});
+    // the clip covers the surface, which is what a full frame carries (§6.1)
+    command.set_clip(Rect::from_origin_size(Point{0.0f, 0.0f}, metrics.logical_size));
+    scene.add_command(std::move(command));
+    software::SoftwareRendererBackend backend;
+    const std::unique_ptr<RenderSurface> surface = software::SoftwareRenderSurface::create(metrics);
+    ASSERT_NE(surface, nullptr);
+    // act the retained picture is replayed by the software reference (§15, AD-26)
+    backend.execute_frame(*surface, scene);
+    const Screenshot drawn = capture_surface(*surface);
+    // assert the surface carries ink, which is the claim the retained picture must prove (§6.2, AD-34)
+    ASSERT_FALSE(drawn.empty());
+    bool any_lit = false;
+    for (std::size_t index = 0; index + 3 < drawn.pixels.size(); index += 4) {
+        // a lit colour channel proves the outlines were rasterized rather than skipped (§15)
+        if (drawn.pixels[index] != 0 || drawn.pixels[index + 1] != 0 || drawn.pixels[index + 2] != 0) {
+            any_lit = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(any_lit);
     // exit
     resources::FontRegistry::clear();
 }

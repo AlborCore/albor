@@ -23,7 +23,6 @@ limitation of the pre-release, not a defect that may be raised by a change.
 
 | Issue | Pre-release | Rationale |
 | --- | --- | --- |
-| #95 retained pictures drop embedded text | blocks stable | embedded text in a retained picture is a documented use of custom rendering |
 | #7 manifest consistency suite | neither | delivered by `build/check-manifest-consistency.py`; no longer blocks stable |
 | #11 physical pixel lengths | accepted | AD-27 defers density to the surface; codegen refuses the unit deliberately |
 | #97 devrt/preview font-selection properties | accepted | Dev/Test tooling only, excluded from Release at link time |
