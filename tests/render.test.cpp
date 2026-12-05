@@ -1905,6 +1905,91 @@ TEST(PictureRecorder, AnEmptyRectangleDoesNotRecord) {
     EXPECT_TRUE(recorder.empty());
 }
 
+TEST(PictureRecorder, AnEmbeddedRunWithoutAResolverKeepsTheTextCommand) {
+    // arrange a run whose hash names a carried face but whose line carries no typeface (§9.1, AD-34)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 3u, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0u});
+    TextLayout layout;
+    layout.run = ShapedRun::make({line}, 16.0f, 0x5eedu, ShapeSource::Embedded);
+    PictureRecorder recorder;
+    // act the run is recorded with no resolver, which keeps the legacy text command (§6.2)
+    recorder.draw_text(layout, Point{0.0f, 0.0f}, Paint{});
+    // assert the command stays a text command, because the caller did not install the outline path (§6.2)
+    ASSERT_EQ(recorder.commands().size(), 1u);
+    EXPECT_EQ(recorder.commands()[0].kind(), DrawCommandKind::Text);
+}
+
+TEST(PictureRecorder, APlatformRunNeverReachesTheResolver) {
+    // arrange a platform run whose line a renderer resolves by typeface rather than outline (§9.1)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 3u, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0u});
+    TextLayout layout;
+    layout.run = ShapedRun::make({line}, 16.0f, 0x5eedu, ShapeSource::Platform);
+    std::size_t resolved = 0u;
+    PictureRecorder recorder;
+    // the resolver counts every call, because a platform run must never reach it (§9.1)
+    recorder.set_outline_resolver([&resolved](const GlyphOutlineKey&) {
+        // every call is counted, which the assertion below must see as zero (§9.1)
+        resolved++;
+        // the outline is unused, because a platform run stays a text command (§9.1)
+        return std::shared_ptr<const GlyphOutline>{};
+    });
+    // act the platform run is recorded through the ordinary text call (§9.1)
+    recorder.draw_text(layout, Point{0.0f, 0.0f}, Paint{});
+    // assert the run stays a text command and the resolver was never asked (§9.1)
+    ASSERT_EQ(recorder.commands().size(), 1u);
+    EXPECT_EQ(recorder.commands()[0].kind(), DrawCommandKind::Text);
+    EXPECT_EQ(resolved, 0u);
+}
+
+TEST(PictureRecorder, AnEmbeddedRunKeepsItsLinesAndRecorderState) {
+    // arrange a two line embedded run whose glyphs the resolver turns into square outlines (§9.1, AD-34)
+    ShapedRun::Line first;
+    first.origin = Point{.x = 0.0f, .y = 12.0f};
+    first.glyphs.push_back(ShapedGlyph{.id = 1u, .position = Point{.x = 2.0f, .y = 3.0f}, .cluster = 0u});
+    ShapedRun::Line second;
+    second.origin = Point{.x = 0.0f, .y = 32.0f};
+    second.glyphs.push_back(ShapedGlyph{.id = 2u, .position = Point{.x = 4.0f, .y = 5.0f}, .cluster = 1u});
+    TextLayout layout;
+    layout.run = ShapedRun::make({first, second}, 16.0f, 0x5eedu, ShapeSource::Embedded);
+    const std::shared_ptr<const GlyphOutline> outline = std::make_shared<const GlyphOutline>(0x5eedu, 1u, 16.0f, GlyphOutlineData{.verbs = {PathVerb::MoveTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::Close}, .points = {Point{.x = 0.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 10.0f}, Point{.x = 0.0f, .y = 10.0f}}});
+    PictureRecorder recorder;
+    // the resolver answers every glyph, because the test checks placement rather than identity (§6.2)
+    recorder.set_outline_resolver([outline](const GlyphOutlineKey&) { return outline; });
+    recorder.set_transform(Transform::scaling(2.0f, 2.0f));
+    recorder.set_opacity(0.5f);
+    recorder.clip_rect(Rect::from_origin_size(Point{1.0f, 1.0f}, Size{30.0f, 40.0f}));
+    // act the run is recorded at an origin the two baselines hang from (§9.1)
+    recorder.draw_text(layout, Point{.x = 10.0f, .y = 20.0f}, Paint{.fill = Color::rgba(1.0f, 1.0f, 1.0f, 1.0f)});
+    // assert one command per glyph, each at the baseline and glyph offset the run measured (§9.1)
+    ASSERT_EQ(recorder.commands().size(), 2u);
+    EXPECT_EQ(recorder.commands()[0].glyph_outline_geometry().position, (Point{.x = 12.0f, .y = 35.0f}));
+    EXPECT_EQ(recorder.commands()[1].glyph_outline_geometry().position, (Point{.x = 14.0f, .y = 57.0f}));
+    // assert the recorder transform, opacity and clip stamped both commands, as a scene would (§6.2)
+    EXPECT_EQ(recorder.commands()[0].transform(), (Transform::scaling(2.0f, 2.0f)));
+    EXPECT_FLOAT_EQ(recorder.commands()[0].paint().fill.alpha, 0.5f);
+    EXPECT_EQ(recorder.commands()[0].clip(), (Rect::from_origin_size(Point{2.0f, 2.0f}, Size{60.0f, 80.0f})));
+}
+
+TEST(PictureRecorder, AnEmptyOutlineIsNotRecorded) {
+    // arrange a two glyph embedded run whose first glyph has no outline and whose second does (§6.2, AD-34)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 1u, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0u});
+    line.glyphs.push_back(ShapedGlyph{.id = 2u, .position = Point{.x = 10.0f, .y = 0.0f}, .cluster = 1u});
+    TextLayout layout;
+    layout.run = ShapedRun::make({line}, 16.0f, 0x5eedu, ShapeSource::Embedded);
+    const std::shared_ptr<const GlyphOutline> empty = std::make_shared<const GlyphOutline>(0x5eedu, 1u, 16.0f, GlyphOutlineData{});
+    const std::shared_ptr<const GlyphOutline> outline = std::make_shared<const GlyphOutline>(0x5eedu, 2u, 16.0f, GlyphOutlineData{.verbs = {PathVerb::MoveTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::Close}, .points = {Point{.x = 0.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 10.0f}, Point{.x = 0.0f, .y = 10.0f}}});
+    PictureRecorder recorder;
+    // the resolver answers an empty outline for the first glyph, which is how a space reaches the recorder (§6.2)
+    recorder.set_outline_resolver([outline, empty](const GlyphOutlineKey& key) { return key.glyph_id == 2u ? outline : empty; });
+    // act the run is recorded with one glyph the font cannot outline (§6.2)
+    recorder.draw_text(layout, Point{0.0f, 0.0f}, Paint{});
+    // assert only the glyph with an outline was recorded, because an empty shape draws nothing (§6.2)
+    ASSERT_EQ(recorder.commands().size(), 1u);
+    EXPECT_EQ(recorder.commands()[0].glyph_outline_geometry().outline, outline);
+}
+
 TEST(PictureRecorder, ACommandStampsTheTransformItWasRecordedUnder) {
     // arrange
     PictureRecorder recorder;
