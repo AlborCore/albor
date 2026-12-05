@@ -54,17 +54,22 @@ namespace albor::automation
 
     AutomationResult AutomationResult::answered(std::string payload) {
         // the answer is built in place, because there is nothing else to report (§10.3)
-        return AutomationResult{.ok = true, .kind = ValueKind::Text, .payload = std::move(payload), .error = {}};
+        return AutomationResult{.ok = true, .kind = ValueKind::Text, .payload = std::move(payload), .error = {}, .pending_reply = {}};
     }
 
     AutomationResult AutomationResult::answered(ValueKind kind, std::string payload) {
         // the kind is carried beside the bytes, which is what tells a client how to read them (§10.3)
-        return AutomationResult{.ok = true, .kind = kind, .payload = std::move(payload), .error = {}};
+        return AutomationResult{.ok = true, .kind = kind, .payload = std::move(payload), .error = {}, .pending_reply = {}};
     }
 
     AutomationResult AutomationResult::refused(std::string error) {
         // the refusal carries no payload, because there is no answer to report (§10.3)
-        return AutomationResult{.ok = false, .kind = ValueKind::Text, .payload = {}, .error = std::move(error)};
+        return AutomationResult{.ok = false, .kind = ValueKind::Text, .payload = {}, .error = std::move(error), .pending_reply = {}};
+    }
+
+    AutomationResult AutomationResult::deferred(std::shared_ptr<DeferredReply> reply) {
+        // a pending reply carries no answer yet, because the worker owns what it will say (§6.1, §10.3)
+        return AutomationResult{.ok = false, .kind = ValueKind::Text, .payload = {}, .error = {}, .pending_reply = std::move(reply)};
     }
 
     std::string_view value_kind_name(ValueKind kind) {
@@ -214,6 +219,9 @@ namespace albor::automation
     }
 
     std::string encode_result(const AutomationResult& result) {
+        // a reply a worker still owns has no bytes to write, which a synchronous caller reads as a stated refusal (§10.3)
+        if (result.waiting())
+            return std::string(REFUSAL) + "the reply is not ready";
         // a refusal is written first, because a client must not read a refusal as an answer (§10.3, AD-10)
         if (!result.ok)
             return std::string(REFUSAL) + result.error;

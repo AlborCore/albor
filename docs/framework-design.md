@@ -446,6 +446,8 @@ semantic role or state must reach every bridge and its conformance suite in the 
   `command.*` (`list`, `get`, `invoke`, `can_undo`, `undo`, `redo`) and `capture.screenshot`.
 - Answers are typed: text, number, boolean, json, image or binary. The wire is line-oriented;
   arguments that need whitespace are percent-escaped.
+- A command may finish on a worker: the transport holds later requests until its reply lands, so the
+  wire stays one request and one reply and the UI thread never waits for an encode (§6.1).
 - The host discovers through a per-process `host.json`, token and socket or named pipe, with
   local-only transport and a per-session token. Session state ends when the last bound tree goes
   away.

@@ -24,4 +24,11 @@ namespace albor::automation
         // the adapter answers a request and stays silent for a notification, which is the protocol's shape (§10.3, §12.2)
         return m_server->handle_line(line);
     }
+
+    std::optional<std::string> McpConnection::poll() {
+        // the adapter owns the pending tool call, which is the whole reply a transport polls (§10.3, AD-20)
+        return m_server->poll();
+    }
+
+    bool McpConnection::waiting() const { return m_server->waiting(); }
 } // namespace albor::automation

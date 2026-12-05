@@ -1,11 +1,15 @@
 #pragma once
 
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace albor::automation
 {
+    // the one shot reply a worker is still producing, which the connection polls (§6.1, §10.3)
+    class DeferredReply;
+
     // the shape of an answered value, which the wire tag and the mcp block both read (§10.3, AD-20)
     enum class ValueKind
     {
@@ -53,6 +57,9 @@ namespace albor::automation
         // the stated reason a command was refused, which is what a client reads to learn why (§10.3, AD-10)
         std::string error;
 
+        // the worker still producing this reply, which is null once the reply is complete (§6.1, §10.3)
+        std::shared_ptr<DeferredReply> pending_reply;
+
         // an answered request, which is the only shape that carries a payload (§10.3)
         static AutomationResult answered(std::string payload);
 
@@ -61,6 +68,12 @@ namespace albor::automation
 
         // a refused request, which carries the reason and never a payload (§10.3, AD-10)
         static AutomationResult refused(std::string error);
+
+        // a reply a worker still owns, which the connection polls until it lands (§6.1, §10.3)
+        static AutomationResult deferred(std::shared_ptr<DeferredReply> reply);
+
+        // report whether a worker still owns the reply, which a synchronous caller must not read as an answer (§10.3)
+        [[nodiscard]] bool waiting() const { return pending_reply != nullptr; }
     };
 
     // the response to a handshake, which is what a client proves before any command runs (§10.3, AD-10)

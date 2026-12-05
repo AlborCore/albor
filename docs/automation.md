@@ -98,8 +98,10 @@ previous window.
 ## MCP transport
 
 The embedded host speaks newline-delimited JSON-RPC 2.0 over the local socket or
-named pipe. One connection is served at a time. The protocol version is
-`2024-11-05`; the server advertises tools only.
+named pipe. One connection is served at a time. A request whose reply is still
+being produced holds the next request until that reply is written, so the wire
+stays one request and one reply. The protocol version is `2024-11-05`; the server
+advertises tools only.
 
 When the last bound window closes, the host finishes the request that closed it
 before it stops. On Windows the pipe is then closed rather than disconnected, so
@@ -807,11 +809,19 @@ the request names one.
 - **Answer:** `image` for `png`, `binary` for `raw`.
 - **Refused when:** the host supplied no capture source, the format is neither
   `png` nor `raw`, no window (or no popup, for `popup: true`) is bound, the window
-  has not presented a frame at its current size, or the PNG encoder fails.
+  has not presented a frame at its current size, or the PNG encoder fails or cannot
+  allocate the picture.
 
 The capture reads the last presented frame after the render executor settles. It
 does not rebuild a frame. A mutation issued in the same transport pass is visible
 only to a later capture.
+
+The PNG encode runs on the host's encoder thread. The command moves the owned
+frame to that thread and returns, and the image answer arrives on a later transport
+pass; the denser deflate level is used because the encode no longer competes with
+the UI thread. The transport does not read the next request until the reply lands.
+The `raw` format stays synchronous, because it is a header plus a copy of the
+frame.
 
 PNG request:
 
@@ -1324,9 +1334,11 @@ answer in a content block. A tool call is therefore exactly one raw command.
 - **One active window.** The newest bound main window owns the semantic and input
   surface. A popup does not replace its owner. A hand-drawn window can be captured
   but has no semantic tree.
-- **Synchronous UI thread.** Commands run on the UI thread between frames. A
-  command that closes a window is deferred, not run on the command's own stack.
-  Writes and input become visible to the next frame.
+- **Synchronous UI thread.** Commands run on the UI thread between frames.
+  `capture.screenshot` reads the frame there and encodes the PNG on a worker, so
+  its reply arrives on a later transport pass and the UI thread never waits for an
+  encode. A command that closes a window is deferred, not run on the command's own
+  stack. Writes and input become visible to the next frame.
 
 ## Troubleshooting
 

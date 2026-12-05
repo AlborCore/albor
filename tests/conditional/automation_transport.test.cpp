@@ -10,12 +10,14 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <thread>
 
 #include <gtest/gtest.h>
 
 #include "albor/automation/automation_transport.h"
+#include "albor/automation/deferred_reply.h"
 
 using namespace albor::automation;
 
@@ -392,4 +394,115 @@ TEST(AutomationTransport, AClientWithAnUnfinishedLineIsDropped) {
     done.store(true);
     server.join();
     transport->stop();
+}
+
+TEST(AutomationTransport, ADeferredReplyArrivesOnALaterPump) {
+    // arrange a command that completes on its own thread, which is what a capture worker does (§6.1, §10.3)
+    AutomationRegistry registry;
+    std::size_t runs = 0;
+    registry.register_command("deferred", [&runs](const AutomationRequest&) {
+        // the run is counted, because the transport must not run the request twice (§10.3)
+        runs++;
+        // the reply is completed after the request returns, which is the deferred path (§10.3)
+        const std::shared_ptr<DeferredReply> reply = std::make_shared<DeferredReply>();
+        std::thread([reply] {
+            // the delay keeps the reply pending for at least one transport pass (§6.1)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            reply->complete(AutomationResult::answered("late"));
+        }).detach();
+        return AutomationResult::deferred(reply);
+    });
+    registry.register_command("probe", [&runs](const AutomationRequest&) {
+        // the second run is counted, because it must wait for the deferred reply (§10.3)
+        runs++;
+        return AutomationResult::answered("yes");
+    });
+    registry.allow("deferred");
+    registry.allow("probe");
+    const std::unique_ptr<AutomationTransport> transport = create_transport(registry);
+    const std::string socket = endpoint_path("deferred");
+    ASSERT_TRUE(transport->listen(AutomationEndpoint{.socket_path = socket, .token_path = {}}));
+    const std::string token = transport->session_token();
+    std::atomic<bool> done{false};
+    std::thread server([&] { pump_until(done, *transport); });
+    const int client = connect_to(socket);
+    ASSERT_NE(client, -1);
+    apply_timeout(client);
+    write_line(client, encode_handshake(token));
+    EXPECT_EQ(read_line(client), "!ok text ");
+    // act two requests are pipelined, where the first one has not finished yet (§10.3)
+    write_line(client, "deferred");
+    write_line(client, "probe");
+    // assert the deferred reply lands first, because the transport holds the later request (§6.1, §10.3)
+    EXPECT_EQ(read_line(client), "!ok text late");
+    EXPECT_EQ(read_line(client), "!ok text yes");
+    ::close(client);
+    done.store(true);
+    server.join();
+    transport->stop();
+    // assert both commands ran, because the held request was served after the reply (§10.3)
+    EXPECT_EQ(runs, 2U);
+}
+
+TEST(AutomationTransport, AClientThatLeavesWhileAReplyIsPendingIsReplaced) {
+    // arrange a command whose reply lands after the client is gone, which the worker must survive (§6.1, §10.3)
+    AutomationRegistry registry;
+    std::size_t runs = 0;
+    std::size_t slow_runs = 0;
+    registry.register_command("slow", [&slow_runs](const AutomationRequest&) {
+        // the deferred request is counted, because the test must prove it reached the worker (§10.3)
+        slow_runs++;
+        // the reply is completed on a detached thread, which outlives the closed connection (§10.3)
+        const std::shared_ptr<DeferredReply> reply = std::make_shared<DeferredReply>();
+        std::thread([reply] {
+            // the delay leaves the client time to close before the reply lands (§6.1)
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            reply->complete(AutomationResult::answered("late"));
+        }).detach();
+        return AutomationResult::deferred(reply);
+    });
+    registry.register_command("probe", [&runs](const AutomationRequest&) {
+        // the probe proves the transport accepted a new conversation after the first one ended (§10.3)
+        runs++;
+        return AutomationResult::answered("yes");
+    });
+    registry.allow("slow");
+    registry.allow("probe");
+    const std::unique_ptr<AutomationTransport> transport = create_transport(registry);
+    const std::string socket = endpoint_path("disconnect");
+    ASSERT_TRUE(transport->listen(AutomationEndpoint{.socket_path = socket, .token_path = {}}));
+    const std::string token = transport->session_token();
+    std::atomic<bool> done{false};
+    std::thread server([&] { pump_until(done, *transport); });
+    const int client = connect_to(socket);
+    ASSERT_NE(client, -1);
+    apply_timeout(client);
+    write_line(client, encode_handshake(token));
+    EXPECT_EQ(read_line(client), "!ok text ");
+    // act the client asks for the deferred reply and leaves before it lands (§10.3)
+    write_line(client, "slow");
+    ::close(client);
+    // the deadline keeps a server that wedges on the closed peer from hanging the suite (§2.2)
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    int second = -1;
+    while (second < 0 && std::chrono::steady_clock::now() < deadline) {
+        // the listener queues the new client while the old reply is still pending (§10.3)
+        second = connect_to(socket);
+        if (second < 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_NE(second, -1);
+    apply_timeout(second);
+    write_line(second, encode_handshake(token));
+    EXPECT_EQ(read_line(second), "!ok text ");
+    // assert the replacement conversation runs a command, because the closed reply never reached it (§10.3)
+    write_line(second, "probe");
+    EXPECT_EQ(read_line(second), "!ok text yes");
+    ::close(second);
+    done.store(true);
+    server.join();
+    transport->stop();
+    // assert the deferred request ran before the client left, because the test is about its pending reply (§10.3)
+    EXPECT_EQ(slow_runs, 1U);
+    EXPECT_EQ(runs, 1U);
 }

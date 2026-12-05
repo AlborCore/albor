@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -38,8 +39,18 @@ namespace albor::automation
     // the last frame a window presented, where the flag names the newest popup rather than the main window (§10.3, §6.1)
     using CaptureSnapshot = std::function<CapturedFrame(bool popup)>;
 
+    // the worker a host installs to keep a capture's png encode off the ui thread (§6.1, §10.3)
+    class CaptureEncoder
+    {
+    public:
+        virtual ~CaptureEncoder() = default;
+
+        // take an owned frame and answer a png when the worker finishes (§6.1, §10.3)
+        [[nodiscard]] virtual std::shared_ptr<DeferredReply> encode(CapturedFrame frame) = 0;
+    };
+
     // the commands that read a window, which a production build never links (§10.3, AD-10)
-    void register_capture_commands(AutomationRegistry& registry, CaptureSnapshot snapshot);
+    void register_capture_commands(AutomationRegistry& registry, CaptureSnapshot snapshot, CaptureEncoder* encoder = nullptr);
 
     // the command names the capture commands register, which a host allow-lists by name (§10.3, AD-10)
     [[nodiscard]] std::vector<std::string> capture_command_names();

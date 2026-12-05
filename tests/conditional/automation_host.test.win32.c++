@@ -3,8 +3,11 @@
 #include <windows.h>
 
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +17,11 @@
 
 #include "albor/automation/host/automation_host.h"
 #include "albor/core/json.h"
+#include "albor/core/paint.h"
+#include "albor/render/render-software/software_renderer_backend.h"
+#include "albor/render/render_context.h"
+#include "albor/render/render_executor.h"
+#include "albor/window/window_metrics.h"
 
 using namespace albor;
 
@@ -66,6 +74,40 @@ namespace
             }
         }
         return {};
+    }
+
+    // read one buffered line without pumping, which lets a test observe whether a reply exists (§10.3)
+    std::optional<std::string> try_read_line(HANDLE client, std::string& pending) {
+        // a line already buffered is handed back first (§10.3)
+        const std::size_t buffered = pending.find('\n');
+        if (buffered != std::string::npos) {
+            std::string line = pending.substr(0, buffered);
+            pending.erase(0, buffered + 1);
+            return line;
+        }
+        // the pipe is drained without waiting, because the caller measures the pump alone (§2.2)
+        for (;;) {
+            DWORD available = 0;
+            if (!::PeekNamedPipe(client, nullptr, 0, nullptr, &available, nullptr))
+                break;
+            if (available == 0)
+                break;
+            char buffer[4096];
+            const DWORD want = available < sizeof(buffer) ? available : static_cast<DWORD>(sizeof(buffer));
+            DWORD got = 0;
+            if (!::ReadFile(client, buffer, want, &got, nullptr) || got == 0)
+                break;
+            pending.append(buffer, static_cast<std::size_t>(got));
+            if (pending.find('\n') != std::string::npos)
+                break;
+        }
+        // a line completed by the read is handed back (§10.3)
+        const std::size_t newline = pending.find('\n');
+        if (newline == std::string::npos)
+            return std::nullopt;
+        std::string line = pending.substr(0, newline);
+        pending.erase(0, newline + 1);
+        return line;
     }
 } // namespace
 
@@ -133,4 +175,125 @@ TEST(AutomationHostWindows, AQueuedReplySurvivesTheStopOfTheLastWindow) {
     ASSERT_NE(result, nullptr);
     EXPECT_NE(result->member("tools"), nullptr);
     ::CloseHandle(client);
+}
+
+TEST(AutomationHostWindows, AScreenshotCrossesThePipeAsAnImage) {
+    // arrange a real surface holding one presented frame, which is what a capture reads (§6.3)
+    software::SoftwareRendererBackend backend;
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    RenderContext& frame = surface->begin_frame();
+    frame.draw_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{8.0f, 8.0f}), Paint{.fill = Color::rgb(0.1f, 0.2f, 0.8f)});
+    surface->end_frame();
+    RenderExecutor executor(&backend);
+    // act the host observes the surface, which starts the endpoint and permits the capture (§10.3)
+    int root = 0;
+    automation::AutomationHost& host = automation::AutomationHost::instance();
+    host.bind(dev::WindowBinding{.root = &root, .surface = surface.get(), .executor = &executor, .has_tree = false});
+    ASSERT_TRUE(host.running());
+    // the token the client presents is the one the transport published (§10.3, AD-10)
+    std::ifstream token_file(host.paths().token);
+    std::string token;
+    std::getline(token_file, token);
+    ASSERT_FALSE(token.empty());
+    const HANDLE client = connect_to(host.paths().socket);
+    ASSERT_NE(client, INVALID_HANDLE_VALUE);
+    // the handshake is answered before the capture, because every request needs it (§10.3, AD-10)
+    const std::string handshake = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"_meta\":{\"albor/token\":" + core::Json(token).to_string() + "}}}";
+    write_line(client, handshake);
+    (void)read_line(host, client);
+    // act the client asks for the default png, which the worker encodes off the ui thread (§6.1, §10.3)
+    write_line(client, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"capture.screenshot\",\"arguments\":{}}}");
+    const std::string answered = read_line(host, client);
+    // assert the reply is an image block, which is what a png is on this protocol (§10.3)
+    const std::optional<core::Json> reply = core::Json::parse(answered);
+    ASSERT_TRUE(reply.has_value());
+    const core::Json* content = reply->member("result")->member("content");
+    ASSERT_NE(content, nullptr);
+    ASSERT_EQ(content->as_array().size(), 1U);
+    const core::Json& block = content->as_array().at(0);
+    EXPECT_EQ(block.member("type")->as_string(), "image");
+    EXPECT_EQ(block.member("mimeType")->as_string(), "image/png");
+    // act the first two base64 groups are decoded, which carry the signature's opening bytes (§10.3)
+    const std::string encoded = block.member("data")->as_string();
+    ASSERT_GE(encoded.size(), 8U);
+    std::string png;
+    for (std::size_t at = 0; at < 8; at += 4) {
+        // every four characters carry three bytes, which the alphabet fixes (§10.3)
+        std::uint32_t group = 0;
+        for (std::size_t index = 0; index < 4; index++) {
+            // the symbol is mapped to its six bit value, which is the base64 alphabet (§10.3)
+            const char symbol = encoded[at + index];
+            const std::uint32_t value = symbol >= 'A' && symbol <= 'Z' ? static_cast<std::uint32_t>(symbol - 'A') : symbol >= 'a' && symbol <= 'z' ? static_cast<std::uint32_t>(symbol - 'a' + 26) : symbol >= '0' && symbol <= '9' ? static_cast<std::uint32_t>(symbol - '0' + 52) : symbol == '+' ? 62U : 63U;
+            // the six bits join the group, which is the inverse of the encoder (§10.3)
+            group = (group << 6) | value;
+        }
+        // the group's three bytes are what the png signature opens with (§10.3)
+        png.push_back(static_cast<char>((group >> 16) & 0xFFU));
+        png.push_back(static_cast<char>((group >> 8) & 0xFFU));
+        png.push_back(static_cast<char>(group & 0xFFU));
+    }
+    // assert the decoded bytes open with the png signature, which no other answer would carry (ISO 15948)
+    ASSERT_GE(png.size(), 4U);
+    EXPECT_EQ(static_cast<std::uint8_t>(png[0]), 0x89U);
+    EXPECT_EQ(png.substr(1, 3), "PNG");
+    // exit the client and endpoint are released, which leaves the next test a clean host (§10.3)
+    ::CloseHandle(client);
+    host.unbind(&root);
+    EXPECT_FALSE(host.running());
+}
+
+TEST(AutomationHostWindows, ACaptureAnswersOnALaterPump) {
+    // arrange a real surface holding one presented frame, which is what a capture reads (§6.3)
+    software::SoftwareRendererBackend backend;
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{64.0f, 64.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    RenderContext& frame = surface->begin_frame();
+    frame.draw_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{64.0f, 64.0f}), Paint{.fill = Color::rgb(0.1f, 0.2f, 0.8f)});
+    surface->end_frame();
+    RenderExecutor executor(&backend);
+    // act the host observes the surface, which starts the endpoint and permits the capture (§10.3)
+    int root = 0;
+    automation::AutomationHost& host = automation::AutomationHost::instance();
+    host.bind(dev::WindowBinding{.root = &root, .surface = surface.get(), .executor = &executor, .has_tree = false});
+    ASSERT_TRUE(host.running());
+    // the token the client presents is the one the transport published (§10.3, AD-10)
+    std::ifstream token_file(host.paths().token);
+    std::string token;
+    std::getline(token_file, token);
+    ASSERT_FALSE(token.empty());
+    const HANDLE client = connect_to(host.paths().socket);
+    ASSERT_NE(client, INVALID_HANDLE_VALUE);
+    // the handshake is answered before the capture, because every request needs it (§10.3, AD-10)
+    const std::string handshake = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"_meta\":{\"albor/token\":" + core::Json(token).to_string() + "}}}";
+    write_line(client, handshake);
+    (void)read_line(host, client);
+    // act the client asks for the default png, which the worker must encode off the ui thread (§6.1)
+    write_line(client, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"capture.screenshot\",\"arguments\":{}}}");
+    std::string pending;
+    host.pump();
+    // assert the first pump dispatched the capture without encoding it, because a synchronous encoder answers now (§6.1)
+    EXPECT_FALSE(try_read_line(client, pending).has_value());
+    // the deadline keeps a worker that never finishes from hanging the suite (§2.2)
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    std::optional<std::string> answered;
+    while (!answered && std::chrono::steady_clock::now() < deadline) {
+        // the next pass polls the worker, which is what lets the ui thread return without the encode (§6.1)
+        host.pump();
+        answered = try_read_line(client, pending);
+    }
+    // assert the deferred image reply arrives, which is the answer the client reads (§10.3)
+    ASSERT_TRUE(answered.has_value());
+    const std::optional<core::Json> reply = core::Json::parse(*answered);
+    ASSERT_TRUE(reply.has_value());
+    const core::Json* content = reply->member("result")->member("content");
+    ASSERT_NE(content, nullptr);
+    ASSERT_EQ(content->as_array().size(), 1U);
+    EXPECT_EQ(content->as_array().at(0).member("type")->as_string(), "image");
+    // exit the client and endpoint are released, which leaves the next test a clean host (§10.3)
+    ::CloseHandle(client);
+    host.unbind(&root);
+    EXPECT_FALSE(host.running());
 }
