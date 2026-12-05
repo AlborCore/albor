@@ -20,6 +20,8 @@ namespace albor::headless
         m_metrics.translucent = options.role == WindowRole::Popup;
         // the title is kept because a headless report reads it and nothing else would (§5.3)
         m_title = options.title;
+        // the resolved chrome is what every real adapter receives, which a headless test can read back (§5.1)
+        m_chrome = options.chrome();
         // the window starts on screen when the options asked for it (§5.3)
         m_visible = options.visible;
     }
@@ -184,6 +186,11 @@ namespace albor::headless
     const std::string& HeadlessPlatformWindow::title() const {
         // the title is stored, so a headless report can assert on what was set (§5.3)
         return m_title;
+    }
+
+    WindowChrome HeadlessPlatformWindow::chrome() const {
+        // the resolved chrome is what the options asked for, which no display re-derives (§5.1)
+        return m_chrome;
     }
 
     std::size_t HeadlessPlatformWindow::activation_count() const {

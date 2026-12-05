@@ -47,6 +47,9 @@ from 2027-04-17, and a floor package built there would be rejected by the symbol
 - Native `xdg-decoration` chrome first, with the vendored **libdecor 0.2.2** and its
   built-in Cairo frame as the fallback where the compositor has no `xdg-decoration`.
   The frame is compiled into `albor-platform-wayland`, so it installs with the package.
+  The local Cairo plugin offers maximize only while both the resize and fullscreen
+  capabilities remain, so the resolved chrome can remove maximize without losing resize;
+  the button slot stays and is drawn disabled.
 - The Wayland protocol XMLs (`xdg-shell`, `xdg-decoration`, `text-input-v3`,
   `xdg-activation-v1`, `fractional-scale-v1`, `viewporter`, `xdg-foreign-unstable-v2`,
   `xdg-toplevel-icon-v1`) are vendored and generated at build time, so the host's protocol

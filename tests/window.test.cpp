@@ -166,71 +166,233 @@ TEST(WindowOptions, DefaultIsANormalUnrestrictedWindow) {
     // assert
     EXPECT_EQ(options.role, WindowRole::Normal);
     EXPECT_EQ(options.modality, Modality::None);
-    EXPECT_TRUE(options.resizable);
+    EXPECT_FALSE(options.resizable.has_value());
+    EXPECT_FALSE(options.minimizable.has_value());
+    EXPECT_FALSE(options.maximizable.has_value());
+    EXPECT_FALSE(options.closable.has_value());
     EXPECT_TRUE(options.visible);
 }
 
-TEST(WindowOptions, AResizableDialogOffersMinimizeAndMaximize) {
-    // arrange
-    WindowOptions options;
-    options.role = WindowRole::Dialog;
-    // act, assert
-    EXPECT_TRUE(options.allows_minimize());
-    EXPECT_TRUE(options.allows_maximize());
-}
-
-TEST(WindowOptions, AFixedDialogOffersNeitherMinimizeNorMaximize) {
-    // arrange
-    WindowOptions options;
-    options.role = WindowRole::Dialog;
-    options.resizable = false;
-    // act, assert
-    EXPECT_FALSE(options.allows_minimize());
-    EXPECT_FALSE(options.allows_maximize());
-}
-
-TEST(WindowOptions, AResizableNormalWindowOffersMaximizeButNotMinimize) {
+TEST(WindowOptions, DefaultNormalResolvesEveryChromeAction) {
     // arrange, act
     const WindowOptions options;
     // assert
-    EXPECT_FALSE(options.allows_minimize());
+    const WindowChrome chrome = options.chrome();
+    EXPECT_TRUE(chrome.resizable);
+    EXPECT_TRUE(chrome.minimizable);
+    EXPECT_TRUE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+    EXPECT_TRUE(options.allows_resize());
+    EXPECT_TRUE(options.allows_minimize());
     EXPECT_TRUE(options.allows_maximize());
+    EXPECT_TRUE(options.allows_close());
 }
 
-TEST(WindowOptions, AFixedNormalWindowOffersNeitherMinimizeNorMaximize) {
+TEST(WindowOptions, ADialogDefaultsToCloseOnly) {
     // arrange
     WindowOptions options;
-    options.resizable = false;
-    // act, assert
+    options.role = WindowRole::Dialog;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_FALSE(chrome.resizable);
+    EXPECT_FALSE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+    EXPECT_FALSE(options.allows_resize());
     EXPECT_FALSE(options.allows_minimize());
     EXPECT_FALSE(options.allows_maximize());
+    EXPECT_TRUE(options.allows_close());
 }
 
-TEST(WindowOptions, AResizableToolWindowOffersMaximizeButNotMinimize) {
+TEST(WindowOptions, AToolDefaultsToResizeAndCloseOnly) {
     // arrange
     WindowOptions options;
     options.role = WindowRole::Tool;
-    // act, assert
-    EXPECT_FALSE(options.allows_minimize());
-    EXPECT_TRUE(options.allows_maximize());
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_TRUE(chrome.resizable);
+    EXPECT_FALSE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
 }
 
-TEST(WindowOptions, AFixedToolWindowOffersNeitherMinimizeNorMaximize) {
-    // arrange
-    WindowOptions options;
-    options.role = WindowRole::Tool;
-    options.resizable = false;
-    // act, assert
-    EXPECT_FALSE(options.allows_minimize());
-    EXPECT_FALSE(options.allows_maximize());
-}
-
-TEST(WindowOptions, APopupNeverOffersMinimize) {
+TEST(WindowOptions, APopupCarriesNoChrome) {
     // arrange
     WindowOptions options;
     options.role = WindowRole::Popup;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_FALSE(chrome.resizable);
+    EXPECT_FALSE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_FALSE(chrome.closable);
+}
+
+TEST(WindowOptions, AResizableDialogOverrideKeepsMinimizeAndMaximizeOff) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.resizable = true;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_TRUE(chrome.resizable);
+    EXPECT_FALSE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+}
+
+TEST(WindowOptions, AMinimizableDialogOverrideWorksWithoutResize) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.minimizable = true;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_FALSE(chrome.resizable);
+    EXPECT_TRUE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+    EXPECT_TRUE(options.valid());
+}
+
+TEST(WindowOptions, AMaximizableDialogNeedsResize) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.maximizable = true;
     // act, assert
+    EXPECT_FALSE(options.valid());
+    EXPECT_STREQ(options.validation_error(), "a maximizable window must be resizable");
+}
+
+TEST(WindowOptions, AResizableMaximizableDialogProducesTheRequestedChrome) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.resizable = true;
+    options.maximizable = true;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_TRUE(chrome.resizable);
+    EXPECT_FALSE(chrome.minimizable);
+    EXPECT_TRUE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+    EXPECT_TRUE(options.valid());
+}
+
+TEST(WindowOptions, ANonClosableNormalWindowDropsOnlyTheCloseAction) {
+    // arrange
+    WindowOptions options;
+    options.closable = false;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_TRUE(chrome.resizable);
+    EXPECT_TRUE(chrome.minimizable);
+    EXPECT_TRUE(chrome.maximizable);
+    EXPECT_FALSE(chrome.closable);
+}
+
+TEST(WindowOptions, AFixedNormalWindowResolvesMinimizeAndMaximizeOff) {
+    // arrange
+    WindowOptions options;
+    options.resizable = false;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_FALSE(chrome.resizable);
+    EXPECT_FALSE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+    EXPECT_FALSE(options.allows_resize());
     EXPECT_FALSE(options.allows_minimize());
+    EXPECT_FALSE(options.allows_maximize());
+    EXPECT_TRUE(options.allows_close());
+    EXPECT_TRUE(options.valid());
+}
+
+TEST(WindowOptions, AFixedWindowKeepsAnExplicitMinimize) {
+    // arrange
+    WindowOptions options;
+    options.resizable = false;
+    options.minimizable = true;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_FALSE(chrome.resizable);
+    EXPECT_TRUE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+    EXPECT_TRUE(options.valid());
+}
+
+TEST(WindowOptions, AFixedToolWindowResolvesMinimizeAndMaximizeOff) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Tool;
+    options.resizable = false;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_FALSE(chrome.resizable);
+    EXPECT_FALSE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+}
+
+TEST(WindowOptions, AFixedDialogResolvesMinimizeAndMaximizeOff) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.resizable = false;
+    // act
+    const WindowChrome chrome = options.chrome();
+    // assert
+    EXPECT_FALSE(chrome.resizable);
+    EXPECT_FALSE(chrome.minimizable);
+    EXPECT_FALSE(chrome.maximizable);
+    EXPECT_TRUE(chrome.closable);
+}
+
+TEST(WindowOptions, APopupRejectsEveryChromeOverride) {
+    // arrange
+    WindowOptions with_resize;
+    with_resize.role = WindowRole::Popup;
+    with_resize.resizable = false;
+    WindowOptions with_minimize;
+    with_minimize.role = WindowRole::Popup;
+    with_minimize.minimizable = true;
+    WindowOptions with_maximize;
+    with_maximize.role = WindowRole::Popup;
+    with_maximize.maximizable = true;
+    WindowOptions with_close;
+    with_close.role = WindowRole::Popup;
+    with_close.closable = true;
+    // act, assert
+    EXPECT_FALSE(with_resize.valid());
+    EXPECT_STREQ(with_resize.validation_error(), "a popup window cannot override its chrome");
+    EXPECT_FALSE(with_minimize.valid());
+    EXPECT_STREQ(with_minimize.validation_error(), "a popup window cannot override its chrome");
+    EXPECT_FALSE(with_maximize.valid());
+    EXPECT_STREQ(with_maximize.validation_error(), "a popup window cannot override its chrome");
+    EXPECT_FALSE(with_close.valid());
+    EXPECT_STREQ(with_close.validation_error(), "a popup window cannot override its chrome");
+}
+
+TEST(WindowOptions, AnExplicitDefaultFlagDiffersFromAnUnsetFlag) {
+    // arrange
+    const WindowOptions unset;
+    WindowOptions explicit_default;
+    explicit_default.resizable = true;
+    // act, assert
+    EXPECT_EQ(unset.chrome(), explicit_default.chrome());
+    EXPECT_NE(unset, explicit_default);
 }
 
 TEST(WindowOptions, TheDefaultOptionsAreValid) {

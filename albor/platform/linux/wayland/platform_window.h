@@ -120,6 +120,9 @@ namespace albor
         // report whether the client-side frame offers the minimize action, which a test asserts on (§5.1)
         [[nodiscard]] bool frame_minimizable() const;
 
+        // report whether the client-side frame offers the maximize action, which a test asserts on (§5.1)
+        [[nodiscard]] bool frame_maximizable() const;
+
         // report whether the client-side frame offers the move action, which a test asserts on (§5.1)
         [[nodiscard]] bool frame_moveable() const;
 

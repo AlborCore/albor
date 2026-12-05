@@ -224,17 +224,35 @@ queue, timers, command registry, renderer backend, text engine and window stages
   `WindowModal` requires a live parent. The gate drops input before dispatch, so commands and the
   host observer never see a blocked event.
 - `WindowOptions` carries title, size, role, modality, parent, logical popup anchor, visibility,
-  the fixed-frame flag, dialog conventions, an optional `IconSet` and the application identity the
+  the four chrome flags, dialog conventions, an optional `IconSet` and the application identity the
   platform associates with the window. A null icon inherits the application icon, and an empty
   identity keeps the platform default. An owned window closes with its owner; transients are torn
   down before dialogs, deepest first. A vetoed close leaves the subtree open.
-- `WindowOptions::resizable` is the fixed-frame switch. A fixed frame (`resizable = false`) cannot be
-  resized, maximized or zoomed and offers no Minimize action; move and close remain. A resizable
-  frame keeps the role's chrome: a `Dialog` is minimizable and a `Normal` or `Tool` window is not.
-  `WindowOptions::allows_minimize()` and `allows_maximize()` report the derived policy, so an adapter
-  or a consumer does not re-derive the role rule. A platform whose window manager or compositor draws
-  the chrome may retain an action it cannot remove; the adapter pins the extent and requests no
-  maximize, and the residual is recorded in [`status.md`](status.md).
+- `resizable`, `minimizable`, `maximizable` and `closable` are creation-time
+  `std::optional<bool>` chrome flags. An unset flag adopts the role default; an explicit value
+  always wins. `default_window_chrome(WindowRole)` names the role defaults, and
+  `WindowOptions::chrome()` resolves the four flags once, so every adapter maps the same
+  `WindowChrome` and never re-derives the role rule:
+
+  | Role | Resizable | Minimizable | Maximizable | Closable |
+  | --- | --- | --- | --- | --- |
+  | `Normal` | yes | yes | yes | yes |
+  | `Dialog` | no | no | no | yes |
+  | `Tool` | yes | no | no | yes |
+  | `Popup` | no | no | no | no |
+
+- A frame that resolves `resizable = false` pins its extent and resolves an unset `minimizable` or
+  `maximizable` to false, so the fixed frame keeps move and close while an explicit
+  `minimizable = true` still yields a fixed minimizable window. A maximizable window must be
+  resizable, and a `Popup` refuses every chrome override; `valid()` reports both.
+  `allows_resize()`, `allows_minimize()`, `allows_maximize()` and `allows_close()` report the
+  resolved policy.
+- `closable = false` removes only the title-bar close action;
+  `Application::request_close(WindowHandle)` and the close veto still work, so the application must
+  provide another exit path. A platform whose window manager or compositor draws the chrome may
+  retain an action it cannot remove, or leave it disabled rather than hidden; the adapter pins the
+  extent when the frame is not resizable, and the residual is recorded in
+  [`status.md`](status.md).
 - Opening a dialog activates it and remembers the focused parent control by author `id`; closing it
   activates the parent and restores that control.
 - A `Popup` surface presents per-pixel alpha where the platform grants it (`WindowMetrics::translucent`,
@@ -584,3 +602,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.4 | 2026-11-30 | §5.2 records the optional window icon and application identity, and §5.3 names the native mapping and the creation-time contract (#286). |
 | 1.5 | 2026-12-01 | §5.3 records the Wayland toplevel icon, which attaches the `IconSet` pixels through `xdg-toplevel-icon-v1` where the compositor advertises it, so a package confined to its own directory carries its icon (#294). |
 | 1.6 | 2026-12-02 | §5.2 defines `resizable = false` as a fixed frame on every platform, names the derived minimize/maximize policy every adapter maps, and records the residual where the window manager owns the chrome (#298). |
+| 1.7 | 2026-12-04 | §5.2 replaces the derived minimize/maximize policy with the explicit `WindowChrome` flags and role defaults, resolves unset dependent flags on a fixed frame, rejects maximize without resize and any popup chrome override, and records the per-platform mapping (#304). |

@@ -15,6 +15,13 @@ a local, untracked checkout area.
 - `src/libdecor.c`: `init_plugins` uses the built-in Cairo plugin first and the fallback
   plugin second. The private build links the frame into the adapter, so it loads no
   runtime plugin directory and a consumer never sets `LIBDECOR_PLUGIN_DIR`.
+- `src/plugins/cairo/libdecor-cairo.c`: the maximize action and its enabled styling
+  require both `LIBDECOR_ACTION_RESIZE` and `LIBDECOR_ACTION_FULLSCREEN`, so the adapter
+  can remove maximize while keeping the resize border; the button slot stays and is drawn
+  disabled (#304). Upstream gates both on `LIBDECOR_ACTION_RESIZE` only. The adapter's
+  client-side frame tests assert the capability pair, while the plugin's pointer gate has
+  no automated harness: driving a title-bar double-click or button press needs a real
+  compositor pointer, and #305 replaces the plugin.
 - The Cairo plugin's `libdecor_plugin_description` symbol is renamed to
   `albor_libdecor_cairo_plugin_description` by a compile definition on that source, so the
   plugin can live in the adapter archive without colliding with a system libdecor plugin.

@@ -1059,16 +1059,18 @@ namespace albor
             // a popup is a borderless transient surface, which win32 draws with no chrome at all (§5.1)
             if (options.role == WindowRole::Popup)
                 return WS_OVERLAPPED | WS_POPUP;
-            // every albor window is titled and closable, which is what the documented role mask asks for (§5.3)
+            // the resolved chrome names the title bar actions the frame carries (§5.1)
+            const WindowChrome chrome = options.chrome();
+            // every albor window carries the caption and the system menu every frame action rides (§5.3)
             DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
-            // a window the user may resize adds the thick frame, which is the sizing border (§5.1)
-            if (options.resizable)
+            // a resizable frame adds the thick frame, which is the sizing border (§5.1)
+            if (chrome.resizable)
                 style |= WS_THICKFRAME;
-            // the maximize box follows the derived policy, which a fixed frame does not offer (§5.1)
-            if (options.allows_maximize())
+            // a maximizable frame adds the maximize box, which validation ties to resize (§5.1)
+            if (chrome.maximizable)
                 style |= WS_MAXIMIZEBOX;
-            // only a resizable dialog carries the minimize box, which a fixed frame omits (§5.1)
-            if (options.allows_minimize())
+            // a minimizable frame adds the minimize box, which a fixed dialog omits (§5.1)
+            if (chrome.minimizable)
                 style |= WS_MINIMIZEBOX;
             return style;
         }
@@ -1167,6 +1169,17 @@ namespace albor
             return nullptr;
         // the state now names its window, which is what the metrics and the handle read (§5.3)
         state->window = window;
+        // a frame that removes close keeps its system menu and drops only the close command (§5.1)
+        if (!options.chrome().closable) {
+            // the system menu hosts the close action, which a titled window always carries (§5.1)
+            HMENU system_menu = GetSystemMenu(window, FALSE);
+            if (system_menu != nullptr) {
+                // the deleted command disables the title-bar close action, which the other actions survive (§5.1)
+                DeleteMenu(system_menu, SC_CLOSE, MF_BYCOMMAND);
+                // the title bar redraws the close state, which the deleted command leaves disabled (§5.1)
+                DrawMenuBar(window);
+            }
+        }
         // a popup carries no title bar, so the icon is installed only on a window that shows one (§5.1)
         if (!state->popup)
             apply_icons(state.get(), options.icon);
