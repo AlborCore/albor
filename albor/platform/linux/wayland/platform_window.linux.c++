@@ -1266,9 +1266,25 @@ namespace albor
                 if (parent != nullptr && parent->frame != nullptr)
                     libdecor_frame_set_parent(state->frame, parent->frame);
             }
-            // a fixed frame carries no resize, fullscreen or minimize action, which libdecor would otherwise grant (§5.1)
-            if (state->fixed_frame)
-                libdecor_frame_unset_capabilities(state->frame, static_cast<libdecor_capabilities>(LIBDECOR_ACTION_RESIZE | LIBDECOR_ACTION_FULLSCREEN | LIBDECOR_ACTION_MINIMIZE));
+            // the resolved chrome names the frame actions libdecor may draw (§5.1)
+            const WindowChrome chrome = options.chrome();
+            // every action the chrome omits is cleared from the capabilities libdecor installs by default (§5.1)
+            libdecor_capabilities removed = static_cast<libdecor_capabilities>(0);
+            // a fixed frame offers no resize action (§5.1)
+            if (!chrome.resizable)
+                removed = static_cast<libdecor_capabilities>(removed | LIBDECOR_ACTION_RESIZE);
+            // a non-minimizable frame offers no minimize action (§5.1)
+            if (!chrome.minimizable)
+                removed = static_cast<libdecor_capabilities>(removed | LIBDECOR_ACTION_MINIMIZE);
+            // maximize rides the fullscreen capability, which needs both flags (§5.1)
+            if (!chrome.maximizable || !chrome.resizable)
+                removed = static_cast<libdecor_capabilities>(removed | LIBDECOR_ACTION_FULLSCREEN);
+            // a non-closable frame offers no close action (§5.1)
+            if (!chrome.closable)
+                removed = static_cast<libdecor_capabilities>(removed | LIBDECOR_ACTION_CLOSE);
+            // a cleared action reaches the frame only when one was removed, while move always stays (§5.1)
+            if (removed != 0)
+                libdecor_frame_unset_capabilities(state->frame, removed);
             return true;
         }
 #endif
@@ -2087,8 +2103,10 @@ namespace albor
         // the icon travels with the window, which the resolved options already inherited (§5.1)
         state->icon = options.icon;
         state->popup_role = options.role == WindowRole::Popup;
+        // the resolved chrome names the frame actions the compositor or the client-side frame carries (§5.1)
+        const WindowChrome chrome = options.chrome();
         // a fixed frame pins its extent, which the toplevel or the client-side frame applies (§5.1)
-        state->fixed_frame = !state->popup_role && !options.resizable;
+        state->fixed_frame = !state->popup_role && !chrome.resizable;
         state->fixed_content_size = state->fixed_frame ? options.size : Size{};
         // the desktop's scheme is what the window mirrors, which a host without a portal leaves at the default (§8.4)
         state->portal = PortalClient::shared();
@@ -2683,6 +2701,16 @@ namespace albor
         // the client-side frame answers the capabilities libdecor carries (§5.1)
         if (m_state->frame != nullptr)
             return libdecor_frame_has_capability(m_state->frame, LIBDECOR_ACTION_MINIMIZE);
+#endif
+        // a window without a client-side frame offers no frame action of its own (§5.1)
+        return false;
+    }
+
+    bool WaylandPlatformWindow::frame_maximizable() const {
+#ifdef ALBOR_WAYLAND_LIBDECOR
+        // the client-side frame draws maximize only when resize and fullscreen both remain (§5.1)
+        if (m_state->frame != nullptr)
+            return libdecor_frame_has_capability(m_state->frame, LIBDECOR_ACTION_RESIZE) && libdecor_frame_has_capability(m_state->frame, LIBDECOR_ACTION_FULLSCREEN);
 #endif
         // a window without a client-side frame offers no frame action of its own (§5.1)
         return false;

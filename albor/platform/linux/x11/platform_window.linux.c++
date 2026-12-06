@@ -68,7 +68,7 @@ namespace albor::x11
         // the size hints type the property carries (§5.1)
         xcb_atom_t wm_size_hints = XCB_ATOM_NONE;
 
-        // the motif hints property a fixed window drops resize, minimize and maximize with (§5.1)
+        // the motif hints property the resolved chrome maps its frame actions through (§5.1)
         xcb_atom_t motif_wm_hints = XCB_ATOM_NONE;
 
         // the icon property, which the window manager and its switcher read (§5.1)
@@ -247,9 +247,12 @@ namespace albor::x11
         constexpr std::uint32_t PMAX_SIZE = 1u << 5;
         constexpr std::uint32_t PBASE_SIZE = 1u << 8;
 
-        // the motif hint flag and functions a fixed frame keeps (§5.1)
+        // the motif hint flag and functions the resolved chrome keeps (§5.1)
         constexpr std::uint32_t MOTIF_HINTS_FUNCTIONS = 1u << 0;
+        constexpr std::uint32_t MOTIF_FUNC_RESIZE = 1u << 1;
         constexpr std::uint32_t MOTIF_FUNC_MOVE = 1u << 2;
+        constexpr std::uint32_t MOTIF_FUNC_MINIMIZE = 1u << 3;
+        constexpr std::uint32_t MOTIF_FUNC_MAXIMIZE = 1u << 4;
         constexpr std::uint32_t MOTIF_FUNC_CLOSE = 1u << 5;
 
         // write the icccm size hints that pin a fixed window to one extent (§5.1)
@@ -264,13 +267,27 @@ namespace albor::x11
             xcb_change_property(state->connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.wm_normal_hints, state->atoms.wm_size_hints, 32, 18, hints);
         }
 
-        // write the motif functions a fixed frame keeps, which drops resize, minimize and maximize (§5.1)
-        void write_fixed_frame_hints(X11WindowState* state) {
+        // write the motif functions the resolved chrome names, which a manager honors as the exact set (§5.1)
+        void write_frame_hints(X11WindowState* state, const WindowChrome& chrome) {
             // a display without the motif atom keeps the manager default (§5.1)
             if (state->atoms.motif_wm_hints == XCB_ATOM_NONE)
                 return;
+            // every frame moves, and the remaining actions follow the resolved chrome (§5.1)
+            std::uint32_t functions = MOTIF_FUNC_MOVE;
+            // a closable frame keeps the close action (§5.1)
+            if (chrome.closable)
+                functions |= MOTIF_FUNC_CLOSE;
+            // a resizable frame keeps the resize action (§5.1)
+            if (chrome.resizable)
+                functions |= MOTIF_FUNC_RESIZE;
+            // a minimizable frame keeps the minimize action (§5.1)
+            if (chrome.minimizable)
+                functions |= MOTIF_FUNC_MINIMIZE;
+            // a maximizable frame keeps the maximize action (§5.1)
+            if (chrome.maximizable)
+                functions |= MOTIF_FUNC_MAXIMIZE;
             // the five motif words are flags, functions, decorations, input mode and status (§5.1)
-            const std::uint32_t hints[5] = {MOTIF_HINTS_FUNCTIONS, MOTIF_FUNC_MOVE | MOTIF_FUNC_CLOSE, 0, 0, 0};
+            const std::uint32_t hints[5] = {MOTIF_HINTS_FUNCTIONS, functions, 0, 0, 0};
             xcb_change_property(state->connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.motif_wm_hints, state->atoms.motif_wm_hints, 32, 5, hints);
         }
 
@@ -866,12 +883,15 @@ namespace albor::x11
         // a dialog names the type a window manager draws dialog chrome for, which is best effort (§5.1)
         if (!state->popup && options.role == WindowRole::Dialog)
             write_dialog_type(state.get());
-        // a fixed frame pins its extent and drops resize, minimize and maximize where motif hints are honored (§5.1)
-        state->fixed_frame = !state->popup && !options.resizable;
-        if (state->fixed_frame) {
+        // the resolved chrome names the frame actions the manager may draw (§5.1)
+        const WindowChrome chrome = options.chrome();
+        // a fixed frame pins its extent, which the size hints and a programmatic resize both apply (§5.1)
+        state->fixed_frame = !state->popup && !chrome.resizable;
+        if (state->fixed_frame)
             write_fixed_size_hints(state.get(), width, height);
-            write_fixed_frame_hints(state.get());
-        }
+        // a non-popup frame names the motif functions the resolved chrome keeps (§5.1)
+        if (!state->popup)
+            write_frame_hints(state.get(), chrome);
         // the close request is registered, so the window manager asks instead of killing the client
         if (!state->popup && state->atoms.protocols != XCB_ATOM_NONE && state->atoms.delete_window != XCB_ATOM_NONE)
             xcb_change_property(connection->connection(), XCB_PROP_MODE_REPLACE, state->window, state->atoms.protocols, XCB_ATOM_ATOM, 32, 1, &state->atoms.delete_window);

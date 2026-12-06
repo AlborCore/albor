@@ -23,7 +23,7 @@ namespace albor::automation
         // report whether the conversation has authenticated, which every later command requires (§10.3, AD-10)
         [[nodiscard]] bool authenticated() const;
 
-        // run one wire line, which a handshake or a command arrives as (§10.3)
+        // run one wire line, which a handshake or a command arrives as, or hand back a pending capture (§6.1, §10.3)
         [[nodiscard]] AutomationResult handle(std::string_view line);
 
         // the token this session issued, which the host writes to a file the client reads (§10.3, AD-10)

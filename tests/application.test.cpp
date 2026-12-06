@@ -1484,6 +1484,27 @@ TEST(Application, TheWindowIsBoundBeforeItIsShown) {
     set_platform_window_factory(nullptr);
 }
 
+TEST(Application, ANonClosableWindowStillClosesThroughTheFramework) {
+    // arrange a non-closable window, whose title bar drops only the close action (§5.1)
+    auto loop = std::make_unique<TestEventLoop>();
+    Application application(std::move(loop));
+    set_platform_window_factory([](const WindowOptions&) -> std::unique_ptr<PlatformWindow> { return std::make_unique<TestPlatformWindow>(); });
+    WindowOptions options;
+    options.closable = false;
+    application.set_close_handler([](WindowHandle) { return false; });
+    const WindowHandle vetoed = application.create_window(options);
+    // act, assert the close veto still holds a non-closable window open (§5.2)
+    EXPECT_FALSE(application.request_close(vetoed));
+    EXPECT_NE(application.window(vetoed), nullptr);
+    // arrange a window without a veto, which the same request closes (§5.2)
+    application.set_close_handler({});
+    const WindowHandle granted = application.create_window(options);
+    // act, assert the framework closes a non-closable window through the one close path (§5.2)
+    EXPECT_TRUE(application.request_close(granted));
+    EXPECT_EQ(application.window(granted), nullptr);
+    set_platform_window_factory(nullptr);
+}
+
 TEST(Application, AClosedWindowIsTornDownOnTheNextPump) {
     // arrange
     auto loop = std::make_unique<TestEventLoop>();

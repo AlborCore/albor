@@ -4,6 +4,7 @@
 
 #include "albor/automation/automation_protocol.h"
 #include "albor/automation/capture_commands.h"
+#include "albor/automation/deferred_reply.h"
 #include "albor/core/json.h"
 
 namespace albor::automation
@@ -363,6 +364,9 @@ namespace albor::automation
                 // the placed arguments are what the call sends (§10.3)
                 arguments = *placed;
             }
+            // a second call cannot start while a worker still owns the first, which would answer out of order (§10.3)
+            if (m_pending)
+                return failure(*id, APPLICATION_ERROR, "the previous call has not completed").to_string();
             // a route with no runner can do nothing, which is stated rather than silently empty (§10.3, AD-20)
             if (!m_route.run)
                 return failure(*id, APPLICATION_ERROR, "the automation layer is not reachable").to_string();
@@ -371,51 +375,85 @@ namespace albor::automation
             // the call is counted, because the layer boundary is what AD-20 is about (§10.3, AD-20)
             m_layer_calls++;
             // the line runs through the layer, which is the only path into the application (§10.3, AD-20)
-            const AutomationResult result = m_route.run(wire);
-            // a refusal becomes an error carrying the layer's own reason, which keeps the two aligned (AD-20)
-            if (!result.ok)
-                return failure(*id, APPLICATION_ERROR, result.error).to_string();
-            // an answer is wrapped in the block its kind names, which is what a client decodes (§10.3, AD-20)
-            core::Json content;
-            switch (result.kind) {
-            // an image is the protocol's own block, whose only image type this layer produces is a png (§6.3)
-            case ValueKind::Image:
-                content.set("type", core::Json(std::string("image")));
-                content.set("data", core::Json(base64_encode(result.payload)));
-                content.set("mimeType", core::Json(std::string("image/png")));
-                break;
-            // an opaque byte string is a resource, because the protocol has no block for raw bytes (§10.3)
-            case ValueKind::Binary: {
-                content.set("type", core::Json(std::string("resource")));
-                // the resource is named per call, because two frames of one window are two different resources (§10.3)
-                core::Json resource;
-                resource.set("uri", core::Json("albor://" + name->as_string() + "/" + std::to_string(++m_resource_sequence)));
-                resource.set("mimeType", core::Json(std::string("application/octet-stream")));
-                resource.set("blob", core::Json(base64_encode(result.payload)));
-                content.set("resource", std::move(resource));
-                break;
+            AutomationResult result = m_route.run(wire);
+            // a reply a worker still owns is stored until it lands, which keeps the wire ordered (§6.1, §10.3)
+            if (result.waiting()) {
+                m_pending_id = *id;
+                m_pending_tool = name->as_string();
+                m_pending = std::move(result);
+                return std::nullopt;
             }
-            // every scalar kind is still text on this protocol, which is the only scalar block it has (§10.3)
-            case ValueKind::Text:
-            case ValueKind::Number:
-            case ValueKind::Boolean:
-            case ValueKind::Json:
-                content.set("type", core::Json(std::string("text")));
-                content.set("text", core::Json(result.payload));
-                break;
-            }
-            // the tool result is the protocol's shape around it (§10.3)
-            core::Json tool_result;
-            // the content joins the result (§10.3)
-            tool_result.set("content", core::Json(std::vector<core::Json>{std::move(content)}));
-            // an answered call reports itself as an error flag false, which is how a client tells refusal apart (§10.3)
-            tool_result.set("isError", core::Json(false));
-            // the call answers with the wrapped result (§10.3)
-            return envelope(*id, std::move(tool_result)).to_string();
+            // the finished answer is rendered exactly as a polled one is, so a client cannot tell the difference (§10.3)
+            return render_result(*id, name->as_string(), result);
         }
 
         // a method this adapter does not route is stated, because silence would hang the client (§10.3)
         return failure(*id, METHOD_NOT_FOUND, "no such method: " + method->as_string()).to_string();
+    }
+
+    std::optional<std::string> McpServer::poll() {
+        // a server with no pending call has nothing to hand over (§10.3)
+        if (!m_pending)
+            return std::nullopt;
+        // a worker that is still encoding leaves the reply for the next pass (§6.1, §10.3)
+        if (!m_pending->pending_reply->ready())
+            return std::nullopt;
+        // the completed reply is taken before every pending field is cleared (§10.3)
+        const AutomationResult result = m_pending->pending_reply->take();
+        // the request id and tool name are what the reply echoes and names (§10.3)
+        const core::Json id = std::move(*m_pending_id);
+        const std::string tool = std::move(*m_pending_tool);
+        // the pending state is cleared before the reply is built, so a later call may start (§10.3)
+        m_pending.reset();
+        m_pending_id.reset();
+        m_pending_tool.reset();
+        // the finished reply is wrapped exactly as a synchronous one is (§10.3)
+        return render_result(id, tool, result);
+    }
+
+    bool McpServer::waiting() const { return m_pending.has_value(); }
+
+    std::string McpServer::render_result(const core::Json& id, const std::string& tool, const AutomationResult& result) {
+        // a refusal becomes an error carrying the layer's own reason, which keeps the two aligned (AD-20)
+        if (!result.ok)
+            return failure(id, APPLICATION_ERROR, result.error).to_string();
+        // an answer is wrapped in the block its kind names, which is what a client decodes (§10.3, AD-20)
+        core::Json content;
+        switch (result.kind) {
+        // an image is the protocol's own block, whose only image type this layer produces is a png (§6.3)
+        case ValueKind::Image:
+            content.set("type", core::Json(std::string("image")));
+            content.set("data", core::Json(base64_encode(result.payload)));
+            content.set("mimeType", core::Json(std::string("image/png")));
+            break;
+        // an opaque byte string is a resource, because the protocol has no block for raw bytes (§10.3)
+        case ValueKind::Binary: {
+            content.set("type", core::Json(std::string("resource")));
+            // the resource is named per call, because two frames of one window are two different resources (§10.3)
+            core::Json resource;
+            resource.set("uri", core::Json("albor://" + tool + "/" + std::to_string(++m_resource_sequence)));
+            resource.set("mimeType", core::Json(std::string("application/octet-stream")));
+            resource.set("blob", core::Json(base64_encode(result.payload)));
+            content.set("resource", std::move(resource));
+            break;
+        }
+        // every scalar kind is still text on this protocol, which is the only scalar block it has (§10.3)
+        case ValueKind::Text:
+        case ValueKind::Number:
+        case ValueKind::Boolean:
+        case ValueKind::Json:
+            content.set("type", core::Json(std::string("text")));
+            content.set("text", core::Json(result.payload));
+            break;
+        }
+        // the tool result is the protocol's shape around it (§10.3)
+        core::Json tool_result;
+        // the content joins the result (§10.3)
+        tool_result.set("content", core::Json(std::vector<core::Json>{std::move(content)}));
+        // an answered call reports itself as an error flag false, which is how a client tells refusal apart (§10.3)
+        tool_result.set("isError", core::Json(false));
+        // the call answers with the wrapped result (§10.3)
+        return envelope(id, std::move(tool_result)).to_string();
     }
 
     std::size_t McpServer::layer_calls() const { return m_layer_calls; }

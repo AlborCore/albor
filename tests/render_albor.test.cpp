@@ -24,6 +24,7 @@
 #include "albor/render/render-albor/albor_renderer_backend.h"
 #include "albor/render/render_context.h"
 #include "albor/render/renderer_backend.h"
+#include "albor/render/resource_factory.h"
 #include "albor/render/screenshot.h"
 #include "albor/render/shaped_run.h"
 #include "albor/render/text_layout.h"
@@ -3268,6 +3269,39 @@ TEST(DrawTextChecks, FallsBackToAPerFrameExpansionUnderAScale) {
     // assert the glyph draws and no mesh is kept, because a scaled glyph is expanded at its own scale (AD-27)
     EXPECT_EQ(meshes.count(), 0u);
     EXPECT_EQ(batch.draws.size(), 1u);
+    EXPECT_FALSE(batch.vertices.empty());
+}
+
+TEST(DrawTextChecks, AReplayedEmbeddedPictureDrawsOutlines) {
+    // arrange an embedded run whose line carries no typeface, which a raw text replay would skip (§9.1, AD-34)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 1u, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0u});
+    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f, 0x5eedu, ShapeSource::Embedded);
+    TextLayout layout;
+    layout.run = run;
+    layout.size = Size{10.0f, 10.0f};
+    // the resolver builds the square the replay draws, which is what the picture retains (§6.2, AD-34)
+    const std::shared_ptr<const GlyphOutline> outline = std::make_shared<const GlyphOutline>(0x5eedu, 1u, 16.0f, GlyphOutlineData{.verbs = {PathVerb::MoveTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::Close}, .points = {Point{.x = 0.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 10.0f}, Point{.x = 0.0f, .y = 10.0f}}});
+    std::size_t resolved = 0u;
+    PictureRecorder recorder;
+    // the resolver answers the key the run carries, which is how the recorder reaches the outline (§6.2)
+    recorder.set_outline_resolver([outline, &resolved](const GlyphOutlineKey& key) {
+        // every request is counted, because a picture that recorded no outline would prove nothing (§6.2)
+        resolved++;
+        // only the embedded run's own glyph is answered, which keeps the identity exact (§15)
+        return key.font_hash == 0x5eedu && key.glyph_id == 1u ? outline : nullptr;
+    });
+    // act the embedded run is recorded and the picture is replayed into the gpu batch (§6.2, §6.3)
+    recorder.draw_text(layout, Point{.x = 0.0f, .y = 0.0f}, Paint{.fill = Color::rgb(0.0f, 0.0f, 0.0f)});
+    ResourceFactory factory;
+    const std::shared_ptr<const PictureResource> picture = factory.create_picture(recorder);
+    ASSERT_NE(picture, nullptr);
+    FrameBatch batch;
+    AlborRenderContext context(batch, Rect::from_origin_size(Point{.x = 0.0f, .y = 0.0f}, Size{40.0f, 40.0f}), 1.0f);
+    context.draw_picture(picture, Transform{});
+    // assert the picture reached the batch as outline geometry, which a raw text command would skip (§9.1, AD-34)
+    EXPECT_EQ(resolved, 1u);
+    EXPECT_FALSE(batch.draws.empty());
     EXPECT_FALSE(batch.vertices.empty());
 }
 

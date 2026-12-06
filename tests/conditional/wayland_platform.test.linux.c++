@@ -999,6 +999,7 @@ TEST(WaylandPlatform, AWindowReportsWhetherItsClientSideFrameCarriesEachAction) 
     const bool client_side = window->uses_client_side_frame();
     EXPECT_EQ(window->frame_resizable(), client_side);
     EXPECT_EQ(window->frame_minimizable(), client_side);
+    EXPECT_EQ(window->frame_maximizable(), client_side);
     EXPECT_EQ(window->frame_moveable(), client_side);
     EXPECT_EQ(window->frame_closeable(), client_side);
     window->close();
@@ -1042,6 +1043,7 @@ TEST(WaylandPlatform, AFixedClientSideFrameDropsResizeAndMinimize) {
     ASSERT_TRUE(window->uses_client_side_frame());
     EXPECT_FALSE(window->frame_resizable());
     EXPECT_FALSE(window->frame_minimizable());
+    EXPECT_FALSE(window->frame_maximizable());
     EXPECT_TRUE(window->frame_moveable());
     EXPECT_TRUE(window->frame_closeable());
     // act
@@ -1052,11 +1054,76 @@ TEST(WaylandPlatform, AFixedClientSideFrameDropsResizeAndMinimize) {
     window->close();
 }
 
-TEST(WaylandPlatform, AResizableClientSideDialogKeepsResizeAndMinimize) {
+TEST(WaylandPlatform, ADefaultClientSideDialogOffersOnlyClose) {
+    // arrange a default dialog whose chrome the compositor leaves to libdecor (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-default-frame";
+    options.role = WindowRole::Dialog;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_FALSE(window->frame_resizable());
+    EXPECT_FALSE(window->frame_minimizable());
+    EXPECT_FALSE(window->frame_maximizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
+    // the fixed default pins the extent, which a dialog without resize carries (§5.1)
+    EXPECT_FLOAT_EQ(window->fixed_content_size().width, 240.0f);
+    EXPECT_FLOAT_EQ(window->fixed_content_size().height, 160.0f);
+    window->close();
+}
+
+TEST(WaylandPlatform, AResizableClientSideDialogOffersResizeWithoutMinimizeOrMaximize) {
     // arrange a resizable dialog whose chrome the compositor leaves to libdecor (§5.1)
     WindowOptions options;
     options.title = "albor-wayland-resizable-frame";
     options.role = WindowRole::Dialog;
+    options.resizable = true;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_TRUE(window->frame_resizable());
+    EXPECT_FALSE(window->frame_minimizable());
+    EXPECT_FALSE(window->frame_maximizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
+    window->close();
+}
+
+TEST(WaylandPlatform, AResizableMaximizableClientSideDialogOffersMaximize) {
+    // arrange a dialog that explicitly keeps maximize with resize (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-maximizable-frame";
+    options.role = WindowRole::Dialog;
+    options.resizable = true;
+    options.maximizable = true;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_TRUE(window->frame_resizable());
+    EXPECT_FALSE(window->frame_minimizable());
+    EXPECT_TRUE(window->frame_maximizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
+    window->close();
+}
+
+TEST(WaylandPlatform, ADefaultClientSideNormalFrameOffersEveryAction) {
+    // arrange a default normal window, whose role carries the standard frame (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-normal-frame";
     options.size = Size{240.0f, 160.0f};
     // act
     const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
@@ -1066,6 +1133,110 @@ TEST(WaylandPlatform, AResizableClientSideDialogKeepsResizeAndMinimize) {
     ASSERT_TRUE(window->uses_client_side_frame());
     EXPECT_TRUE(window->frame_resizable());
     EXPECT_TRUE(window->frame_minimizable());
+    EXPECT_TRUE(window->frame_maximizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
+    window->close();
+}
+
+TEST(WaylandPlatform, AClientSideNormalFrameDropsTheActionsItsChromeRemoves) {
+    // arrange a normal window that keeps resize but drops the other frame actions (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-reduced-frame";
+    options.minimizable = false;
+    options.maximizable = false;
+    options.closable = false;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_TRUE(window->frame_resizable());
+    EXPECT_FALSE(window->frame_minimizable());
+    EXPECT_FALSE(window->frame_maximizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_FALSE(window->frame_closeable());
+    window->close();
+}
+
+TEST(WaylandPlatform, AClientSideNormalFrameCanDropOnlyMinimize) {
+    // arrange a normal window that keeps every frame action except minimize (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-no-minimize-frame";
+    options.minimizable = false;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_TRUE(window->frame_resizable());
+    EXPECT_FALSE(window->frame_minimizable());
+    EXPECT_TRUE(window->frame_maximizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
+    window->close();
+}
+
+TEST(WaylandPlatform, AClientSideNormalFrameCanDropOnlyMaximize) {
+    // arrange a normal window that keeps every frame action except maximize (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-no-maximize-frame";
+    options.maximizable = false;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_TRUE(window->frame_resizable());
+    EXPECT_TRUE(window->frame_minimizable());
+    EXPECT_FALSE(window->frame_maximizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
+    window->close();
+}
+
+TEST(WaylandPlatform, AFixedClientSideNormalFrameResolvesMinimizeAndMaximizeOff) {
+    // arrange a fixed normal window, whose dependent flags resolve off (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-fixed-normal-frame";
+    options.resizable = false;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_FALSE(window->frame_resizable());
+    EXPECT_FALSE(window->frame_minimizable());
+    EXPECT_FALSE(window->frame_maximizable());
+    EXPECT_TRUE(window->frame_moveable());
+    EXPECT_TRUE(window->frame_closeable());
+    window->close();
+}
+
+TEST(WaylandPlatform, AFixedClientSideFrameKeepsAnExplicitMinimize) {
+    // arrange a fixed frame that explicitly asks for minimize (§5.1)
+    WindowOptions options;
+    options.title = "albor-wayland-fixed-minimizable-frame";
+    options.resizable = false;
+    options.minimizable = true;
+    options.size = Size{240.0f, 160.0f};
+    // act
+    const std::unique_ptr<WaylandPlatformWindow> window = WaylandPlatformWindow::create_with_client_side_frame(options);
+    // assert
+    if (window == nullptr)
+        GTEST_SKIP() << "libdecor is not built on this host";
+    ASSERT_TRUE(window->uses_client_side_frame());
+    EXPECT_FALSE(window->frame_resizable());
+    EXPECT_TRUE(window->frame_minimizable());
+    EXPECT_FALSE(window->frame_maximizable());
     EXPECT_TRUE(window->frame_moveable());
     EXPECT_TRUE(window->frame_closeable());
     window->close();

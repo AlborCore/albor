@@ -225,11 +225,16 @@ A window is created through `Application::create_window`. `WindowOptions` names 
 and the parent it belongs to. Role and modality are separate (§5.2): the role is the native
 window style, the modality is a framework constraint enforced before any event reaches a stage.
 
-- `resizable: false` creates a fixed frame: the user can move and close it but cannot resize,
-  maximize/zoom or minimize it. `resizable: true` keeps the role chrome: a `Dialog` is minimizable,
-  `Normal` and `Tool` are not. On Wayland server-side decorations and on X11 window managers that
-  ignore Motif hints, the window manager may still draw a Minimize action; the framework pins the
-  extent and requests no maximize, and the platform notes the residual.
+- `WindowOptions` carries four creation-time chrome flags: `resizable`, `minimizable`,
+  `maximizable` and `closable`. Unset flags follow the role defaults: `Normal` offers all four,
+  `Dialog` is fixed with close only, `Tool` resizes and closes, and a `Popup` is borderless.
+  Explicit values always win; an explicit `resizable: false` keeps the fixed frame of move and close
+  unless `minimizable` is set. `maximizable` requires `resizable`, and a `Popup` refuses chrome
+  overrides. `closable: false` removes the title-bar close action only, so the application provides
+  another exit path. On Wayland server-side decorations and on X11 window managers that ignore
+  Motif hints, the window manager may still draw an action the chrome removed; on Windows the
+  title-bar close action is disabled rather than hidden. The framework pins the extent when the
+  frame is not resizable, and the platform notes the residual.
 - `WindowModal` blocks its parent window; `ApplicationModal` blocks every other window that was
   already open. A modal never blocks a newer window or one that descends from it, which is what
   keeps the newest dialog interactive.

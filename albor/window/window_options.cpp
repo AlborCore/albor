@@ -2,6 +2,20 @@
 
 namespace albor
 {
+    WindowChrome default_window_chrome(WindowRole role) {
+        // a normal window carries the standard close, minimize, zoom and resize actions (§5.1)
+        if (role == WindowRole::Normal)
+            return WindowChrome{};
+        // a dialog is a fixed, close-only surface unless it overrides a flag (§5.1)
+        if (role == WindowRole::Dialog)
+            return WindowChrome{.resizable = false, .minimizable = false, .maximizable = false, .closable = true};
+        // a tool palette resizes but offers no minimize or zoom, which is the utility chrome (§5.1)
+        if (role == WindowRole::Tool)
+            return WindowChrome{.resizable = true, .minimizable = false, .maximizable = false, .closable = true};
+        // a popup is borderless, so it carries no frame action at all (§5.1)
+        return WindowChrome{.resizable = false, .minimizable = false, .maximizable = false, .closable = false};
+    }
+
     WindowOptions::WindowOptions() {
         // the documented default is an 800 by 600 window, which is what the spec shows (§5.1)
         size = Size{800.0f, 600.0f};
@@ -20,6 +34,13 @@ namespace albor
         // a tool window is a utility surface, so it never participates in window modality (AD-08, §5.1)
         if (role == WindowRole::Tool && modality != Modality::None)
             return "a tool window cannot be modal";
+        // a popup draws no frame, so it never overrides the chrome it does not carry (§5.1)
+        if (role == WindowRole::Popup && (resizable.has_value() || minimizable.has_value() || maximizable.has_value() || closable.has_value()))
+            return "a popup window cannot override its chrome";
+        // a maximized window is resized by definition, so maximize requires resize (§5.1)
+        const WindowChrome resolved = chrome();
+        if (resolved.maximizable && !resolved.resizable)
+            return "a maximizable window must be resizable";
         // a window modal window blocks its parent, so it names one (§5.1)
         if (modality == Modality::WindowModal && !parent.valid())
             return "a window modal window needs a parent";
@@ -43,13 +64,47 @@ namespace albor
         return role == WindowRole::Normal || role == WindowRole::Dialog;
     }
 
+    WindowChrome WindowOptions::chrome() const {
+        // the role supplies every flag the caller did not override (§5.1)
+        WindowChrome resolved = default_window_chrome(role);
+        // an explicit resize flag outranks the role default (§5.1)
+        if (resizable.has_value())
+            resolved.resizable = *resizable;
+        // an explicit minimize flag outranks the role default (§5.1)
+        if (minimizable.has_value())
+            resolved.minimizable = *minimizable;
+        // an explicit maximize flag outranks the role default (§5.1)
+        if (maximizable.has_value())
+            resolved.maximizable = *maximizable;
+        // an explicit close flag outranks the role default (§5.1)
+        if (closable.has_value())
+            resolved.closable = *closable;
+        // a fixed frame offers no action that would resize it, so an unset dependent flag resolves false (§5.1)
+        if (!resolved.resizable && !minimizable.has_value())
+            resolved.minimizable = false;
+        // maximize follows the same dependency, while an explicit value still wins (§5.1)
+        if (!resolved.resizable && !maximizable.has_value())
+            resolved.maximizable = false;
+        return resolved;
+    }
+
+    bool WindowOptions::allows_resize() const {
+        // the resolved chrome is the one answer, which no adapter re-derives (§5.1)
+        return chrome().resizable;
+    }
+
     bool WindowOptions::allows_minimize() const {
-        // a dialog is the one role whose frame offers minimize, and a fixed frame offers none (§5.1)
-        return resizable && role == WindowRole::Dialog;
+        // the resolved chrome is the one answer, which no adapter re-derives (§5.1)
+        return chrome().minimizable;
     }
 
     bool WindowOptions::allows_maximize() const {
-        // maximize follows resize, because a fixed frame has no larger state the user may pick (§5.1)
-        return resizable;
+        // the resolved chrome is the one answer, which no adapter re-derives (§5.1)
+        return chrome().maximizable;
+    }
+
+    bool WindowOptions::allows_close() const {
+        // the resolved chrome is the one answer, which no adapter re-derives (§5.1)
+        return chrome().closable;
     }
 } // namespace albor

@@ -1498,6 +1498,7 @@ TEST(X11Platform, AResizableDialogNamesTheDialogTypeWithoutFixedHints) {
         GTEST_SKIP() << "no x11 display on this host";
     WindowOptions options;
     options.role = WindowRole::Dialog;
+    options.resizable = true;
     options.title = "albor-x11-resizable-dialog";
     options.size = Size{320.0f, 200.0f};
     // act
@@ -1508,7 +1509,7 @@ TEST(X11Platform, AResizableDialogNamesTheDialogTypeWithoutFixedHints) {
     ASSERT_NE(native, nullptr);
     ASSERT_NE(native->state, nullptr);
     xcb_connection_t* connection = native->state->connection;
-    // the size hints and motif functions are absent, because a resizable frame keeps the manager default
+    // the size hints are absent, because a resizable frame leaves the extent free
     const xcb_intern_atom_cookie_t hints_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("WM_NORMAL_HINTS")), "WM_NORMAL_HINTS");
     xcb_intern_atom_reply_t* hints_atom = xcb_intern_atom_reply(connection, hints_atom_cookie, nullptr);
     ASSERT_NE(hints_atom, nullptr);
@@ -1518,13 +1519,25 @@ TEST(X11Platform, AResizableDialogNamesTheDialogTypeWithoutFixedHints) {
     EXPECT_EQ(hints->type, XCB_ATOM_NONE);
     std::free(hints_atom);
     std::free(hints);
+    // the motif functions keep resize, move and close, while the dialog default leaves minimize and maximize off
     const xcb_intern_atom_cookie_t motif_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_MOTIF_WM_HINTS")), "_MOTIF_WM_HINTS");
     xcb_intern_atom_reply_t* motif_atom = xcb_intern_atom_reply(connection, motif_atom_cookie, nullptr);
     ASSERT_NE(motif_atom, nullptr);
     const xcb_get_property_cookie_t motif_cookie = xcb_get_property(connection, 0, native->state->window, motif_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 5);
     xcb_get_property_reply_t* motif = xcb_get_property_reply(connection, motif_cookie, nullptr);
     ASSERT_NE(motif, nullptr);
-    EXPECT_EQ(motif->type, XCB_ATOM_NONE);
+    ASSERT_EQ(motif->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(motif), 5 * 4);
+    const auto* motif_values = static_cast<const std::uint32_t*>(xcb_get_property_value(motif));
+    constexpr std::uint32_t MWM_FUNC_RESIZE = 1u << 1;
+    constexpr std::uint32_t MWM_FUNC_MOVE = 1u << 2;
+    constexpr std::uint32_t MWM_FUNC_MINIMIZE = 1u << 3;
+    constexpr std::uint32_t MWM_FUNC_MAXIMIZE = 1u << 4;
+    constexpr std::uint32_t MWM_FUNC_CLOSE = 1u << 5;
+    EXPECT_NE(motif_values[1] & MWM_FUNC_RESIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MOVE, 0u);
+    EXPECT_EQ(motif_values[1] & (MWM_FUNC_MINIMIZE | MWM_FUNC_MAXIMIZE), 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_CLOSE, 0u);
     std::free(motif_atom);
     std::free(motif);
     // the dialog type is present, because the role is the dialog role
@@ -1544,6 +1557,267 @@ TEST(X11Platform, AResizableDialogNamesTheDialogTypeWithoutFixedHints) {
     std::free(type_atom);
     std::free(dialog_atom);
     std::free(type);
+    window->close();
+}
+
+TEST(X11Platform, ADefaultNormalWindowRequestsEveryFrameAction) {
+    // arrange a default normal window, whose role carries the standard frame (§5.1)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.title = "albor-x11-normal";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    // the size hints are absent, because a resizable frame leaves the extent free
+    const xcb_intern_atom_cookie_t hints_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("WM_NORMAL_HINTS")), "WM_NORMAL_HINTS");
+    xcb_intern_atom_reply_t* hints_atom = xcb_intern_atom_reply(connection, hints_atom_cookie, nullptr);
+    ASSERT_NE(hints_atom, nullptr);
+    const xcb_get_property_cookie_t hints_cookie = xcb_get_property(connection, 0, native->state->window, hints_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 18);
+    xcb_get_property_reply_t* hints = xcb_get_property_reply(connection, hints_cookie, nullptr);
+    ASSERT_NE(hints, nullptr);
+    EXPECT_EQ(hints->type, XCB_ATOM_NONE);
+    std::free(hints_atom);
+    std::free(hints);
+    // the motif functions name resize, move, minimize, maximize and close
+    const xcb_intern_atom_cookie_t motif_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_MOTIF_WM_HINTS")), "_MOTIF_WM_HINTS");
+    xcb_intern_atom_reply_t* motif_atom = xcb_intern_atom_reply(connection, motif_atom_cookie, nullptr);
+    ASSERT_NE(motif_atom, nullptr);
+    const xcb_get_property_cookie_t motif_cookie = xcb_get_property(connection, 0, native->state->window, motif_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 5);
+    xcb_get_property_reply_t* motif = xcb_get_property_reply(connection, motif_cookie, nullptr);
+    ASSERT_NE(motif, nullptr);
+    ASSERT_EQ(motif->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(motif), 5 * 4);
+    const auto* motif_values = static_cast<const std::uint32_t*>(xcb_get_property_value(motif));
+    constexpr std::uint32_t MWM_HINTS_FUNCTIONS = 1u << 0;
+    constexpr std::uint32_t MWM_FUNC_RESIZE = 1u << 1;
+    constexpr std::uint32_t MWM_FUNC_MOVE = 1u << 2;
+    constexpr std::uint32_t MWM_FUNC_MINIMIZE = 1u << 3;
+    constexpr std::uint32_t MWM_FUNC_MAXIMIZE = 1u << 4;
+    constexpr std::uint32_t MWM_FUNC_CLOSE = 1u << 5;
+    EXPECT_NE(motif_values[0] & MWM_HINTS_FUNCTIONS, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_RESIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MOVE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MINIMIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MAXIMIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_CLOSE, 0u);
+    std::free(motif_atom);
+    std::free(motif);
+    window->close();
+}
+
+TEST(X11Platform, ANormalWindowDropsTheActionsItsChromeRemoves) {
+    // arrange a normal window that keeps resize but drops minimize, maximize and close (§5.1)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.minimizable = false;
+    options.maximizable = false;
+    options.closable = false;
+    options.title = "albor-x11-reduced-normal";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    const xcb_intern_atom_cookie_t motif_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_MOTIF_WM_HINTS")), "_MOTIF_WM_HINTS");
+    xcb_intern_atom_reply_t* motif_atom = xcb_intern_atom_reply(connection, motif_atom_cookie, nullptr);
+    ASSERT_NE(motif_atom, nullptr);
+    const xcb_get_property_cookie_t motif_cookie = xcb_get_property(connection, 0, native->state->window, motif_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 5);
+    xcb_get_property_reply_t* motif = xcb_get_property_reply(connection, motif_cookie, nullptr);
+    ASSERT_NE(motif, nullptr);
+    ASSERT_EQ(motif->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(motif), 5 * 4);
+    const auto* motif_values = static_cast<const std::uint32_t*>(xcb_get_property_value(motif));
+    constexpr std::uint32_t MWM_FUNC_RESIZE = 1u << 1;
+    constexpr std::uint32_t MWM_FUNC_MOVE = 1u << 2;
+    constexpr std::uint32_t MWM_FUNC_MINIMIZE = 1u << 3;
+    constexpr std::uint32_t MWM_FUNC_MAXIMIZE = 1u << 4;
+    constexpr std::uint32_t MWM_FUNC_CLOSE = 1u << 5;
+    EXPECT_NE(motif_values[1] & MWM_FUNC_RESIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MOVE, 0u);
+    EXPECT_EQ(motif_values[1] & (MWM_FUNC_MINIMIZE | MWM_FUNC_MAXIMIZE | MWM_FUNC_CLOSE), 0u);
+    std::free(motif_atom);
+    std::free(motif);
+    window->close();
+}
+
+TEST(X11Platform, ANormalWindowCanDropOnlyMinimize) {
+    // arrange a normal window that keeps every frame action except minimize (§5.1)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.minimizable = false;
+    options.title = "albor-x11-no-minimize";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    const xcb_intern_atom_cookie_t motif_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_MOTIF_WM_HINTS")), "_MOTIF_WM_HINTS");
+    xcb_intern_atom_reply_t* motif_atom = xcb_intern_atom_reply(connection, motif_atom_cookie, nullptr);
+    ASSERT_NE(motif_atom, nullptr);
+    const xcb_get_property_cookie_t motif_cookie = xcb_get_property(connection, 0, native->state->window, motif_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 5);
+    xcb_get_property_reply_t* motif = xcb_get_property_reply(connection, motif_cookie, nullptr);
+    ASSERT_NE(motif, nullptr);
+    ASSERT_EQ(motif->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(motif), 5 * 4);
+    const auto* motif_values = static_cast<const std::uint32_t*>(xcb_get_property_value(motif));
+    constexpr std::uint32_t MWM_FUNC_RESIZE = 1u << 1;
+    constexpr std::uint32_t MWM_FUNC_MOVE = 1u << 2;
+    constexpr std::uint32_t MWM_FUNC_MINIMIZE = 1u << 3;
+    constexpr std::uint32_t MWM_FUNC_MAXIMIZE = 1u << 4;
+    constexpr std::uint32_t MWM_FUNC_CLOSE = 1u << 5;
+    EXPECT_NE(motif_values[1] & MWM_FUNC_RESIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MOVE, 0u);
+    EXPECT_EQ(motif_values[1] & MWM_FUNC_MINIMIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MAXIMIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_CLOSE, 0u);
+    std::free(motif_atom);
+    std::free(motif);
+    window->close();
+}
+
+TEST(X11Platform, ANormalWindowCanDropOnlyMaximize) {
+    // arrange a normal window that keeps every frame action except maximize (§5.1)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.maximizable = false;
+    options.title = "albor-x11-no-maximize";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    const xcb_intern_atom_cookie_t motif_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_MOTIF_WM_HINTS")), "_MOTIF_WM_HINTS");
+    xcb_intern_atom_reply_t* motif_atom = xcb_intern_atom_reply(connection, motif_atom_cookie, nullptr);
+    ASSERT_NE(motif_atom, nullptr);
+    const xcb_get_property_cookie_t motif_cookie = xcb_get_property(connection, 0, native->state->window, motif_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 5);
+    xcb_get_property_reply_t* motif = xcb_get_property_reply(connection, motif_cookie, nullptr);
+    ASSERT_NE(motif, nullptr);
+    ASSERT_EQ(motif->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(motif), 5 * 4);
+    const auto* motif_values = static_cast<const std::uint32_t*>(xcb_get_property_value(motif));
+    constexpr std::uint32_t MWM_FUNC_RESIZE = 1u << 1;
+    constexpr std::uint32_t MWM_FUNC_MOVE = 1u << 2;
+    constexpr std::uint32_t MWM_FUNC_MINIMIZE = 1u << 3;
+    constexpr std::uint32_t MWM_FUNC_MAXIMIZE = 1u << 4;
+    constexpr std::uint32_t MWM_FUNC_CLOSE = 1u << 5;
+    EXPECT_NE(motif_values[1] & MWM_FUNC_RESIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MOVE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MINIMIZE, 0u);
+    EXPECT_EQ(motif_values[1] & MWM_FUNC_MAXIMIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_CLOSE, 0u);
+    std::free(motif_atom);
+    std::free(motif);
+    window->close();
+}
+
+TEST(X11Platform, AFixedNormalWindowResolvesMinimizeAndMaximizeOff) {
+    // arrange a fixed normal window, whose dependent flags resolve off (§5.1)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.resizable = false;
+    options.title = "albor-x11-fixed-normal";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    // the size hints pin the extent, which a fixed frame carries
+    const xcb_intern_atom_cookie_t hints_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("WM_NORMAL_HINTS")), "WM_NORMAL_HINTS");
+    xcb_intern_atom_reply_t* hints_atom = xcb_intern_atom_reply(connection, hints_atom_cookie, nullptr);
+    ASSERT_NE(hints_atom, nullptr);
+    const xcb_get_property_cookie_t hints_cookie = xcb_get_property(connection, 0, native->state->window, hints_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 18);
+    xcb_get_property_reply_t* hints = xcb_get_property_reply(connection, hints_cookie, nullptr);
+    ASSERT_NE(hints, nullptr);
+    EXPECT_NE(hints->type, XCB_ATOM_NONE);
+    std::free(hints_atom);
+    std::free(hints);
+    // the motif functions keep move and close, while resize, minimize and maximize are absent
+    const xcb_intern_atom_cookie_t motif_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_MOTIF_WM_HINTS")), "_MOTIF_WM_HINTS");
+    xcb_intern_atom_reply_t* motif_atom = xcb_intern_atom_reply(connection, motif_atom_cookie, nullptr);
+    ASSERT_NE(motif_atom, nullptr);
+    const xcb_get_property_cookie_t motif_cookie = xcb_get_property(connection, 0, native->state->window, motif_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 5);
+    xcb_get_property_reply_t* motif = xcb_get_property_reply(connection, motif_cookie, nullptr);
+    ASSERT_NE(motif, nullptr);
+    ASSERT_EQ(motif->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(motif), 5 * 4);
+    const auto* motif_values = static_cast<const std::uint32_t*>(xcb_get_property_value(motif));
+    constexpr std::uint32_t MWM_FUNC_RESIZE = 1u << 1;
+    constexpr std::uint32_t MWM_FUNC_MOVE = 1u << 2;
+    constexpr std::uint32_t MWM_FUNC_MINIMIZE = 1u << 3;
+    constexpr std::uint32_t MWM_FUNC_MAXIMIZE = 1u << 4;
+    constexpr std::uint32_t MWM_FUNC_CLOSE = 1u << 5;
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MOVE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_CLOSE, 0u);
+    EXPECT_EQ(motif_values[1] & (MWM_FUNC_RESIZE | MWM_FUNC_MINIMIZE | MWM_FUNC_MAXIMIZE), 0u);
+    std::free(motif_atom);
+    std::free(motif);
+    window->close();
+}
+
+TEST(X11Platform, AFixedNormalWindowKeepsAnExplicitMinimize) {
+    // arrange a fixed normal window that explicitly asks for minimize (§5.1)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    WindowOptions options;
+    options.resizable = false;
+    options.minimizable = true;
+    options.title = "albor-x11-fixed-minimizable";
+    options.size = Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    // assert
+    ASSERT_NE(window, nullptr);
+    const auto* native = static_cast<const x11::X11NativeSurface*>(window->native_handle().object());
+    ASSERT_NE(native, nullptr);
+    ASSERT_NE(native->state, nullptr);
+    xcb_connection_t* connection = native->state->connection;
+    const xcb_intern_atom_cookie_t motif_atom_cookie = xcb_intern_atom(connection, 0, static_cast<std::uint16_t>(std::strlen("_MOTIF_WM_HINTS")), "_MOTIF_WM_HINTS");
+    xcb_intern_atom_reply_t* motif_atom = xcb_intern_atom_reply(connection, motif_atom_cookie, nullptr);
+    ASSERT_NE(motif_atom, nullptr);
+    const xcb_get_property_cookie_t motif_cookie = xcb_get_property(connection, 0, native->state->window, motif_atom->atom, XCB_GET_PROPERTY_TYPE_ANY, 0, 5);
+    xcb_get_property_reply_t* motif = xcb_get_property_reply(connection, motif_cookie, nullptr);
+    ASSERT_NE(motif, nullptr);
+    ASSERT_EQ(motif->format, 32);
+    ASSERT_EQ(xcb_get_property_value_length(motif), 5 * 4);
+    const auto* motif_values = static_cast<const std::uint32_t*>(xcb_get_property_value(motif));
+    constexpr std::uint32_t MWM_FUNC_RESIZE = 1u << 1;
+    constexpr std::uint32_t MWM_FUNC_MOVE = 1u << 2;
+    constexpr std::uint32_t MWM_FUNC_MINIMIZE = 1u << 3;
+    constexpr std::uint32_t MWM_FUNC_MAXIMIZE = 1u << 4;
+    constexpr std::uint32_t MWM_FUNC_CLOSE = 1u << 5;
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MOVE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_MINIMIZE, 0u);
+    EXPECT_NE(motif_values[1] & MWM_FUNC_CLOSE, 0u);
+    EXPECT_EQ(motif_values[1] & (MWM_FUNC_RESIZE | MWM_FUNC_MAXIMIZE), 0u);
+    std::free(motif_atom);
+    std::free(motif);
     window->close();
 }
 

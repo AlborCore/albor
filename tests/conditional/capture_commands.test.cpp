@@ -1,14 +1,47 @@
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include "albor/automation/automation_registry.h"
 #include "albor/automation/capture_commands.h"
+#include "albor/automation/deferred_reply.h"
 
 using namespace albor::automation;
+
+namespace
+{
+    // the encoder a test installs, which records the frame and leaves the reply for the test to complete (§6.1)
+    class DeferredCaptureEncoder final : public CaptureEncoder
+    {
+    public:
+        [[nodiscard]] std::shared_ptr<DeferredReply> encode(CapturedFrame frame) override {
+            // the frame is kept, because the test asserts it moved to the worker (§6.1)
+            m_frame = std::move(frame);
+            // the reply is pending, which the test completes the way the worker would (§10.3)
+            m_reply = std::make_shared<DeferredReply>();
+            return m_reply;
+        }
+
+        // the frame the command handed over, which must carry the captured pixels (§6.1)
+        CapturedFrame m_frame;
+
+        // the reply the command returned, which the test completes (§10.3)
+        std::shared_ptr<DeferredReply> m_reply;
+    };
+
+    // the encoder a test installs to fail the allocation, which the command boundary must refuse (§10.3)
+    class ThrowingCaptureEncoder final : public CaptureEncoder
+    {
+    public:
+        [[nodiscard]] std::shared_ptr<DeferredReply> encode(CapturedFrame) override { throw std::bad_alloc(); }
+    };
+} // namespace
 
 TEST(CaptureCommands, EveryNameItPublishesIsTheOneItRegisters) {
     // arrange a source that answers a one pixel frame, which is what a dispatch needs (§6.3)
@@ -167,6 +200,74 @@ TEST(CaptureCommands, ALoneTargetFlagIsThePopupSelection) {
     // act assert a positional main flag reads the main window again (§10.3)
     EXPECT_TRUE(registry.dispatch(AutomationRequest{.command = "capture.screenshot", .arguments = {"main"}}).ok);
     EXPECT_FALSE(popup);
+}
+
+TEST(CaptureCommands, APngMovesTheFrameToTheEncoder) {
+    // arrange a two by one frame and an encoder that keeps the reply pending (§6.1, §10.3)
+    DeferredCaptureEncoder encoder;
+    const std::vector<std::uint8_t> pixels = {1, 2, 3, 4, 5, 6, 7, 8};
+    const std::uint8_t* frame_pixels = nullptr;
+    AutomationRegistry registry;
+    register_capture_commands(
+        registry,
+        [pixels, &frame_pixels](bool) {
+            // the frame owns its own buffer, whose address the move must preserve (§6.1)
+            CapturedFrame frame{.width = 2, .height = 1, .pixels = pixels};
+            frame_pixels = frame.pixels.data();
+            return frame;
+        },
+        &encoder);
+    registry.allow("capture.screenshot");
+    // act the default format is recorded, which hands the frame to the worker (§6.3, §10.3)
+    const AutomationResult result = registry.dispatch(AutomationRequest{.command = "capture.screenshot"});
+    // assert the answer waits on the worker, because the encode is its job (§6.1)
+    ASSERT_TRUE(result.waiting());
+    EXPECT_EQ(encoder.m_frame.width, 2);
+    EXPECT_EQ(encoder.m_frame.height, 1);
+    EXPECT_EQ(encoder.m_frame.pixels, pixels);
+    // assert the worker received the frame's own buffer, because a copy would be the stall this issue removes (§6.1)
+    EXPECT_EQ(encoder.m_frame.pixels.data(), frame_pixels);
+    // act the worker completes the picture, which is the answer the client receives (§10.3)
+    ASSERT_NE(encoder.m_reply, nullptr);
+    encoder.m_reply->complete(AutomationResult::answered(ValueKind::Image, std::string("\x89PNG", 4)));
+    // assert the completed reply carries the image, because the layer did not encode it inline (§6.3)
+    ASSERT_TRUE(encoder.m_reply->ready());
+    const AutomationResult completed = encoder.m_reply->take();
+    EXPECT_TRUE(completed.ok);
+    EXPECT_EQ(completed.kind, ValueKind::Image);
+    EXPECT_EQ(completed.payload, std::string("\x89PNG", 4));
+}
+
+TEST(CaptureCommands, ARawFrameStaysSynchronousWithAnEncoder) {
+    // arrange a one pixel frame and an encoder that must not see the exact byte format (§6.3)
+    DeferredCaptureEncoder encoder;
+    AutomationRegistry registry;
+    register_capture_commands(registry, [](bool) { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; }, &encoder);
+    registry.allow("capture.screenshot");
+    // act the raw format is asked for, which is a header and the bytes rather than a picture (§6.3)
+    const AutomationResult result = registry.dispatch(AutomationRequest{.command = "capture.screenshot", .arguments = {"raw"}});
+    // assert the bytes answer at once, because the encoder only owns the png path (§6.1, §6.3)
+    ASSERT_TRUE(result.ok);
+    EXPECT_FALSE(result.waiting());
+    EXPECT_EQ(result.kind, ValueKind::Binary);
+    EXPECT_EQ(result.payload.substr(0, 8), "ALBRSHOT");
+    // assert the frame never reached the worker, because raw is not a picture (§10.3)
+    EXPECT_EQ(encoder.m_frame.width, 0);
+    EXPECT_EQ(encoder.m_reply, nullptr);
+}
+
+TEST(CaptureCommands, AnEncoderThatCannotAllocateIsRefused) {
+    // arrange a frame the command can read and an encoder that cannot allocate its reply (§6.1)
+    ThrowingCaptureEncoder encoder;
+    AutomationRegistry registry;
+    register_capture_commands(registry, [](bool) { return CapturedFrame{.width = 1, .height = 1, .pixels = {1, 2, 3, 4}}; }, &encoder);
+    registry.allow("capture.screenshot");
+    // act the default format reaches the encoder, which throws the allocation failure (§10.3)
+    const AutomationResult result = registry.dispatch(AutomationRequest{.command = "capture.screenshot"});
+    // assert the command boundary turns it into a stated refusal rather than propagating (§10.3)
+    EXPECT_FALSE(result.ok);
+    EXPECT_FALSE(result.waiting());
+    EXPECT_EQ(result.error, "the frame could not be captured: out of memory");
 }
 
 TEST(CaptureCommands, AFormatThisBuildDoesNotCarryIsRefused) {

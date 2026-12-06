@@ -170,8 +170,41 @@ namespace albor
     }
 
     void PictureRecorder::draw_text(const TextLayout& layout, Point origin, const Paint& paint) {
+        // an embedded run the platform renderer cannot hold expands into outlines instead (§9.1, AD-34)
+        if (layout.run != nullptr && layout.run->font_hash() != 0 && layout.run->shape_source() == ShapeSource::Embedded && m_outline_resolver) {
+            // the expansion is the AD-34 path, and it is what makes an embedded picture portable (§6.2)
+            record_embedded_run(layout, origin, paint);
+            return;
+        }
         // the origin stays raw, because the transform travels beside it (§6.4)
         record(DrawCommand::text(layout, origin, paint));
+    }
+
+    void PictureRecorder::set_outline_resolver(GlyphOutlineResolver resolver) {
+        // the resolver is stored on the recorder, which is what makes an embedded picture portable (§6.2, AD-34)
+        m_outline_resolver = std::move(resolver);
+    }
+
+    void PictureRecorder::record_embedded_run(const TextLayout& layout, Point origin, const Paint& paint) {
+        // every line of the run places its own baseline, which the glyphs hang from (§9.1)
+        for (const ShapedRun::Line& line : layout.run->lines()) {
+            // the baseline is the run origin under the line's own origin, which is where every glyph sits (§9.1)
+            const Point baseline{origin.x + line.origin.x, origin.y + line.origin.y};
+            // every glyph becomes one outline command at the place the shaped run gave it (§6.2, AD-34)
+            for (const ShapedGlyph& glyph : line.glyphs) {
+                // the key is everything that changes the shape, so the resolver answers the exact outline (§6.2)
+                const GlyphOutlineKey key{.font_hash = layout.run->font_hash(), .glyph_id = glyph.id, .font_size = layout.run->font_size()};
+                // the outline comes from the resolver, which the caller installed before drawing (§6.2)
+                const std::shared_ptr<const GlyphOutline> outline = m_outline_resolver(key);
+                // a glyph the build cannot outline draws nothing, which is a refusal rather than a blank (§6.2)
+                if (outline == nullptr || outline->empty())
+                    continue;
+                // the glyph sits at its own offset from the baseline, which the run measured (§9.1)
+                const Point position{baseline.x + glyph.position.x, baseline.y + glyph.position.y};
+                // the outline records under the recorder transform, so a scaled picture scales its glyphs (§6.2)
+                record(DrawCommand::glyph_outline(outline, position, paint, m_transform));
+            }
+        }
     }
 
     void PictureRecorder::draw_line_batch(const std::shared_ptr<const LineBatch>& batch, const Transform& transform, const StrokeStyle& stroke) {

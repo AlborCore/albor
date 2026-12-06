@@ -9,6 +9,7 @@
 #include "albor/core/paint.h"
 #include "albor/render/clip_state.h"
 #include "albor/render/draw_command.h"
+#include "albor/render/glyph_outline.h"
 #include "albor/render/render_context.h"
 
 namespace albor
@@ -107,6 +108,9 @@ namespace albor
         // override: record a text run at its baseline origin
         void draw_text(const TextLayout& layout, Point origin, const Paint& paint) override;
 
+        // install the resolver called on the recording thread, whose captures must outlive the recorder (§6.2, AD-34)
+        void set_outline_resolver(GlyphOutlineResolver resolver);
+
         // override: record a retained line batch under a transform
         void draw_line_batch(const std::shared_ptr<const LineBatch>& batch, const Transform& transform, const StrokeStyle& stroke) override;
 
@@ -145,6 +149,9 @@ namespace albor
             float opacity = 1.0f;
         };
 
+        // record an embedded run as one outline command per glyph, which is how AD-34 text draws (§6.2, AD-34)
+        void record_embedded_run(const TextLayout& layout, Point origin, const Paint& paint);
+
         // record a command after skipping the ones that would draw nothing (§6.4)
         void record(DrawCommand command);
 
@@ -165,6 +172,9 @@ namespace albor
 
         // the opacity the recorded commands are dimmed by, which starts fully opaque (§6.1)
         float m_opacity = 1.0f;
+
+        // the resolver that builds a glyph outline, which is empty until a caller installs one (§6.2)
+        GlyphOutlineResolver m_outline_resolver;
 
         // how many layers are open, so a mismatched pop cannot unwind a save that was not one (§6.2)
         std::size_t m_layers = 0;

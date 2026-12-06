@@ -625,13 +625,18 @@ namespace albor
             // a popup is a borderless transient surface, which appkit draws with no chrome at all (§5.1)
             if (options.role == WindowRole::Popup)
                 return NSWindowStyleMaskBorderless;
-            // every albor window is titled and closable, which is what the documented role mask asks for (§5.3)
-            NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
-            // a window the user may not resize simply omits the resizable bit (§5.1)
-            if (options.resizable)
+            // the resolved chrome names the title bar actions the frame carries (§5.1)
+            const WindowChrome chrome = options.chrome();
+            // a titled frame starts with the caption, which every window role carries (§5.3)
+            NSWindowStyleMask mask = NSWindowStyleMaskTitled;
+            // a closable frame keeps the red action, which a close-only dialog relies on (§5.1)
+            if (chrome.closable)
+                mask |= NSWindowStyleMaskClosable;
+            // a resizable frame carries the resize border, which is independent of zoom (§5.1)
+            if (chrome.resizable)
                 mask |= NSWindowStyleMaskResizable;
-            // only a resizable dialog carries the minimize action, which a fixed frame omits (§5.1)
-            if (options.allows_minimize())
+            // a minimizable frame carries the yellow action, which a fixed dialog omits (§5.1)
+            if (chrome.minimizable)
                 mask |= NSWindowStyleMaskMiniaturizable;
             return mask;
         }
@@ -815,6 +820,11 @@ namespace albor
             return nullptr;
         // arc owns the window, so appkit must not release it when it closes, which is the over release of #150 (§5.3)
         window.releasedWhenClosed = NO;
+        // the resolved chrome decides the zoom action, which appkit would otherwise imply from resize (§5.1)
+        NSButton* zoom_button = [window standardWindowButton:NSWindowZoomButton];
+        // a borderless popup carries no standard button, which leaves nothing to hide (§5.1)
+        if (zoom_button != nil)
+            zoom_button.hidden = !options.chrome().maximizable;
         window.title = [NSString stringWithUTF8String:options.title.c_str()];
         // the resolved icon becomes the application icon, because appkit has no per window title bar icon (§5.1)
         if (!popup && options.icon)

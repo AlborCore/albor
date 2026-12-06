@@ -32,7 +32,7 @@ namespace albor::automation
         // hand out the permitted commands in order, which a client reads to learn what it may ask for (§10.3, AD-10)
         [[nodiscard]] std::vector<std::string> allowed_commands() const;
 
-        // run a request, which refuses anything not permitted before the handler is reached (§10.3, AD-10)
+        // run a request, which refuses anything unpermitted and may return a worker's pending reply (§6.1, §10.3, AD-10)
         [[nodiscard]] AutomationResult dispatch(const AutomationRequest& request) const;
 
     private:

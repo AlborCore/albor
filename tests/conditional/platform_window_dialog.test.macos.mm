@@ -181,11 +181,11 @@ TEST(MacosDialogWindow, AFixedDialogStillAcceptsAProgrammaticResize) {
     EXPECT_FLOAT_EQ(metrics.logical_size.height, 180.0f);
 }
 
-TEST(MacosDialogWindow, AResizableDialogOffersMinimizeAndZoom) {
+TEST(MacosDialogWindow, ADefaultDialogOffersOnlyClose) {
     // arrange
     WindowOptions options;
     options.role = WindowRole::Dialog;
-    options.title = "albor-resizable-dialog";
+    options.title = "albor-default-dialog";
     options.size = albor::Size{320.0f, 200.0f};
     // act
     const std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
@@ -193,16 +193,21 @@ TEST(MacosDialogWindow, AResizableDialogOffersMinimizeAndZoom) {
     ASSERT_NE(platform, nullptr);
     NSWindow* window = (__bridge NSWindow*)platform->native_window_handle().object();
     ASSERT_NE(window, nil);
-    EXPECT_NE(window.styleMask & NSWindowStyleMaskResizable, 0u);
-    EXPECT_NE(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
-    EXPECT_TRUE(window.isResizable);
-    EXPECT_TRUE(window.isMiniaturizable);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskClosable, 0u);
+    EXPECT_EQ(window.styleMask & NSWindowStyleMaskResizable, 0u);
+    EXPECT_EQ(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
+    EXPECT_FALSE(window.isResizable);
+    EXPECT_FALSE(window.isMiniaturizable);
+    NSButton* zoom = [window standardWindowButton:NSWindowZoomButton];
+    EXPECT_TRUE(zoom == nil || zoom.hidden);
 }
 
-TEST(MacosDialogWindow, AResizableNormalWindowOffersZoomButNotMinimize) {
+TEST(MacosDialogWindow, AResizableDialogOffersResizeWithoutMinimizeOrZoom) {
     // arrange
     WindowOptions options;
-    options.title = "albor-resizable-normal";
+    options.role = WindowRole::Dialog;
+    options.resizable = true;
+    options.title = "albor-resizable-dialog";
     options.size = albor::Size{320.0f, 200.0f};
     // act
     const std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
@@ -214,9 +219,110 @@ TEST(MacosDialogWindow, AResizableNormalWindowOffersZoomButNotMinimize) {
     EXPECT_EQ(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
     EXPECT_TRUE(window.isResizable);
     EXPECT_FALSE(window.isMiniaturizable);
+    NSButton* zoom = [window standardWindowButton:NSWindowZoomButton];
+    EXPECT_TRUE(zoom == nil || zoom.hidden);
 }
 
-TEST(MacosDialogWindow, AFixedNormalWindowOffersOnlyMoveAndClose) {
+TEST(MacosDialogWindow, AResizableMaximizableDialogOffersZoom) {
+    // arrange
+    WindowOptions options;
+    options.role = WindowRole::Dialog;
+    options.resizable = true;
+    options.maximizable = true;
+    options.title = "albor-maximizable-dialog";
+    options.size = albor::Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(platform, nullptr);
+    NSWindow* window = (__bridge NSWindow*)platform->native_window_handle().object();
+    ASSERT_NE(window, nil);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskResizable, 0u);
+    EXPECT_EQ(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
+    NSButton* zoom = [window standardWindowButton:NSWindowZoomButton];
+    ASSERT_NE(zoom, nil);
+    EXPECT_FALSE(zoom.hidden);
+}
+
+TEST(MacosDialogWindow, ADefaultNormalWindowOffersMinimizeAndZoom) {
+    // arrange
+    WindowOptions options;
+    options.title = "albor-normal";
+    options.size = albor::Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(platform, nullptr);
+    NSWindow* window = (__bridge NSWindow*)platform->native_window_handle().object();
+    ASSERT_NE(window, nil);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskResizable, 0u);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
+    EXPECT_TRUE(window.isResizable);
+    EXPECT_TRUE(window.isMiniaturizable);
+    NSButton* zoom = [window standardWindowButton:NSWindowZoomButton];
+    ASSERT_NE(zoom, nil);
+    EXPECT_FALSE(zoom.hidden);
+}
+
+TEST(MacosDialogWindow, ANormalWindowCanDropMinimizeWhileKeepingResize) {
+    // arrange
+    WindowOptions options;
+    options.minimizable = false;
+    options.title = "albor-normal-no-minimize";
+    options.size = albor::Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(platform, nullptr);
+    NSWindow* window = (__bridge NSWindow*)platform->native_window_handle().object();
+    ASSERT_NE(window, nil);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskResizable, 0u);
+    EXPECT_EQ(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
+    EXPECT_TRUE(window.isResizable);
+    EXPECT_FALSE(window.isMiniaturizable);
+    NSButton* zoom = [window standardWindowButton:NSWindowZoomButton];
+    ASSERT_NE(zoom, nil);
+    EXPECT_FALSE(zoom.hidden);
+}
+
+TEST(MacosDialogWindow, ANormalWindowCanDropMaximizeWhileKeepingResize) {
+    // arrange
+    WindowOptions options;
+    options.maximizable = false;
+    options.title = "albor-normal-no-zoom";
+    options.size = albor::Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(platform, nullptr);
+    NSWindow* window = (__bridge NSWindow*)platform->native_window_handle().object();
+    ASSERT_NE(window, nil);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskResizable, 0u);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
+    EXPECT_TRUE(window.isResizable);
+    EXPECT_TRUE(window.isMiniaturizable);
+    NSButton* zoom = [window standardWindowButton:NSWindowZoomButton];
+    EXPECT_TRUE(zoom == nil || zoom.hidden);
+}
+
+TEST(MacosDialogWindow, ANonClosableWindowOmitsTheCloseAction) {
+    // arrange
+    WindowOptions options;
+    options.closable = false;
+    options.title = "albor-no-close";
+    options.size = albor::Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(platform, nullptr);
+    NSWindow* window = (__bridge NSWindow*)platform->native_window_handle().object();
+    ASSERT_NE(window, nil);
+    EXPECT_EQ(window.styleMask & NSWindowStyleMaskClosable, 0u);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskResizable, 0u);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
+}
+
+TEST(MacosDialogWindow, AFixedNormalWindowResolvesMinimizeAndZoomOff) {
     // arrange
     WindowOptions options;
     options.resizable = false;
@@ -232,4 +338,25 @@ TEST(MacosDialogWindow, AFixedNormalWindowOffersOnlyMoveAndClose) {
     EXPECT_EQ(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
     EXPECT_FALSE(window.isResizable);
     EXPECT_FALSE(window.isMiniaturizable);
+    NSButton* zoom = [window standardWindowButton:NSWindowZoomButton];
+    EXPECT_TRUE(zoom == nil || zoom.hidden);
+}
+
+TEST(MacosDialogWindow, AFixedNormalWindowKeepsAnExplicitMinimize) {
+    // arrange
+    WindowOptions options;
+    options.resizable = false;
+    options.minimizable = true;
+    options.title = "albor-fixed-minimizable";
+    options.size = albor::Size{320.0f, 200.0f};
+    // act
+    const std::unique_ptr<MacosPlatformWindow> platform = MacosPlatformWindow::create(options);
+    // assert
+    ASSERT_NE(platform, nullptr);
+    NSWindow* window = (__bridge NSWindow*)platform->native_window_handle().object();
+    ASSERT_NE(window, nil);
+    EXPECT_EQ(window.styleMask & NSWindowStyleMaskResizable, 0u);
+    EXPECT_NE(window.styleMask & NSWindowStyleMaskMiniaturizable, 0u);
+    EXPECT_FALSE(window.isResizable);
+    EXPECT_TRUE(window.isMiniaturizable);
 }

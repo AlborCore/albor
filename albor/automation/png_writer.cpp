@@ -45,7 +45,7 @@ namespace albor::automation
         }
     } // namespace
 
-    std::string encode_png(int width, int height, std::span<const std::uint8_t> pixels) {
+    std::string encode_png(int width, int height, std::span<const std::uint8_t> pixels, PngCompression compression) {
         // a frame without an extent or without a whole row of bytes cannot be a picture (ISO 15948)
         if (width <= 0 || height <= 0 || pixels.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u)
             return {};
@@ -82,10 +82,12 @@ namespace albor::automation
         // a frame past half the deflate api's range is refused, which leaves the bound its own room (ISO 15948)
         if (raw.size() > std::numeric_limits<uLong>::max() / 2u)
             return {};
-        // the deflate stream is the one png fixes, which zlib produces at the speed a capture can pay (ISO 15948)
+        // the deflate stream is the one png fixes, which a worker can spend longer on than the ui thread (ISO 15948)
         uLongf compressed_size = compressBound(static_cast<uLong>(raw.size()));
         std::vector<std::uint8_t> compressed(compressed_size);
-        if (compress2(compressed.data(), &compressed_size, raw.data(), static_cast<uLong>(raw.size()), Z_BEST_SPEED) != Z_OK)
+        // the worker takes the denser level, while a direct caller keeps the ui thread's speed (§6.1, §10.3)
+        const int level = compression == PngCompression::Dense ? Z_DEFAULT_COMPRESSION : Z_BEST_SPEED;
+        if (compress2(compressed.data(), &compressed_size, raw.data(), static_cast<uLong>(raw.size()), level) != Z_OK)
             return {};
         compressed.resize(compressed_size);
         // the file is assembled from its signature through its last chunk, which is what a decoder walks (ISO 15948)

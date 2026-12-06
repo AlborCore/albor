@@ -74,6 +74,9 @@ namespace albor::automation
         // the commands the current server serves, which exists only while the transport does (§10.3)
         std::unique_ptr<AutomationRegistry> m_registry;
 
+        // the png encoder the capture command hands a frame to, which is created once and kept across stops (§6.1, §10.3)
+        std::unique_ptr<CaptureEncoder> m_capture_encoder;
+
         // the local transport, which is built when MCP starts and stopped when none remains (§10.3)
         std::unique_ptr<AutomationTransport> m_transport;
 
