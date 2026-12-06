@@ -1,3 +1,4 @@
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -25,6 +26,7 @@
 #include "albor/render/render_executor.h"
 #include "albor/render/renderer_backend.h"
 #include "albor/render/resource_factory.h"
+#include "albor/render/screenshot.h"
 
 using namespace albor;
 
@@ -311,11 +313,23 @@ namespace
         // the metrics the surface presents at, which is what the executor suites build their scenes at (§6.1, D9.1)
         WindowMetrics surface_metrics = WindowMetrics::from_logical(Size{640.0f, 480.0f}, 1.0f);
 
+        // the bytes a bounded read hands back, which a capture accepts only at the surface metrics (§6.3)
+        std::vector<std::uint8_t> bounded_pixels;
+
+        // the budget the last bounded read received, which a capture test asserts (§6.3)
+        mutable std::chrono::milliseconds last_read_budget{0};
+
         [[nodiscard]] bool valid() const override { return is_valid; }
 
         [[nodiscard]] const WindowMetrics& metrics() const override { return surface_metrics; }
 
         void resize(const WindowMetrics& metrics) override { surface_metrics = metrics; }
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels_for(std::chrono::milliseconds budget) const override {
+            // the budget is recorded, because a capture must hand its remaining deadline to the read (§6.3)
+            last_read_budget = budget;
+            return bounded_pixels;
+        }
 
         RenderContext& begin_frame() override {
             // the begin registers the frame state that the matching end will present (§6.1)
@@ -378,7 +392,7 @@ namespace
         }
     };
 
-    // the backend double that parks inside execute_frame until the test releases it, which pins the render thread inside one frame (§6.1)
+    // the backend double that parks inside execute_frame until the test releases it (§6.1)
     class GatedRendererBackend final : public RendererBackend
     {
     public:
@@ -1218,6 +1232,28 @@ TEST(RenderSurface, AResizeUpdatesTheMetrics) {
     EXPECT_EQ(surface.metrics(), WindowMetrics::from_logical(Size{1024.0f, 768.0f}, 1.0f));
 }
 
+TEST(RenderSurface, ABoundedReadReceivesTheCaptureBudget) {
+    // arrange a one pixel surface whose bounded read carries a known colour (§6.3)
+    TestRenderSurface surface;
+    surface.surface_metrics = WindowMetrics::from_logical(Size{1.0f, 1.0f}, 1.0f);
+    surface.bounded_pixels = {1, 2, 3, 4};
+    // act the capture passes its remaining budget to the read (§6.3)
+    const Screenshot shot = capture_surface(surface, std::chrono::milliseconds(25));
+    // assert the read received the budget and the bytes describe the frame (§6.3)
+    EXPECT_EQ(surface.last_read_budget, std::chrono::milliseconds(25));
+    EXPECT_EQ(shot.width, 1);
+    EXPECT_EQ(shot.height, 1);
+    EXPECT_EQ(shot.pixels, (std::vector<std::uint8_t>{1, 2, 3, 4}));
+}
+
+TEST(RenderSurface, ABoundedReadThatReturnsNothingIsARefusal) {
+    // arrange a one pixel surface whose bounded read produced no bytes (§6.3)
+    TestRenderSurface surface;
+    surface.surface_metrics = WindowMetrics::from_logical(Size{1.0f, 1.0f}, 1.0f);
+    // act and assert an empty bounded read is a refusal rather than a black frame (§6.3)
+    EXPECT_TRUE(capture_surface(surface, std::chrono::milliseconds(25)).empty());
+}
+
 TEST(RenderSurface, AnInvalidSurfaceIsNotValid) {
     // arrange
     TestRenderSurface surface;
@@ -1570,6 +1606,23 @@ TEST(RenderExecutor, FlushReturnsOnlyOnceNothingIsPending) {
     // assert
     EXPECT_FALSE(executor.pending());
     EXPECT_EQ(executor.executed_count(), 1u);
+}
+
+TEST(RenderExecutor, AFlushThatExpiresLeavesTheNextBounded) {
+    // arrange a render thread parked inside one frame, which is a drawable that never arrives (§6.1)
+    GatedRendererBackend backend;
+    RenderExecutor executor(&backend);
+    TestRenderSurface surface;
+    const std::shared_ptr<const FrameScene> scene = std::make_shared<const FrameScene>(FrameScene::from_primitives(surface.metrics(), Color::rgb(0.0f, 0.0f, 0.0f), {}));
+    ASSERT_TRUE(executor.submit(surface, scene));
+    backend.wait_until_arrived();
+    // act the first settle expires, because the frame cannot finish (§6.1)
+    EXPECT_FALSE(executor.flush_for(std::chrono::milliseconds(10)));
+    // act the second settle expires too, because a timed out capture must not wedge the next one (§6.1)
+    EXPECT_FALSE(executor.flush_for(std::chrono::milliseconds(10)));
+    // cleanup the frame is released and the settle completes (§6.1)
+    backend.release();
+    EXPECT_TRUE(executor.flush_for(std::chrono::seconds(5)));
 }
 
 TEST(RenderExecutor, ManyFramesAllExecute) {

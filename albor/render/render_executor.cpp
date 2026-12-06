@@ -86,6 +86,13 @@ namespace albor
         m_condition.wait(lock, [this] { return m_requests.empty() && !m_busy; });
     }
 
+    bool RenderExecutor::flush_for(std::chrono::milliseconds budget) {
+        // the lock is taken so that the predicate cannot change between the check and the wait (§6.1)
+        std::unique_lock<std::mutex> lock(m_mutex);
+        // a settled executor answers at once, while a busy one ends the wait on its budget (§6.1, §6.3)
+        return m_condition.wait_for(lock, budget, [this] { return m_requests.empty() && !m_busy; });
+    }
+
     void RenderExecutor::stop() {
         {
             // the lock is taken because the render thread reads the stopping flag while it waits (§6.1)

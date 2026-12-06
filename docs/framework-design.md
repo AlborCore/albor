@@ -351,6 +351,9 @@ recorder, all three native backends, the Blend2D reference and the parity suite 
   native window, and exposes readback and a frame count for conformance tests.
 - Texture reuse, base-vertex handling, batch buffering, damage replay, profiling coverage and
   parity tests are backend-parity properties (BDG-09).
+- A read back is bounded: `RenderSurface::read_pixels_for` and `RenderExecutor::flush_for` take a
+  budget, and a surface that has not presented or whose device does not answer within it is
+  refused. The three native backends bound their completion wait with the same deadline.
 
 ---
 
@@ -448,6 +451,9 @@ semantic role or state must reach every bridge and its conformance suite in the 
   arguments that need whitespace are percent-escaped.
 - A command may finish on a worker: the transport holds later requests until its reply lands, so the
   wire stays one request and one reply and the UI thread never waits for an encode (§6.1).
+- A capture refuses with a stated reason when the window has not presented at its current size or
+  does not settle within the capture budget; the pump never waits on a drawable that will not
+  arrive (§6.1, §6.3).
 - The host discovers through a per-process `host.json`, token and socket or named pipe, with
   local-only transport and a per-session token. Session state ends when the last bound tree goes
   away.

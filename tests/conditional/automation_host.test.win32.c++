@@ -3,21 +3,26 @@
 #include <windows.h>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
 #include "albor/automation/host/automation_host.h"
+#include "albor/automation/host/capture_target.h"
 #include "albor/core/json.h"
 #include "albor/core/paint.h"
+#include "albor/render/render-software/software_render_surface.h"
 #include "albor/render/render-software/software_renderer_backend.h"
 #include "albor/render/render_context.h"
 #include "albor/render/render_executor.h"
@@ -109,6 +114,98 @@ namespace
         pending.erase(0, newline + 1);
         return line;
     }
+    // the backend that parks the render thread inside one frame, which is a drawable that never arrives (§6.1)
+    class GatedRendererBackend final : public RendererBackend
+    {
+    public:
+        [[nodiscard]] bool ready() const override { return true; }
+
+        [[nodiscard]] std::unique_ptr<RenderSurface> create_surface(NativeWindowHandle, const WindowMetrics&) override { return nullptr; }
+
+        void resize_surface(RenderSurface&, const WindowMetrics&) override {}
+
+        FrameOutcome execute_frame(RenderSurface&, const FrameScene&) override {
+            // the lock is taken because the test waits on the parked frame (§6.1)
+            std::unique_lock<std::mutex> lock(m_mutex);
+            // the arrival is published, because the capture must start while the frame is in flight (§6.1)
+            m_arrived = true;
+            // the test is woken, which makes the capture start deterministic (§6.1)
+            m_condition.notify_all();
+            // the frame parks until the test releases it, which no drawable would otherwise end (§6.1)
+            m_condition.wait(lock, [this] { return m_released; });
+            return FrameOutcome::Presented;
+        }
+
+        // wait until the render thread is parked inside one frame (§6.1)
+        void wait_until_arrived() {
+            // the lock is taken because the render thread raises the flag under it (§6.1)
+            std::unique_lock<std::mutex> lock(m_mutex);
+            // the wait ends when the frame arrived, which is the state the capture needs (§6.1)
+            m_condition.wait(lock, [this] { return m_arrived; });
+        }
+
+        // let the parked frame finish, which releases the render thread (§6.1)
+        void release() {
+            {
+                // the lock is taken because the render thread reads the flag under it (§6.1)
+                const std::lock_guard<std::mutex> lock(m_mutex);
+                // the flag ends the park, which lets the executor finish the frame (§6.1)
+                m_released = true;
+            }
+            // the render thread is woken, because it waits for the release (§6.1)
+            m_condition.notify_all();
+        }
+
+        ~GatedRendererBackend() override { release(); }
+
+    private:
+        // the lock the park and the arrival share (§6.1)
+        std::mutex m_mutex;
+
+        // the condition the test and the render thread wait on (§6.1)
+        std::condition_variable m_condition;
+
+        // whether the render thread reached the parked frame (§6.1)
+        bool m_arrived = false;
+
+        // whether the test released the parked frame (§6.1)
+        bool m_released = false;
+    };
+
+    // the surface that reports a presented frame yet hands back no bytes, which a capture must refuse (§6.3)
+    class EmptyReadSurface final : public RenderSurface
+    {
+    public:
+        explicit EmptyReadSurface(WindowMetrics metrics) :
+            m_metrics(metrics), m_surface(software::SoftwareRenderSurface::create(metrics)) {}
+
+        [[nodiscard]] bool valid() const override { return true; }
+
+        [[nodiscard]] const WindowMetrics& metrics() const override { return m_metrics; }
+
+        void resize(const WindowMetrics& metrics) override {
+            // the delegate follows the extent, because the interface hands out its context (§6.2)
+            m_metrics = metrics;
+            m_surface->resize(metrics);
+        }
+
+        RenderContext& begin_frame() override { return m_surface->begin_frame(); }
+
+        void end_frame() override { m_surface->end_frame(); }
+
+        [[nodiscard]] std::size_t presented_frames() const override { return 1; }
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override { return {}; }
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels_for(std::chrono::milliseconds) const override { return {}; }
+
+    private:
+        // the metrics the capture reads, which the surface reports (§6.3)
+        WindowMetrics m_metrics;
+
+        // the raster that owns the context the interface requires, which no draw reaches (§6.2)
+        std::unique_ptr<software::SoftwareRenderSurface> m_surface;
+    };
 } // namespace
 
 TEST(AutomationHostWindows, AHostServesMcpOverANamedPipe) {
@@ -296,4 +393,111 @@ TEST(AutomationHostWindows, ACaptureAnswersOnALaterPump) {
     ::CloseHandle(client);
     host.unbind(&root);
     EXPECT_FALSE(host.running());
+}
+
+TEST(AutomationHostWindows, ACaptureOfASurfaceWithNoPresentedFrameRefusesBeforeTheWait) {
+    // arrange a surface that never presented and a render thread parked in one frame (§6.1, §6.3)
+    software::SoftwareRendererBackend backend;
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    GatedRendererBackend gated;
+    RenderExecutor executor(&gated);
+    const std::shared_ptr<const FrameScene> scene = std::make_shared<const FrameScene>(FrameScene::from_primitives(metrics, Color::rgb(0.0f, 0.0f, 0.0f), {}));
+    ASSERT_TRUE(executor.submit(*surface, scene));
+    gated.wait_until_arrived();
+    int root = 0;
+    const dev::WindowBinding binding{.root = &root, .surface = surface.get(), .executor = &executor};
+    // act the capture sees no presented frame, which it refuses before the settle (§6.3)
+    const automation::CapturedFrame frame = automation::capture_window(binding, std::chrono::milliseconds(10));
+    // assert the refusal names the missing frame rather than the budget, because the surface was refused first (§6.3)
+    EXPECT_EQ(frame.error, "the window has not presented a frame at its current size");
+    EXPECT_TRUE(frame.pixels.empty());
+    // cleanup the parked frame is released, so the executor can stop (§6.1)
+    gated.release();
+    executor.flush();
+}
+
+TEST(AutomationHostWindows, AStalledCaptureAnswersARefusalWithoutWedgingThePump) {
+    // arrange a presented surface and a render thread parked in a second frame, which is an occluded window (§6.1)
+    software::SoftwareRendererBackend backend;
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    RenderContext& frame = surface->begin_frame();
+    frame.draw_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{8.0f, 8.0f}), Paint{.fill = Color::rgb(0.1f, 0.2f, 0.8f)});
+    surface->end_frame();
+    GatedRendererBackend gated;
+    RenderExecutor executor(&gated);
+    const std::shared_ptr<const FrameScene> scene = std::make_shared<const FrameScene>(FrameScene::from_primitives(metrics, Color::rgb(0.0f, 0.0f, 0.0f), {}));
+    ASSERT_TRUE(executor.submit(*surface, scene));
+    gated.wait_until_arrived();
+    // act the host observes the window, which starts the endpoint and permits the capture (§10.3)
+    int root = 0;
+    automation::AutomationHost& host = automation::AutomationHost::instance();
+    host.bind(dev::WindowBinding{.root = &root, .surface = surface.get(), .executor = &executor, .has_tree = false});
+    ASSERT_TRUE(host.running());
+    // the token the client presents is the one the transport published (§10.3, AD-10)
+    std::ifstream token_file(host.paths().token);
+    std::string token;
+    std::getline(token_file, token);
+    ASSERT_FALSE(token.empty());
+    const HANDLE client = connect_to(host.paths().socket);
+    ASSERT_NE(client, INVALID_HANDLE_VALUE);
+    // the handshake answers before the capture, because every request needs it (§10.3, AD-10)
+    const std::string handshake = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"_meta\":{\"albor/token\":" + core::Json(token).to_string() + "}}}";
+    write_line(client, handshake);
+    (void)read_line(host, client);
+    // act the first capture waits its budget and answers a refusal (§6.1, §6.3)
+    write_line(client, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"capture.screenshot\",\"arguments\":{}}}");
+    const std::optional<core::Json> first = core::Json::parse(read_line(host, client));
+    // assert the refusal states the budget, because the parked frame never settles (§6.3)
+    ASSERT_TRUE(first.has_value());
+    const core::Json* first_error = first->member("error");
+    ASSERT_NE(first_error, nullptr);
+    EXPECT_EQ(first_error->member("message")->as_string(), "the window did not present a frame within the capture budget");
+    // act a second capture arrives while the frame is still parked, which must not wedge the pump (§6.3)
+    write_line(client, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"capture.screenshot\",\"arguments\":{}}}");
+    const std::optional<core::Json> second = core::Json::parse(read_line(host, client));
+    // assert the second capture answers the same refusal, because the pump returned again (§6.3)
+    ASSERT_TRUE(second.has_value());
+    const core::Json* second_error = second->member("error");
+    ASSERT_NE(second_error, nullptr);
+    EXPECT_EQ(second_error->member("message")->as_string(), "the window did not present a frame within the capture budget");
+    // cleanup the parked frame is released and the binding stops the endpoint (§6.1, §10.3)
+    gated.release();
+    ::CloseHandle(client);
+    host.unbind(&root);
+}
+
+TEST(AutomationHostWindows, ACaptureThatReadsNothingRefusesTheFrame) {
+    // arrange a surface that reports a presented frame yet hands back no bytes (§6.3)
+    EmptyReadSurface surface(WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f));
+    RenderExecutor executor(nullptr);
+    int root = 0;
+    const dev::WindowBinding binding{.root = &root, .surface = &surface, .executor = &executor};
+    // act the capture settles at once and reads nothing (§6.3)
+    const automation::CapturedFrame frame = automation::capture_window(binding, std::chrono::milliseconds(50));
+    // assert the refusal names the missing frame rather than the budget, because the read returned early (§6.3)
+    EXPECT_EQ(frame.error, "the window has not presented a frame at its current size");
+    EXPECT_TRUE(frame.pixels.empty());
+}
+
+TEST(AutomationHostWindows, AZeroBudgetCaptureRefusesInsteadOfWaiting) {
+    // arrange a presented surface and an idle executor (§6.3)
+    software::SoftwareRendererBackend backend;
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    RenderContext& frame = surface->begin_frame();
+    frame.draw_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{8.0f, 8.0f}), Paint{.fill = Color::rgb(0.1f, 0.2f, 0.8f)});
+    surface->end_frame();
+    RenderExecutor executor(&backend);
+    int root = 0;
+    const dev::WindowBinding binding{.root = &root, .surface = surface.get(), .executor = &executor};
+    // act a zero budget leaves no time for the settle (§6.1, §6.3)
+    const automation::CapturedFrame shot = automation::capture_window(binding, std::chrono::milliseconds(0));
+    // assert the budget refusal, because an expired budget is never a wait (§6.3)
+    EXPECT_EQ(shot.error, "the window did not present a frame within the capture budget");
+    EXPECT_TRUE(shot.pixels.empty());
 }

@@ -809,8 +809,9 @@ the request names one.
 - **Answer:** `image` for `png`, `binary` for `raw`.
 - **Refused when:** the host supplied no capture source, the format is neither
   `png` nor `raw`, no window (or no popup, for `popup: true`) is bound, the window
-  has not presented a frame at its current size, or the PNG encoder fails or cannot
-  allocate the picture.
+  cannot present a frame, the window has not presented a frame at its current size,
+  the window did not present a frame within the capture budget, or the PNG encoder
+  fails or cannot allocate the picture.
 
 The capture reads the last presented frame after the render executor settles. It
 does not rebuild a frame. A mutation issued in the same transport pass is visible
@@ -822,6 +823,15 @@ pass; the denser deflate level is used because the encode no longer competes wit
 the UI thread. The transport does not read the next request until the reply lands.
 The `raw` format stays synchronous, because it is a header plus a copy of the
 frame.
+
+The capture waits for the frame to settle and for the device to answer within a
+250 ms budget. A surface with no frame at its current size is refused before any
+wait, and a surface that lost its device is refused once the settle completes. If
+the budget expires, the answer is
+`the window did not present a frame within the capture budget`. The pump returns
+in all three cases, so an occluded or minimised window never stops the application
+from servicing input. The budget bounds the wait for the frame and the device, not
+the CPU pixel copy of a software surface.
 
 PNG request:
 
@@ -1335,10 +1345,11 @@ answer in a content block. A tool call is therefore exactly one raw command.
   surface. A popup does not replace its owner. A hand-drawn window can be captured
   but has no semantic tree.
 - **Synchronous UI thread.** Commands run on the UI thread between frames.
-  `capture.screenshot` reads the frame there and encodes the PNG on a worker, so
-  its reply arrives on a later transport pass and the UI thread never waits for an
-  encode. A command that closes a window is deferred, not run on the command's own
-  stack. Writes and input become visible to the next frame.
+  `capture.screenshot` reads the frame there within a stated budget, refuses when
+  it expires, and encodes the PNG on a worker, so its reply arrives on a later
+  transport pass and the UI thread never waits without a bound. A command that
+  closes a window is deferred, not run on the command's own stack. Writes and input
+  become visible to the next frame.
 
 ## Troubleshooting
 
@@ -1351,6 +1362,7 @@ answer in a content block. A tool call is therefore exactly one raw command.
 | `semantic.bounds` refuses an id | the id is not an author-assigned `id:` on the active window. Names, roles and positions are not selectors. |
 | `semantic.value` refuses a node | the node has no primary value. A button or label has none; read its states with `semantic.read` instead. |
 | `capture.screenshot` says the frame is not at its current size | the window has not presented since creation or resize. Pump the application and capture again. |
+| `capture.screenshot` says the window did not present within the capture budget | the frame is still rendering, or the window is occluded or minimised. Restore the window, pump the application, and capture again. |
 | `tools/list` answers `authentication failed` | the connection did not complete `initialize` with the token from the `token` file. |
 | no `tools/list` reply | the client is not connected to the endpoint in `host.json`, or the host has no active window. |
 | a click does nothing | the node is disabled, another node covers the point, or the window is modal-blocked. Read `semantic.bounds` and use `input.pointer` with a point on the visible control. |

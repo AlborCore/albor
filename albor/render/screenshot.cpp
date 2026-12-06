@@ -2,9 +2,33 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <utility>
 
 namespace albor
 {
+    namespace
+    {
+        // describe one completed read, refusing anything that is not a whole frame of the current extent (§6.3)
+        Screenshot describe_read(const RenderSurface& surface, std::vector<std::uint8_t> pixels) {
+            // a read the surface refused carries no bytes, which is a refusal rather than a black frame (§6.3)
+            if (pixels.empty())
+                return Screenshot{};
+            // the extent comes from the metrics, because the read is in physical pixels (§6.3, AD-27)
+            const Size size = surface.metrics().pixel_size;
+            // a read of no extent cannot be a frame, so it is refused (§6.3)
+            if (size.width <= 0.0f || size.height <= 0.0f)
+                return Screenshot{};
+            // the extent the bytes must fill, which a surface that was just resized does not match yet (§6.3)
+            const int width = static_cast<int>(size.width);
+            const int height = static_cast<int>(size.height);
+            // a read that is not a whole frame of the current extent is a stale snapshot, which a capture refuses (§6.3)
+            if (pixels.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u)
+                return Screenshot{};
+            // the screenshot carries the extent the comparison needs alongside the bytes (§6.3, AD-26)
+            return Screenshot{.width = width, .height = height, .pixels = std::move(pixels)};
+        }
+    } // namespace
+
     bool Screenshot::empty() const {
         // a read with no bytes is a refusal, and an empty extent is the cheapest way to say one (§6.3)
         return pixels.empty() || width <= 0 || height <= 0;
@@ -50,22 +74,11 @@ namespace albor
 
     Screenshot capture_surface(const RenderSurface& surface) {
         // the read is asked of the surface, which refuses when it cannot (§6.3)
-        const std::vector<std::uint8_t> pixels = surface.read_pixels();
-        // a refusal is reported as an empty screenshot rather than a black frame (§6.3)
-        if (pixels.empty())
-            return Screenshot{};
-        // the extent comes from the metrics, because the read is in physical pixels (§6.3, AD-27)
-        const Size size = surface.metrics().pixel_size;
-        // a read of no extent cannot be a frame, so it is refused (§6.3)
-        if (size.width <= 0.0f || size.height <= 0.0f)
-            return Screenshot{};
-        // the extent the bytes must fill, which a surface that was just resized does not match yet (§6.3)
-        const int width = static_cast<int>(size.width);
-        const int height = static_cast<int>(size.height);
-        // a read that is not a whole frame of the current extent is a stale snapshot, which a capture refuses (§6.3)
-        if (pixels.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4u)
-            return Screenshot{};
-        // the screenshot carries the extent the comparison needs alongside the bytes (§6.3, AD-26)
-        return Screenshot{.width = width, .height = height, .pixels = pixels};
+        return describe_read(surface, surface.read_pixels());
+    }
+
+    Screenshot capture_surface(const RenderSurface& surface, std::chrono::milliseconds budget) {
+        // the surface gets the capture's remaining deadline, so a device that never answers is a refusal (§6.3)
+        return describe_read(surface, surface.read_pixels_for(budget));
     }
 } // namespace albor
