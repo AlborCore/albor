@@ -10,7 +10,7 @@ A read-only indicator that shows how far a task has advanced. The value is norma
 | `value` | `float` | the fraction of the bar that is filled, in the range `[0, 1]` |
 | `indeterminate` | `bool` | shows a repeating sweep for work whose remaining length is unknown; `value` is ignored |
 | `disabled` | `bool` | draws the dimmed track and fill; the bar takes no input either way |
-| `track_color` | `color` | the unfilled track colour; defaults to the theme |
+| `track_color` | `color` | the unfilled track colour; defaults to the theme's shared neutral groove |
 | `fill_color` | `color` | the progress fill colour; defaults to the theme's accent |
 
 Plus the [common properties](index.md#common-properties).

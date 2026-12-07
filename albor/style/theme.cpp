@@ -434,6 +434,13 @@ namespace albor
             theme.set_slider_fill(ControlState::Focused, accent);
         }
 
+        // copy the slider groove a preset paints, so the progress track never drifts from it (§6.1)
+        void share_slider_track(Theme& theme) {
+            // every state is copied, so a preset that overrides one groove cannot leave the other behind (§6.1)
+            for (const ControlState state : {ControlState::Normal, ControlState::Hovered, ControlState::Pressed, ControlState::Disabled, ControlState::Focused})
+                theme.set_progress_bar_track(state, theme.palette().slider_track[state_index(state)]);
+        }
+
         // the well a field is drawn on, which a preset decides so an editable control reads as one (§8.4)
         void apply_field_surface(Theme& theme, const Color& plate, const Color& accent) {
             // the well is one plate at every pointer state, because only the border reacts to the pointer (§8.4)
@@ -459,6 +466,8 @@ namespace albor
         Theme theme = ThemeBuilder::build(accents, scheme);
         // the plates are read against the pane, which is what a macos surface is drawn on (§8.4)
         apply_macos_plates(theme, accents, pane, scheme);
+        // the progress track copies the slider groove, so a progress bar and a slider can never drift (§6.1)
+        share_slider_track(theme);
         // the metrics are the ones the interface guide sizes (§8.4)
         apply_macos_metrics(theme);
         // the dual layer ring halo rides on every preset alike (§8.4)
@@ -475,6 +484,8 @@ namespace albor
         Theme theme = ThemeBuilder::build(accents, scheme);
         // the plates are overridden to the fluent face and line style (§8.4)
         apply_fluent_plates(theme, accents.surface, accents.on_surface, scheme);
+        // the progress track copies the slider groove, so a progress bar and a slider can never drift (§6.1)
+        share_slider_track(theme);
         // the metrics are the ones the windows interface sizes (§8.4)
         apply_fluent_metrics(theme);
         // the dual layer ring halo rides on every preset alike (§8.4)
@@ -493,6 +504,8 @@ namespace albor
         Theme theme = ThemeBuilder::build(accents, ColorScheme::Dark);
         // the plates are overridden to the tool surface contrast (§8.4)
         apply_pro_dark_plates(theme, accents);
+        // the progress track copies the slider groove, so a progress bar and a slider can never drift (§6.1)
+        share_slider_track(theme);
         // the metrics are the ones a tool screen sizes (§8.4)
         apply_pro_dark_metrics(theme);
         // the dual layer ring halo rides on every preset alike (§8.4)
