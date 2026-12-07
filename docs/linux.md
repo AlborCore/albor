@@ -389,6 +389,16 @@ substitute: it lets X11 applications run on a Wayland host, which is the opposit
   keyboard reported, so the seat accepts the selection; an unfocused programmatic copy that has no
   current serial is refused rather than installing a source the compositor cannot validate. The
   suite runs under a seat-bearing Weston, because a seatless compositor carries no clipboard.
+- **X11 clipboard** is the ICCCM `CLIPBOARD` selection, owned and served from a hidden 1x1 window on
+  the shared X11 connection. A copy installs the window as owner and keeps the UTF-8 text; a paste
+  asks the owner for `TARGETS`, then `UTF8_STRING`, falling back to `STRING` and `TEXT` converted to
+  UTF-8. A payload above 64 KiB is served and read through `INCR` in 32 KiB chunks, an empty copy
+  disowns the selection even when a foreign client holds it, and a copy the process owns is answered
+  from its local record without a requestor round trip. A paste pumps the shared connection with a
+  500 ms bound and stashes window events it passes, which the loop drains before it reads the next
+  queued event, in arrival order. A `SELECTION_CLEAR`
+  is checked against the server's current owner, because the clear our own release produces can
+  arrive after a later copy; the X11 suite proves both directions under Xvfb.
 - A headless Weston has no seat, so real input devices and a compositor-driven popup dismissal
   need a desktop session; the clipboard suite is excluded from the seatless runs and runs in the
   Xvfb + Weston X11 step, where the seat exists. The suite covers activation's no-op fallback, the
@@ -402,6 +412,7 @@ The Linux debug, release and coverage jobs run in `.github/workflows/build-linux
 lavapipe. Only the `linux-floor` job, which runs the floor check on `almalinux:9`, is disabled
 with `if: false`. The jobs
 install the Wayland, Pango, Cairo and D-Bus development packages, run `albor-linux-tests`
-after `albor-tests`, add a second run under a scale-2 Weston, and start a nested Weston on
-Xvfb in the X11 job for the seat-bearing clipboard suite. The AlmaLinux job also ends with
+after `albor-tests`, add a second run under a scale-2 Weston, run the X11 platform and clipboard
+suites on a bare Xvfb, and start a nested Weston on the same Xvfb for the seat-bearing Wayland
+clipboard suite. The AlmaLinux job also ends with
 `build/check-linux-floor.sh`, which rejects a newer `GLIBC`, `GLIBCXX` or `CXXABI`.

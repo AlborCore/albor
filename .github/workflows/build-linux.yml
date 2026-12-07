@@ -238,7 +238,11 @@ jobs:
           export DISPLAY=:99
           unset WAYLAND_DISPLAY
           unset XDG_SESSION_TYPE
-          ./albor-linux-tests --gtest_filter='X11Platform.*:AlborVulkanWindowChecks.*'
+          if ! ./albor-linux-tests --gtest_list_tests --gtest_filter='X11Clipboard.*' | grep -q '^  '; then
+            echo "no X11Clipboard tests were built" >&2
+            exit 1
+          fi
+          ./albor-linux-tests --gtest_filter='X11Platform.*:X11Clipboard.*:AlborVulkanWindowChecks.*'
           weston --backend=x11-backend.so --socket=wayland-clipboard --idle-time=0 --no-config > "$RUNNER_TEMP/weston-clipboard.log" 2>&1 &
           weston_pid=$!
           for attempt in $(seq 1 50); do

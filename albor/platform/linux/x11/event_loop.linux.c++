@@ -12,6 +12,7 @@
 
 #include <xcb/xcb.h>
 
+#include "albor/platform/linux/x11/clipboard_dispatch.linux.h"
 #include "albor/platform/linux/x11/connection.linux.h"
 #include "albor/platform/linux/x11/event_dispatch.linux.h"
 #include "albor/platform/linux/x11/platform_window.linux.h"
@@ -68,10 +69,14 @@ namespace albor::x11
         xcb_connection_t* connection = m_state->connection->connection();
         // the loop runs until quit is asked from any thread (§4.1)
         while (m_running.load()) {
+            // a pump may have stashed the window events a paste read, which are dispatched before the wait (§3.5)
+            drain_clipboard_pending_events();
             // every event that already arrived is dispatched before the wait, so no queue builds up (§4.1)
             while (xcb_generic_event_t* event = xcb_poll_for_event(connection)) {
                 dispatch_x11_event(event);
                 std::free(event);
+                // a paste started by that event stashed older window events, which are dispatched first (§3.5)
+                drain_clipboard_pending_events();
             }
             // the requests the client queued are sent, which the window manager answers (§4.1)
             xcb_flush(connection);
@@ -98,6 +103,8 @@ namespace albor::x11
                 while (xcb_generic_event_t* event = xcb_poll_for_event(connection)) {
                     dispatch_x11_event(event);
                     std::free(event);
+                    // a paste started by that event stashed older window events, which are dispatched first (§3.5)
+                    drain_clipboard_pending_events();
                 }
             }
             // the pacing timer expired when its descriptor is readable, which counts and pumps (§4.3)
