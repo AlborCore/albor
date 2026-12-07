@@ -375,9 +375,18 @@ TEST(WaylandClipboard, OwnCopyRoundTrips) {
     ASSERT_NE(source.serial(), 0u);
     // act the clipboard copies its own text, which a paste must read back
     clipboard->set_text("own text");
-    // assert the text is carried, whether the compositor offers it back or the own record serves it (§3.5)
+    for (int attempt = 0; attempt < 20; ++attempt)
+        source.pump();
+    // assert the copy survives the dispatch, which the own record answers after the offer arrives (§3.5)
     EXPECT_TRUE(clipboard->has_text());
     EXPECT_EQ(clipboard->text(), "own text");
+    // act the window earns a fresh serial, which the empty copy needs to replace the selection
+    const std::uint32_t serial_before = source.serial();
+    window->hide();
+    window->show();
+    for (int attempt = 0; attempt < 100 && source.serial() == serial_before; ++attempt)
+        source.pump();
+    ASSERT_NE(source.serial(), serial_before);
     const std::size_t selections_before = source.selection_count();
     // act the own source is replaced by an empty copy, which clears the text it carried
     clipboard->set_text("");
@@ -413,6 +422,13 @@ TEST(WaylandClipboard, AnEmptyCopyClearsTheSelection) {
     for (int attempt = 0; attempt < 100 && !clipboard->has_text(); ++attempt)
         source.pump();
     ASSERT_TRUE(clipboard->has_text());
+    // act the window earns a fresh serial, which the empty copy needs to replace the selection
+    const std::uint32_t serial_before = source.serial();
+    window->hide();
+    window->show();
+    for (int attempt = 0; attempt < 100 && source.serial() == serial_before; ++attempt)
+        source.pump();
+    ASSERT_NE(source.serial(), serial_before);
     const std::size_t selections_before = source.selection_count();
     // act the clipboard copies nothing, which clears the selection at the compositor
     clipboard->set_text("");

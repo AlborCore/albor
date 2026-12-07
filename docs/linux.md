@@ -385,10 +385,10 @@ substitute: it lets X11 applications run on a Wayland host, which is the opposit
 - **Clipboard** is the `wl_data_device` text selection. Each offer keeps the MIME types it
   advertised, a paste requests the flavour the offer named, and the selection is read only while
   the client holds keyboard focus; an empty copy clears the selection and the own source serves a
-  copy the compositor does not offer back. A copy uses the focus serial the client's own clipboard
-  keyboard earned, so an unfocused programmatic copy is refused rather than installing a source the
-  compositor cannot validate. The suite runs under a seat-bearing Weston, because a seatless
-  compositor carries no clipboard.
+  copy the compositor does not offer back. A copy uses the latest input serial the client's own
+  keyboard reported, so the seat accepts the selection; an unfocused programmatic copy that has no
+  current serial is refused rather than installing a source the compositor cannot validate. The
+  suite runs under a seat-bearing Weston, because a seatless compositor carries no clipboard.
 - A headless Weston has no seat, so real input devices and a compositor-driven popup dismissal
   need a desktop session; the clipboard suite is excluded from the seatless runs and runs in the
   Xvfb + Weston X11 step, where the seat exists. The suite covers activation's no-op fallback, the

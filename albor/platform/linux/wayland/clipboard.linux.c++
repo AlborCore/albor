@@ -36,9 +36,6 @@ namespace albor::wayland
         // the keyboard the clipboard listens on for the serials a selection needs (§3.5)
         wl_keyboard* keyboard = nullptr;
 
-        // the serial of the last keyboard enter event, which the selection is set with (§3.5)
-        std::uint32_t serial = 0;
-
         // whether the client currently holds keyboard focus, which ends a selection offer's validity (§3.5)
         bool focused = false;
 
@@ -177,16 +174,11 @@ namespace albor::wayland
             WaylandClipboardState* state = static_cast<WaylandClipboardState*>(data);
             // an own source set in this focus session owns the selection, which a stale offer must not replace (§3.5)
             if (state->own_source_authoritative) {
-                // the announced offer is released, because the own record answers the paste (§3.5)
-                destroy_offer(state, offer);
-                // the previous selection is released with the offer it named (§3.5)
-                destroy_offer(state, state->selection_offer);
-                // no stale flavour survives the copy that replaced it (§3.5)
-                state->selection_mimes.clear();
+                // the announced offer is kept, because destroying an own offer cancels its source (§3.5)
                 return;
             }
-            // the previous offer is destroyed, because a selection replaces rather than adds (§3.5)
-            if (state->selection_offer != offer)
+            // the previous offer is destroyed only when no own source names it (§3.5)
+            if (state->selection_offer != offer && state->own_source == nullptr)
                 destroy_offer(state, state->selection_offer);
             // the new offer becomes the selection, which a paste reads (§3.5)
             state->selection_offer = offer;
@@ -256,12 +248,10 @@ namespace albor::wayland
             close(fd);
         }
 
-        // the focus the keyboard gave, which carries the serial a selection is set with (§3.5)
-        void on_clipboard_enter(void* data, wl_keyboard*, std::uint32_t serial, wl_surface*, wl_array*) {
+        // the focus the keyboard gave, which makes the selection offer readable (§3.5)
+        void on_clipboard_enter(void* data, wl_keyboard*, std::uint32_t, wl_surface*, wl_array*) {
             // the state is the clipboard's own, which is the only receiver (§3.5)
             WaylandClipboardState* state = static_cast<WaylandClipboardState*>(data);
-            // the serial is remembered, which the next selection is set with (§3.5)
-            state->serial = serial;
             // the selection offer is readable only while this client holds focus (§3.5)
             state->focused = true;
         }
@@ -274,8 +264,6 @@ namespace albor::wayland
             state->focused = false;
             // the copy authority ends with the focus session that earned it, which the next enter does not restore (§3.5)
             state->own_source_authoritative = false;
-            // the serial belongs to the focus that ended, which the next enter replaces (§3.5)
-            state->serial = 0;
         }
 
         // the key events, which the clipboard normalizes nothing of (§3.5)
@@ -409,20 +397,24 @@ namespace albor::wayland
             // a clipboard without a usable connection cannot copy, which the drop reports (§3.5)
             if (!clipboard_ready(*m_state))
                 return;
-            // a copy uses the focus serial the clipboard keyboard earned, which the compositor accepts (§3.5)
-            const std::uint32_t serial = m_state->serial;
+            // a copy uses the latest input serial, which is the event that triggered it (§3.5)
+            const std::uint32_t serial = m_state->connection->last_input_serial();
             // a copy without a keyboard serial cannot be set, which the compositor refuses (§3.5)
             if (serial == 0)
                 return;
-            // the previous selection is gone once this copy replaces it, which its offer release follows (§3.5)
-            destroy_offer(m_state.get(), m_state->selection_offer);
+            // the current selection offer is detached, because destroying an offer our own source names cancels it (§3.5)
+            wl_data_offer* previous_selection = m_state->selection_offer;
+            m_state->selection_offer = nullptr;
+            m_state->selection_mimes.clear();
+            // the previous source is destroyed first, so no offer it names is destroyed while it lives (§3.5)
+            if (m_state->own_source != nullptr) {
+                wl_data_source_destroy(m_state->own_source);
+                m_state->own_source = nullptr;
+            }
+            // the previous selection offer is released now that its source is gone or foreign (§3.5)
+            destroy_offer(m_state.get(), previous_selection);
             // an empty copy clears the text, which the empty source below installs (§3.5)
             if (text.empty()) {
-                // the previous source is destroyed, because a copy replaces rather than adds (§3.5)
-                if (m_state->own_source != nullptr) {
-                    wl_data_source_destroy(m_state->own_source);
-                    m_state->own_source = nullptr;
-                }
                 // the carried text is gone with the copy that cleared it (§3.5)
                 m_state->own_text.clear();
                 // the empty source is created, because a null selection is ignored by some compositors (§3.5)
@@ -441,11 +433,6 @@ namespace albor::wayland
                 // the empty source becomes the selection, which offers no text flavour (§3.5)
                 wl_data_device_set_selection(m_state->device, source, serial);
                 return;
-            }
-            // the previous source is destroyed, because a copy replaces rather than adds (§3.5)
-            if (m_state->own_source != nullptr) {
-                wl_data_source_destroy(m_state->own_source);
-                m_state->own_source = nullptr;
             }
             // the source carries the text, which the compositor reads on a paste (§3.5)
             wl_data_source* source = wl_data_device_manager_create_data_source(m_state->connection->data_devices());
@@ -473,6 +460,9 @@ namespace albor::wayland
             // a clipboard without a usable connection carries nothing (§3.5)
             if (!clipboard_ready(*m_state))
                 return {};
+            // the own record answers a paste while the copy's focus session is authoritative (§3.5)
+            if (m_state->own_source_authoritative && m_state->own_source != nullptr)
+                return m_state->own_text;
             // the selection is authoritative while the client holds focus, which its offer requires (§3.5)
             if (focus_allows_read(*m_state) && m_state->selection_offer != nullptr) {
                 // the flavour the offer advertised is the one the transfer names (§3.5)
@@ -548,6 +538,9 @@ namespace albor::wayland
             // a clipboard without a usable connection carries nothing (§3.5)
             if (!clipboard_ready(*m_state))
                 return false;
+            // the own record answers a paste while the copy's focus session is authoritative (§3.5)
+            if (m_state->own_source_authoritative && m_state->own_source != nullptr)
+                return !m_state->own_text.empty();
             // a selection the client may read carries text when the offer advertised a text flavour (§3.5)
             if (focus_allows_read(*m_state) && text_flavour(m_state->selection_mimes) != nullptr)
                 return true;
