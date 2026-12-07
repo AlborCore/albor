@@ -1,6 +1,9 @@
+#include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -9,11 +12,16 @@
 #include <thread>
 #include <vector>
 
+#include <poll.h>
+
 #include <gtest/gtest.h>
 #include <xcb/xcb.h>
 
+#include "albor/core/clipboard.h"
 #include "albor/core/env.h"
 #include "albor/core/geometry.h"
+#include "albor/platform/linux/x11/clipboard_dispatch.linux.h"
+#include "albor/platform/linux/x11/connection.linux.h"
 #include "albor/platform/linux/x11/event_dispatch.linux.h"
 #include "albor/platform/linux/x11/native_surface.linux.h"
 #include "albor/platform/linux/x11/platform_window.linux.h"
@@ -70,6 +78,429 @@ namespace
 
         // override: the appearance change needs no handling in these tests (§8.4)
         void on_platform_appearance_changed(const SystemAppearance&) override {}
+    };
+
+    // the atoms one test clipboard client interns, which the owner and requestor both name (§3.5)
+    struct TestClipboardAtoms
+    {
+        // the clipboard selection itself
+        xcb_atom_t clipboard = XCB_NONE;
+
+        // the target list a requestor asks for first
+        xcb_atom_t targets = XCB_NONE;
+
+        // the utf8 text target
+        xcb_atom_t utf8 = XCB_NONE;
+
+        // the latin1 text target
+        xcb_atom_t string = XCB_NONE;
+
+        // the legacy text target
+        xcb_atom_t text = XCB_NONE;
+
+        // the incremental transfer target
+        xcb_atom_t incr = XCB_NONE;
+
+        // the property the test requestor reads
+        xcb_atom_t property = XCB_NONE;
+    };
+
+    // one xcb client the clipboard tests drive, which owns a hidden window on its own connection (§3.5)
+    class TestClipboardClient
+    {
+    public:
+        TestClipboardClient() {
+            m_connection = xcb_connect(nullptr, &m_screen_index);
+            if (m_connection == nullptr || xcb_connection_has_error(m_connection) != 0) {
+                if (m_connection != nullptr)
+                    xcb_disconnect(m_connection);
+                m_connection = nullptr;
+                return;
+            }
+            xcb_screen_iterator_t iterator = xcb_setup_roots_iterator(xcb_get_setup(m_connection));
+            for (int index = 0; index < m_screen_index && iterator.rem != 0; index++)
+                xcb_screen_next(&iterator);
+            m_screen = iterator.data;
+            if (m_screen == nullptr) {
+                xcb_disconnect(m_connection);
+                m_connection = nullptr;
+                return;
+            }
+            m_window = xcb_generate_id(m_connection);
+            const std::uint32_t mask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+            xcb_create_window(m_connection, XCB_COPY_FROM_PARENT, m_window, m_screen->root, 0, 0, 1, 1, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, XCB_COPY_FROM_PARENT, XCB_CW_EVENT_MASK, &mask);
+            m_atoms.clipboard = intern("CLIPBOARD");
+            m_atoms.targets = intern("TARGETS");
+            m_atoms.utf8 = intern("UTF8_STRING");
+            m_atoms.string = intern("STRING");
+            m_atoms.text = intern("TEXT");
+            m_atoms.incr = intern("INCR");
+            m_atoms.property = intern("ALBOR_TEST_CLIPBOARD");
+            xcb_flush(m_connection);
+        }
+
+        virtual ~TestClipboardClient() {
+            if (m_connection == nullptr)
+                return;
+            if (m_window != XCB_NONE)
+                xcb_destroy_window(m_connection, m_window);
+            xcb_disconnect(m_connection);
+        }
+
+        TestClipboardClient(const TestClipboardClient&) = delete;
+        TestClipboardClient& operator=(const TestClipboardClient&) = delete;
+        TestClipboardClient(TestClipboardClient&&) = delete;
+        TestClipboardClient& operator=(TestClipboardClient&&) = delete;
+
+        [[nodiscard]] bool ready() const { return m_connection != nullptr && m_window != XCB_NONE; }
+
+        [[nodiscard]] xcb_connection_t* connection() const { return m_connection; }
+
+        [[nodiscard]] xcb_window_t window() const { return m_window; }
+
+        [[nodiscard]] const TestClipboardAtoms& atoms() const { return m_atoms; }
+
+    protected:
+        [[nodiscard]] xcb_atom_t intern(const char* name) const {
+            const xcb_intern_atom_cookie_t cookie = xcb_intern_atom(m_connection, 0, static_cast<std::uint16_t>(std::strlen(name)), name);
+            xcb_intern_atom_reply_t* reply = xcb_intern_atom_reply(m_connection, cookie, nullptr);
+            if (reply == nullptr)
+                return XCB_NONE;
+            const xcb_atom_t atom = reply->atom;
+            std::free(reply);
+            return atom;
+        }
+
+        xcb_connection_t* m_connection = nullptr;
+
+        xcb_screen_t* m_screen = nullptr;
+
+        xcb_window_t m_window = XCB_NONE;
+
+        TestClipboardAtoms m_atoms;
+
+        int m_screen_index = 0;
+    };
+
+    // a second connection that owns CLIPBOARD and serves the requests a paste sends (§3.5)
+    class TestSelectionOwner final : public TestClipboardClient
+    {
+    public:
+        TestSelectionOwner(std::string text, std::vector<std::string> target_names, bool refuse = false, xcb_window_t motion_target = XCB_NONE) :
+            m_text(std::move(text)), m_refuse(refuse), m_motion_target(motion_target) {
+            if (!ready())
+                return;
+            for (const std::string& name : target_names)
+                m_targets.push_back(intern(name.c_str()));
+            xcb_set_selection_owner(m_connection, m_window, m_atoms.clipboard, XCB_CURRENT_TIME);
+            m_owns = true;
+            xcb_flush(m_connection);
+            m_running = true;
+            m_thread = std::thread([this] { run(); });
+        }
+
+        ~TestSelectionOwner() override {
+            m_running = false;
+            if (m_thread.joinable())
+                m_thread.join();
+        }
+
+    private:
+        // one incremental reply the test owner serves, which the requestor advances (§3.5)
+        struct IncrReply
+        {
+            // the window whose property advances the transfer
+            xcb_window_t requestor = XCB_NONE;
+
+            // the property the requestor reads and deletes
+            xcb_atom_t property = XCB_NONE;
+
+            // the target the chunks carry
+            xcb_atom_t target = XCB_NONE;
+
+            // the bytes left to write
+            std::string data;
+
+            // how many bytes were written
+            std::size_t offset = 0;
+        };
+
+        void run() {
+            while (m_running.load()) {
+                while (xcb_generic_event_t* event = xcb_poll_for_event(m_connection)) {
+                    handle(event);
+                    std::free(event);
+                }
+                xcb_flush(m_connection);
+                pollfd display = {xcb_get_file_descriptor(m_connection), POLLIN, 0};
+                (void)poll(&display, 1, 10);
+            }
+        }
+
+        void handle(xcb_generic_event_t* event) {
+            const std::uint8_t type = event->response_type & 0x7Fu;
+            if (type == XCB_SELECTION_REQUEST) {
+                const auto* request = reinterpret_cast<xcb_selection_request_event_t*>(event);
+                if (request->owner == m_window)
+                    serve(*request);
+                return;
+            }
+            if (type == XCB_SELECTION_CLEAR) {
+                const auto* clear = reinterpret_cast<xcb_selection_clear_event_t*>(event);
+                if (clear->owner == m_window && clear->selection == m_atoms.clipboard) {
+                    m_owns = false;
+                    m_replies.clear();
+                }
+                return;
+            }
+            if (type == XCB_PROPERTY_NOTIFY) {
+                const auto* notify = reinterpret_cast<xcb_property_notify_event_t*>(event);
+                for (std::size_t index = 0; index < m_replies.size(); index++) {
+                    if (m_replies[index].requestor != notify->window || m_replies[index].property != notify->atom)
+                        continue;
+                    if (notify->state == XCB_PROPERTY_DELETE)
+                        write_chunk(index);
+                    return;
+                }
+            }
+        }
+
+        void serve(const xcb_selection_request_event_t& request) {
+            if (request.selection != m_atoms.clipboard || request.requestor == XCB_NONE)
+                return;
+            const xcb_atom_t property = request.property != XCB_NONE ? request.property : request.target;
+            if (request.target == m_atoms.targets) {
+                std::vector<std::uint32_t> atoms;
+                atoms.push_back(m_atoms.targets);
+                for (const xcb_atom_t target : m_targets)
+                    atoms.push_back(target);
+                xcb_change_property(m_connection, XCB_PROP_MODE_REPLACE, request.requestor, property, XCB_ATOM_ATOM, 32, static_cast<std::uint32_t>(atoms.size()), atoms.data());
+                notify(request, property);
+                return;
+            }
+            const bool supported = std::find(m_targets.begin(), m_targets.end(), request.target) != m_targets.end();
+            if (!supported || m_refuse) {
+                notify(request, XCB_NONE);
+                return;
+            }
+            if (m_motion_target != XCB_NONE && request.target == m_atoms.utf8 && !m_motion_sent) {
+                xcb_motion_notify_event_t motion{};
+                motion.response_type = XCB_MOTION_NOTIFY;
+                motion.event = m_motion_target;
+                motion.root = m_screen->root;
+                motion.event_x = 4;
+                motion.event_y = 4;
+                motion.root_x = 4;
+                motion.root_y = 4;
+                motion.same_screen = 1;
+                xcb_send_event(m_connection, 0, m_motion_target, 0, reinterpret_cast<const char*>(&motion));
+                xcb_flush(m_connection);
+                m_motion_sent = true;
+            }
+            if (m_text.size() > 64 * 1024) {
+                start_incr(request, property);
+                return;
+            }
+            xcb_change_property(m_connection, XCB_PROP_MODE_REPLACE, request.requestor, property, request.target, 8, static_cast<std::uint32_t>(m_text.size()), m_text.data());
+            notify(request, property);
+        }
+
+        void notify(const xcb_selection_request_event_t& request, xcb_atom_t property) {
+            xcb_selection_notify_event_t event{};
+            event.response_type = XCB_SELECTION_NOTIFY;
+            event.time = request.time;
+            event.requestor = request.requestor;
+            event.selection = request.selection;
+            event.target = request.target;
+            event.property = property;
+            xcb_send_event(m_connection, 0, request.requestor, 0, reinterpret_cast<const char*>(&event));
+            xcb_flush(m_connection);
+        }
+
+        void start_incr(const xcb_selection_request_event_t& request, xcb_atom_t property) {
+            IncrReply reply;
+            reply.requestor = request.requestor;
+            reply.property = property;
+            reply.target = request.target;
+            reply.data = m_text;
+            m_replies.push_back(std::move(reply));
+            const std::uint32_t total = static_cast<std::uint32_t>(m_replies.back().data.size());
+            xcb_change_property(m_connection, XCB_PROP_MODE_REPLACE, request.requestor, property, m_atoms.incr, 32, 1, &total);
+            const std::uint32_t mask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+            xcb_change_window_attributes(m_connection, request.requestor, XCB_CW_EVENT_MASK, &mask);
+            notify(request, property);
+        }
+
+        void write_chunk(std::size_t index) {
+            IncrReply& reply = m_replies[index];
+            if (reply.offset >= reply.data.size()) {
+                xcb_change_property(m_connection, XCB_PROP_MODE_REPLACE, reply.requestor, reply.property, reply.target, 8, 0, nullptr);
+                xcb_flush(m_connection);
+                m_replies.erase(m_replies.begin() + static_cast<std::ptrdiff_t>(index));
+                return;
+            }
+            const std::size_t count = std::min<std::size_t>(32 * 1024, reply.data.size() - reply.offset);
+            xcb_change_property(m_connection, XCB_PROP_MODE_REPLACE, reply.requestor, reply.property, reply.target, 8, static_cast<std::uint32_t>(count), reply.data.data() + reply.offset);
+            reply.offset += count;
+            xcb_flush(m_connection);
+        }
+
+        std::string m_text;
+
+        std::vector<xcb_atom_t> m_targets;
+
+        std::vector<IncrReply> m_replies;
+
+        std::thread m_thread;
+
+        std::atomic<bool> m_running{false};
+
+        bool m_refuse = false;
+
+        bool m_owns = false;
+
+        bool m_motion_sent = false;
+
+        xcb_window_t m_motion_target = XCB_NONE;
+    };
+
+    // a second connection that reads CLIPBOARD from an owner, which the serving tests drive (§3.5)
+    class TestSelectionRequestor final : public TestClipboardClient
+    {
+    public:
+        std::string read(xcb_atom_t target) {
+            if (!ready())
+                return {};
+            m_target = target;
+            m_data.clear();
+            m_done = false;
+            m_refused = false;
+            m_incr = false;
+            xcb_delete_property(m_connection, m_window, m_atoms.property);
+            xcb_convert_selection(m_connection, m_window, m_atoms.clipboard, target, m_atoms.property, XCB_CURRENT_TIME);
+            xcb_flush(m_connection);
+            int remaining = 500;
+            while (!m_done && !m_refused && remaining > 0) {
+                while (xcb_generic_event_t* event = xcb_poll_for_event(m_connection)) {
+                    handle(event);
+                    std::free(event);
+                }
+                if (m_done || m_refused)
+                    break;
+                pollfd display = {xcb_get_file_descriptor(m_connection), POLLIN, 0};
+                (void)poll(&display, 1, 10);
+                remaining -= 10;
+            }
+            xcb_delete_property(m_connection, m_window, m_atoms.property);
+            xcb_flush(m_connection);
+            return m_done ? m_data : std::string();
+        }
+
+        // report whether the last read was answered with a refusal, which a test asserts positively (§3.5)
+        [[nodiscard]] bool refused() const { return m_refused; }
+
+        std::vector<xcb_atom_t> read_targets() {
+            const std::string raw = read(m_atoms.targets);
+            std::vector<xcb_atom_t> atoms;
+            for (std::size_t index = 0; index + sizeof(xcb_atom_t) <= raw.size(); index += sizeof(xcb_atom_t)) {
+                xcb_atom_t atom = XCB_NONE;
+                std::memcpy(&atom, raw.data() + index, sizeof(atom));
+                atoms.push_back(atom);
+            }
+            return atoms;
+        }
+
+    private:
+        void handle(xcb_generic_event_t* event) {
+            const std::uint8_t type = event->response_type & 0x7Fu;
+            if (type == XCB_SELECTION_NOTIFY) {
+                const auto* notify = reinterpret_cast<xcb_selection_notify_event_t*>(event);
+                if (notify->requestor != m_window || notify->selection != m_atoms.clipboard || notify->target != m_target)
+                    return;
+                // a refusal carries no property, which the read reports (§3.5)
+                if (notify->property == XCB_NONE) {
+                    m_refused = true;
+                    return;
+                }
+                // a property other than the requested one belongs to another request (§3.5)
+                if (notify->property != m_atoms.property)
+                    return;
+                read_initial();
+                return;
+            }
+            if (type == XCB_PROPERTY_NOTIFY) {
+                const auto* notify = reinterpret_cast<xcb_property_notify_event_t*>(event);
+                if (notify->window != m_window || notify->atom != m_atoms.property || notify->state != XCB_PROPERTY_NEW_VALUE || !m_incr)
+                    return;
+                read_chunk();
+            }
+        }
+
+        void read_initial() {
+            const xcb_get_property_cookie_t type_cookie = xcb_get_property(m_connection, 0, m_window, m_atoms.property, XCB_GET_PROPERTY_TYPE_ANY, 0, 0);
+            xcb_get_property_reply_t* type_reply = xcb_get_property_reply(m_connection, type_cookie, nullptr);
+            if (type_reply == nullptr) {
+                m_refused = true;
+                return;
+            }
+            const xcb_atom_t type = type_reply->type;
+            const std::uint32_t bytes = type_reply->bytes_after;
+            std::free(type_reply);
+            if (type == m_atoms.incr) {
+                m_incr = true;
+                xcb_delete_property(m_connection, m_window, m_atoms.property);
+                xcb_flush(m_connection);
+                return;
+            }
+            read_value(type, bytes);
+            m_done = true;
+        }
+
+        void read_chunk() {
+            const xcb_get_property_cookie_t type_cookie = xcb_get_property(m_connection, 0, m_window, m_atoms.property, XCB_GET_PROPERTY_TYPE_ANY, 0, 0);
+            xcb_get_property_reply_t* type_reply = xcb_get_property_reply(m_connection, type_cookie, nullptr);
+            if (type_reply == nullptr) {
+                m_refused = true;
+                return;
+            }
+            const xcb_atom_t type = type_reply->type;
+            const std::uint32_t bytes = type_reply->bytes_after;
+            std::free(type_reply);
+            if (bytes == 0) {
+                xcb_delete_property(m_connection, m_window, m_atoms.property);
+                xcb_flush(m_connection);
+                m_done = true;
+                return;
+            }
+            read_value(type, bytes);
+            xcb_delete_property(m_connection, m_window, m_atoms.property);
+            xcb_flush(m_connection);
+        }
+
+        void read_value(xcb_atom_t type, std::uint32_t bytes) {
+            const std::uint32_t units = (bytes + 3) / 4 + 1;
+            const xcb_get_property_cookie_t cookie = xcb_get_property(m_connection, 0, m_window, m_atoms.property, type, 0, units);
+            xcb_get_property_reply_t* reply = xcb_get_property_reply(m_connection, cookie, nullptr);
+            if (reply == nullptr) {
+                m_refused = true;
+                return;
+            }
+            const int length = xcb_get_property_value_length(reply);
+            const void* value = xcb_get_property_value(reply);
+            if (length > 0 && value != nullptr)
+                m_data.append(static_cast<const char*>(value), static_cast<std::size_t>(length));
+            std::free(reply);
+        }
+
+        xcb_atom_t m_target = XCB_NONE;
+
+        std::string m_data;
+
+        bool m_done = false;
+
+        bool m_refused = false;
+
+        bool m_incr = false;
     };
 } // namespace
 
@@ -1874,5 +2305,591 @@ TEST(X11Platform, AProgrammaticResizeUpdatesTheFixedExtentHints) {
     std::free(hints_atom);
     std::free(type_atom);
     std::free(type);
+    window->close();
+}
+
+TEST(X11Clipboard, InstallsTheClipboard) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // act the platform auto install builds the selection surface (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    // assert the clipboard is reachable and starts empty (§3.5)
+    ASSERT_NE(clipboard, nullptr);
+    EXPECT_TRUE(clipboard->ready());
+    clipboard->set_text("");
+    EXPECT_FALSE(clipboard->has_text());
+    EXPECT_TRUE(clipboard->text().empty());
+}
+
+TEST(X11Clipboard, IgnoresEventsAddressedElsewhere) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange the process clipboard, which owns the hidden selection window (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    // act a null event names no selection fact
+    EXPECT_FALSE(x11::dispatch_clipboard_event(nullptr));
+    // act a selection request for another owner is not ours to serve
+    xcb_selection_request_event_t request{};
+    request.response_type = XCB_SELECTION_REQUEST;
+    request.owner = XCB_NONE;
+    EXPECT_FALSE(x11::dispatch_clipboard_event(reinterpret_cast<xcb_generic_event_t*>(&request)));
+    // act a selection clear for another owner is not ours to record
+    xcb_selection_clear_event_t clear{};
+    clear.response_type = XCB_SELECTION_CLEAR;
+    clear.owner = XCB_NONE;
+    EXPECT_FALSE(x11::dispatch_clipboard_event(reinterpret_cast<xcb_generic_event_t*>(&clear)));
+    // act a selection notify for another requestor is not ours to read
+    xcb_selection_notify_event_t notify{};
+    notify.response_type = XCB_SELECTION_NOTIFY;
+    notify.requestor = XCB_NONE;
+    EXPECT_FALSE(x11::dispatch_clipboard_event(reinterpret_cast<xcb_generic_event_t*>(&notify)));
+    // act a property event for another window is not ours to record
+    xcb_property_notify_event_t property{};
+    property.response_type = XCB_PROPERTY_NOTIFY;
+    property.window = XCB_NONE;
+    EXPECT_FALSE(x11::dispatch_clipboard_event(reinterpret_cast<xcb_generic_event_t*>(&property)));
+}
+
+TEST(X11Clipboard, ServesOnlyItsOwnSelection) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange an own copy, whose hidden window owns CLIPBOARD (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("owned");
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionRequestor requestor;
+    ASSERT_TRUE(requestor.ready());
+    const xcb_get_selection_owner_cookie_t owner_cookie = xcb_get_selection_owner(connection->connection(), requestor.atoms().clipboard);
+    xcb_get_selection_owner_reply_t* owner_reply = xcb_get_selection_owner_reply(connection->connection(), owner_cookie, nullptr);
+    ASSERT_NE(owner_reply, nullptr);
+    const xcb_window_t hidden = owner_reply->owner;
+    ASSERT_NE(hidden, XCB_NONE);
+    std::free(owner_reply);
+    // act a selection notify outside a transfer is not ours to read
+    xcb_selection_notify_event_t notify{};
+    notify.response_type = XCB_SELECTION_NOTIFY;
+    notify.requestor = hidden;
+    notify.selection = requestor.atoms().clipboard;
+    notify.target = requestor.atoms().utf8;
+    notify.property = XCB_NONE;
+    EXPECT_TRUE(x11::dispatch_clipboard_event(reinterpret_cast<xcb_generic_event_t*>(&notify)));
+    // act a request for another selection is not ours to serve
+    xcb_selection_request_event_t request{};
+    request.response_type = XCB_SELECTION_REQUEST;
+    request.owner = hidden;
+    request.requestor = requestor.window();
+    request.selection = XCB_ATOM_PRIMARY;
+    request.target = requestor.atoms().utf8;
+    request.property = requestor.atoms().property;
+    EXPECT_TRUE(x11::dispatch_clipboard_event(reinterpret_cast<xcb_generic_event_t*>(&request)));
+    clipboard->set_text("");
+}
+
+TEST(X11Clipboard, OwnCopyRoundTrips) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange the process clipboard, which the platform auto install built (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    // act the clipboard copies its own text, which a paste must read back
+    clipboard->set_text("own \xC3\xA9\nsecond line");
+    // assert the own record answers without a requestor round trip (§3.5)
+    EXPECT_TRUE(clipboard->has_text());
+    EXPECT_EQ(clipboard->text(), "own \xC3\xA9\nsecond line");
+    // act the clipboard copies nothing, which releases the selection
+    clipboard->set_text("");
+    // assert the released selection reports no text (§3.5)
+    EXPECT_FALSE(clipboard->has_text());
+    EXPECT_TRUE(clipboard->text().empty());
+}
+
+TEST(X11Clipboard, AnEmptyCopyClearsAForeignSelection) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange a foreign owner, which the process clipboard reads (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    TestSelectionOwner owner("foreign", {"UTF8_STRING"});
+    ASSERT_TRUE(owner.ready());
+    ASSERT_TRUE(clipboard->has_text());
+    ASSERT_EQ(clipboard->text(), "foreign");
+    // act an empty copy disowns the selection, which no owner survives (§3.5)
+    clipboard->set_text("");
+    // assert the disowned selection carries nothing, which a paste reports (§3.5)
+    EXPECT_FALSE(clipboard->has_text());
+    EXPECT_TRUE(clipboard->text().empty());
+}
+
+TEST(X11Clipboard, AStaleReleaseDoesNotEraseALaterCopy) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange a copy, its release and a later copy, which leaves the release's clear queued (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("first");
+    clipboard->set_text("");
+    clipboard->set_text("second");
+    // arrange the app connection is pumped, which dispatches the queued clear (§3.5)
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    for (int attempt = 0; attempt < 10; attempt++) {
+        while (xcb_generic_event_t* event = xcb_poll_for_event(connection->connection())) {
+            x11::dispatch_x11_event(event);
+            std::free(event);
+        }
+        xcb_flush(connection->connection());
+        pollfd display = {connection->fd(), POLLIN, 0};
+        (void)poll(&display, 1, 10);
+    }
+    // assert the later copy survives, which the server's owner protects (§3.5)
+    EXPECT_TRUE(clipboard->has_text());
+    EXPECT_EQ(clipboard->text(), "second");
+    clipboard->set_text("");
+}
+
+TEST(X11Clipboard, ReadsAForeignUtf8Selection) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange the process clipboard and a second connection that owns CLIPBOARD (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    const std::string expected = "Albor \xC3\xA9\nsecond line";
+    TestSelectionOwner owner(expected, {"UTF8_STRING"});
+    ASSERT_TRUE(owner.ready());
+    // assert the text survives exactly, which utf8 preserves (§3.5)
+    EXPECT_TRUE(clipboard->has_text());
+    EXPECT_EQ(clipboard->text(), expected);
+}
+
+TEST(X11Clipboard, ReadsAForeignLatin1Selection) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange the process clipboard and a latin1 owner, which offers only STRING (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    TestSelectionOwner owner("caf\xE9", {"STRING"});
+    ASSERT_TRUE(owner.ready());
+    // assert the latin1 byte became its utf8 character, which no mojibake follows (§3.5)
+    EXPECT_TRUE(clipboard->has_text());
+    EXPECT_EQ(clipboard->text(), "caf\xC3\xA9");
+}
+
+TEST(X11Clipboard, ReadsAForeignLegacyTextSelection) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange the process clipboard and an owner that offers only the legacy TEXT target (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    TestSelectionOwner owner("caf\xE9", {"TEXT"});
+    ASSERT_TRUE(owner.ready());
+    // assert the last fallback reached TEXT, which no mojibake follows (§3.5)
+    EXPECT_TRUE(clipboard->has_text());
+    EXPECT_EQ(clipboard->text(), "caf\xC3\xA9");
+}
+
+TEST(X11Clipboard, ReadsAForeignIncrementalSelection) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange a payload above the slice budget, which the transfer deadline must outlast (§3.5)
+    std::string large(2 * 1024 * 1024, 'a');
+    large += "\xC3\xA9";
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    TestSelectionOwner owner(large, {"UTF8_STRING"});
+    ASSERT_TRUE(owner.ready());
+    // assert every chunk arrived in order, which no truncation survives (§3.5)
+    EXPECT_TRUE(clipboard->has_text());
+    EXPECT_EQ(clipboard->text(), large);
+}
+
+TEST(X11Clipboard, RefusesASelectionWithNoText) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange an owner that advertises only a non-text flavour (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    TestSelectionOwner owner("opaque", {"image/png"});
+    ASSERT_TRUE(owner.ready());
+    // assert the target probe reports none, which a paste reads as nothing (§3.5)
+    EXPECT_FALSE(clipboard->has_text());
+    EXPECT_TRUE(clipboard->text().empty());
+}
+
+TEST(X11Clipboard, ARequestorRefusalReturnsNothing) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange an owner that lists text but refuses every data request (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    TestSelectionOwner owner("refused", {"UTF8_STRING"}, true);
+    ASSERT_TRUE(owner.ready());
+    // assert the refusal leaves no text, which the empty answer reports (§3.5)
+    EXPECT_TRUE(clipboard->has_text());
+    EXPECT_TRUE(clipboard->text().empty());
+}
+
+TEST(X11Clipboard, OwnershipLossClearsTheText) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange an own copy, which a second owner replaces (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("own text");
+    ASSERT_TRUE(clipboard->has_text());
+    ASSERT_EQ(clipboard->text(), "own text");
+    // arrange the second owner takes the selection, which sends the clear to ours (§3.5)
+    TestSelectionOwner owner("foreign", {"UTF8_STRING"});
+    ASSERT_TRUE(owner.ready());
+    // arrange the app connection is pumped until the clear is dispatched (§3.5)
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    for (int attempt = 0; attempt < 100; attempt++) {
+        while (xcb_generic_event_t* event = xcb_poll_for_event(connection->connection())) {
+            x11::dispatch_x11_event(event);
+            std::free(event);
+        }
+        xcb_flush(connection->connection());
+        pollfd display = {connection->fd(), POLLIN, 0};
+        (void)poll(&display, 1, 10);
+    }
+    // assert the own text did not survive the loss, which the foreign selection replaces (§3.5)
+    EXPECT_TRUE(clipboard->has_text());
+    EXPECT_EQ(clipboard->text(), "foreign");
+}
+
+TEST(X11Clipboard, ServesAForeignRequestor) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange the process owner and a second connection that requests the selection (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    const std::string expected = "served \xC3\xA9\nline";
+    clipboard->set_text(expected);
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionRequestor requestor;
+    ASSERT_TRUE(requestor.ready());
+    // act the requestor asks for the targets, the text and an unsupported target, which the app loop serves
+    std::vector<xcb_atom_t> targets;
+    std::string text;
+    std::string unsupported;
+    bool unsupported_refused = false;
+    std::atomic<bool> finished{false};
+    std::thread reader([&] {
+        targets = requestor.read_targets();
+        text = requestor.read(requestor.atoms().utf8);
+        unsupported = requestor.read(requestor.atoms().incr);
+        unsupported_refused = requestor.refused();
+        finished = true;
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!finished.load() && std::chrono::steady_clock::now() < deadline) {
+        while (xcb_generic_event_t* event = xcb_poll_for_event(connection->connection())) {
+            x11::dispatch_x11_event(event);
+            std::free(event);
+        }
+        xcb_flush(connection->connection());
+        pollfd display = {connection->fd(), POLLIN, 0};
+        (void)poll(&display, 1, 10);
+    }
+    reader.join();
+    // assert the target list named every text target and the text arrived exactly (§3.5)
+    ASSERT_TRUE(finished.load());
+    EXPECT_NE(std::find(targets.begin(), targets.end(), requestor.atoms().utf8), targets.end());
+    EXPECT_NE(std::find(targets.begin(), targets.end(), requestor.atoms().string), targets.end());
+    EXPECT_NE(std::find(targets.begin(), targets.end(), requestor.atoms().text), targets.end());
+    EXPECT_EQ(text, expected);
+    // assert the unsupported target was refused, which the requestor reads as no text (§3.5)
+    EXPECT_TRUE(unsupported.empty());
+    EXPECT_TRUE(unsupported_refused);
+    clipboard->set_text("");
+}
+
+TEST(X11Clipboard, ServesTheLatin1Targets) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange an own copy whose accent only UTF-8 represents exactly (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("caf\xC3\xA9");
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionRequestor requestor;
+    ASSERT_TRUE(requestor.ready());
+    // act the requestor asks for STRING and TEXT, which the owner converts to latin1
+    std::string latin1;
+    std::string legacy;
+    std::atomic<bool> finished{false};
+    std::thread reader([&] {
+        latin1 = requestor.read(requestor.atoms().string);
+        legacy = requestor.read(requestor.atoms().text);
+        finished = true;
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!finished.load() && std::chrono::steady_clock::now() < deadline) {
+        while (xcb_generic_event_t* event = xcb_poll_for_event(connection->connection())) {
+            x11::dispatch_x11_event(event);
+            std::free(event);
+        }
+        xcb_flush(connection->connection());
+        pollfd display = {connection->fd(), POLLIN, 0};
+        (void)poll(&display, 1, 10);
+    }
+    reader.join();
+    // assert both targets carried the single latin1 byte, which the fallback reads (§3.5)
+    ASSERT_TRUE(finished.load());
+    EXPECT_EQ(latin1, "caf\xE9");
+    EXPECT_EQ(legacy, "caf\xE9");
+    clipboard->set_text("");
+}
+
+TEST(X11Clipboard, ServesTheLatin1ReplacementBranches) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange a copy with multibyte, invalid, broken and truncated sequences (§3.5)
+    const std::string source = "caf\xC3\xA9 \xE2\x82\xAC \xF0\x9F\x98\x80 \xFF \xC3\x28 \xC3";
+    const std::string expected = "caf\xE9 ? ? ? ? ?";
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text(source);
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionRequestor requestor;
+    ASSERT_TRUE(requestor.ready());
+    // act the requestor reads the latin1 target, which replaces every unrepresentable character
+    std::string latin1;
+    std::atomic<bool> finished{false};
+    std::thread reader([&] {
+        latin1 = requestor.read(requestor.atoms().string);
+        finished = true;
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!finished.load() && std::chrono::steady_clock::now() < deadline) {
+        while (xcb_generic_event_t* event = xcb_poll_for_event(connection->connection())) {
+            x11::dispatch_x11_event(event);
+            std::free(event);
+        }
+        xcb_flush(connection->connection());
+        pollfd display = {connection->fd(), POLLIN, 0};
+        (void)poll(&display, 1, 10);
+    }
+    reader.join();
+    // assert every unrepresentable character became a question mark (§3.5)
+    ASSERT_TRUE(finished.load());
+    EXPECT_EQ(latin1, expected);
+    clipboard->set_text("");
+}
+
+TEST(X11Clipboard, ServesAnIncrementalSelection) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange a large own copy, which the requestor reads through the incr handshake (§3.5)
+    std::string large(256 * 1024, 'a');
+    large += "\xC3\xA9";
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text(large);
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionRequestor requestor;
+    ASSERT_TRUE(requestor.ready());
+    // act the requestor reads the text, which the app loop serves in chunks
+    std::string text;
+    std::atomic<bool> finished{false};
+    std::thread reader([&] {
+        text = requestor.read(requestor.atoms().utf8);
+        finished = true;
+    });
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (!finished.load() && std::chrono::steady_clock::now() < deadline) {
+        // a property of another window is ignored while a reply is in flight (§3.5)
+        xcb_property_notify_event_t foreign{};
+        foreign.response_type = XCB_PROPERTY_NOTIFY;
+        foreign.window = XCB_NONE;
+        (void)x11::dispatch_clipboard_event(reinterpret_cast<xcb_generic_event_t*>(&foreign));
+        while (xcb_generic_event_t* event = xcb_poll_for_event(connection->connection())) {
+            x11::dispatch_x11_event(event);
+            std::free(event);
+        }
+        xcb_flush(connection->connection());
+        pollfd display = {connection->fd(), POLLIN, 0};
+        (void)poll(&display, 1, 10);
+    }
+    reader.join();
+    // assert every chunk arrived, which no truncation survives (§3.5)
+    ASSERT_TRUE(finished.load());
+    EXPECT_EQ(text, large);
+    clipboard->set_text("");
+}
+
+TEST(X11Clipboard, ADestroyedClipboardReleasesTheSelection) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange the shared connection outlives the clipboard, so its destructor alone drops the selection (§3.5)
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionRequestor requestor;
+    ASSERT_TRUE(requestor.ready());
+    // arrange a copied text, whose owner the process clipboard holds (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("owned");
+    ASSERT_TRUE(clipboard->has_text());
+    // act the installed factory is reinstalled, which drops the held clipboard and runs its destructor
+    set_clipboard_factory(clipboard_factory());
+    // assert the server reports no owner, which the destruction released (§3.5)
+    const xcb_get_selection_owner_cookie_t owner_cookie = xcb_get_selection_owner(connection->connection(), requestor.atoms().clipboard);
+    xcb_get_selection_owner_reply_t* owner_reply = xcb_get_selection_owner_reply(connection->connection(), owner_cookie, nullptr);
+    ASSERT_NE(owner_reply, nullptr);
+    EXPECT_EQ(owner_reply->owner, XCB_NONE);
+    std::free(owner_reply);
+    // assert a requestor is answered with a refusal, which no owner leaves (§3.5)
+    EXPECT_TRUE(requestor.read(requestor.atoms().utf8).empty());
+    EXPECT_TRUE(requestor.refused());
+    // assert the clipboard rebuilt on next use starts empty (§3.5)
+    Clipboard* rebuilt = process_clipboard();
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_FALSE(rebuilt->has_text());
+    EXPECT_TRUE(rebuilt->text().empty());
+}
+
+TEST(X11Clipboard, ADestroyedClipboardKeepsAForeignSelection) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange the shared connection, which outlives the clipboard it created (§3.5)
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("owned");
+    // arrange a foreign owner that takes the selection while ours still records it (§3.5)
+    TestSelectionOwner owner("foreign", {"UTF8_STRING"});
+    ASSERT_TRUE(owner.ready());
+    // arrange the server processed the foreign transfer, which the owner query waits for (§3.5)
+    xcb_window_t observed = XCB_NONE;
+    for (int attempt = 0; attempt < 100 && observed != owner.window(); attempt++) {
+        const xcb_get_selection_owner_cookie_t cookie = xcb_get_selection_owner(connection->connection(), owner.atoms().clipboard);
+        xcb_get_selection_owner_reply_t* reply = xcb_get_selection_owner_reply(connection->connection(), cookie, nullptr);
+        if (reply != nullptr) {
+            observed = reply->owner;
+            std::free(reply);
+        }
+    }
+    ASSERT_EQ(observed, owner.window());
+    // act the clipboard is destroyed, which must not revoke the foreign owner
+    set_clipboard_factory(clipboard_factory());
+    // assert the foreign owner still holds the selection (§3.5)
+    const xcb_get_selection_owner_cookie_t owner_cookie = xcb_get_selection_owner(connection->connection(), owner.atoms().clipboard);
+    xcb_get_selection_owner_reply_t* owner_reply = xcb_get_selection_owner_reply(connection->connection(), owner_cookie, nullptr);
+    ASSERT_NE(owner_reply, nullptr);
+    EXPECT_EQ(owner_reply->owner, owner.window());
+    std::free(owner_reply);
+    // assert the foreign text remains readable, which no destroy revoked (§3.5)
+    TestSelectionRequestor requestor;
+    ASSERT_TRUE(requestor.ready());
+    EXPECT_EQ(requestor.read(requestor.atoms().utf8), "foreign");
+    // assert the clipboard rebuilds on the held connection, which the next test reuses (§3.5)
+    ASSERT_NE(process_clipboard(), nullptr);
+}
+
+TEST(X11Clipboard, APasteKeepsWindowEvents) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange an application window, whose listener records the events the loop dispatches (§5.3)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    WindowOptions options;
+    options.title = "albor-x11-clipboard-events";
+    options.size = Size{160.0f, 96.0f};
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    ASSERT_NE(window, nullptr);
+    X11TestListener listener;
+    window->set_listener(&listener);
+    window->show();
+    const xcb_window_t app_window = static_cast<xcb_window_t>(reinterpret_cast<std::uintptr_t>(window->native_window_handle().object()));
+    ASSERT_NE(app_window, 0u);
+    // arrange an owner that queues a motion event before the selection notify (§3.5)
+    TestSelectionOwner owner("evented", {"UTF8_STRING"}, false, app_window);
+    ASSERT_TRUE(owner.ready());
+    // act the paste waits, which stashes the motion event for the loop
+    ASSERT_TRUE(clipboard->has_text());
+    const std::string text = clipboard->text();
+    // act the stashed event is drained, which the normal dispatcher routes
+    x11::drain_clipboard_pending_events();
+    // assert the text arrived and the window event was not dropped (§3.5)
+    EXPECT_EQ(text, "evented");
+    bool moved = false;
+    for (const Event& event : listener.events) {
+        if (event.kind == EventKind::PointerMove)
+            moved = true;
+    }
+    EXPECT_TRUE(moved);
+    window->close();
+    clipboard->set_text("");
+}
+
+TEST(X11Clipboard, ADestroyedClipboardFreesStashedWindowEvents) {
+    // arrange only an x11 display, which a wayland session does not reach (§5.3)
+    if (!albor::core::get_environment_variable("DISPLAY").has_value() || albor::core::get_environment_variable("WAYLAND_DISPLAY").has_value())
+        GTEST_SKIP() << "no x11 display on this host";
+    // arrange the shared connection, which outlives the clipboard it created (§3.5)
+    const std::shared_ptr<x11::X11Connection> connection = x11::X11Connection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    clipboard->set_text("");
+    WindowOptions options;
+    options.title = "albor-x11-clipboard-stash";
+    options.size = Size{160.0f, 96.0f};
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    ASSERT_NE(window, nullptr);
+    X11TestListener listener;
+    window->set_listener(&listener);
+    window->show();
+    const xcb_window_t app_window = static_cast<xcb_window_t>(reinterpret_cast<std::uintptr_t>(window->native_window_handle().object()));
+    ASSERT_NE(app_window, 0u);
+    // arrange an owner that queues a motion event before the selection notify (§3.5)
+    TestSelectionOwner owner("evented", {"UTF8_STRING"}, false, app_window);
+    ASSERT_TRUE(owner.ready());
+    // act the paste stashes the motion event and the clipboard is destroyed before the loop drains it
+    ASSERT_TRUE(clipboard->has_text());
+    EXPECT_EQ(clipboard->text(), "evented");
+    set_clipboard_factory(clipboard_factory());
+    // assert the rebuilt clipboard is usable, which the freed stash does not disturb (§3.5)
+    Clipboard* rebuilt = process_clipboard();
+    ASSERT_NE(rebuilt, nullptr);
+    EXPECT_TRUE(rebuilt->ready());
     window->close();
 }

@@ -157,7 +157,8 @@ jobs:
             exit 1
           fi
           export WAYLAND_DISPLAY=wayland-0
-          ./albor-linux-tests --gtest_filter='-X11Platform.*:WaylandClipboard.*'
+          # the shared contract needs a seat, which this headless weston does not provide, so it runs in the xvfb step
+          ./albor-linux-tests --gtest_filter='-X11Platform.*:WaylandClipboard.*:PlatformClipboardContract.*'
 
       - name: linux wayland tests at scale 2
         if: matrix.enable
@@ -181,7 +182,8 @@ jobs:
           fi
           export WAYLAND_DISPLAY=wayland-scale
           export ALBOR_EXPECT_SCALE=2
-          ./albor-linux-tests --gtest_filter='-X11Platform.*:WaylandClipboard.*'
+          # the shared contract needs a seat, which this headless weston does not provide, so it runs in the xvfb step
+          ./albor-linux-tests --gtest_filter='-X11Platform.*:WaylandClipboard.*:PlatformClipboardContract.*'
 
       # the headless weston the suite runs on does not advertise xdg-toplevel-icon-v1, so the icon client path would stay
       # uncovered (BDG-12); labwc does advertise it and runs headless without a session bus, so the icon tests prove the
@@ -218,13 +220,14 @@ jobs:
               ./albor-linux-tests --gtest_filter="WaylandPlatform.*Icon*"
             '
 
-      - name: linux x11 and wayland clipboard tests
+      - name: linux clipboard contract, x11 and wayland tests
         if: matrix.enable
         working-directory: .build-${{ matrix.preset }}/tests
         run: |
           export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-x11"
           mkdir -p "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
+          # the x11 half runs on a bare xvfb, where the test process owns a real CLIPBOARD selection under the shared contract (§3.5)
           Xvfb :99 -screen 0 1280x1024x24 > "$RUNNER_TEMP/xvfb.log" 2>&1 &
           xvfb_pid=$!
           weston_pid=""
@@ -238,7 +241,16 @@ jobs:
           export DISPLAY=:99
           unset WAYLAND_DISPLAY
           unset XDG_SESSION_TYPE
-          ./albor-linux-tests --gtest_filter='X11Platform.*:AlborVulkanWindowChecks.*'
+          if ! ./albor-linux-tests --gtest_list_tests --gtest_filter='X11Clipboard.*' | grep -q '^  '; then
+            echo "no X11Clipboard tests were built" >&2
+            exit 1
+          fi
+          if ! ./albor-linux-tests --gtest_list_tests --gtest_filter='PlatformClipboardContract.*' | grep -q '^  '; then
+            echo "no PlatformClipboardContract tests were built" >&2
+            exit 1
+          fi
+          ./albor-linux-tests --gtest_filter='X11Platform.*:X11Clipboard.*:AlborVulkanWindowChecks.*:PlatformClipboardContract.*'
+          # the wayland half runs on weston's x11 backend over the same xvfb, which gives weston the seat a clipboard needs
           weston --backend=x11-backend.so --socket=wayland-clipboard --idle-time=0 --no-config > "$RUNNER_TEMP/weston-clipboard.log" 2>&1 &
           weston_pid=$!
           for attempt in $(seq 1 50); do
@@ -256,7 +268,7 @@ jobs:
             echo "no WaylandClipboard tests were built" >&2
             exit 1
           fi
-          ./albor-linux-tests --gtest_filter='WaylandClipboard.*'
+          ./albor-linux-tests --gtest_filter='WaylandClipboard.*:PlatformClipboardContract.*'
 
       - name: linux example smoke on wayland
         if: matrix.enable
@@ -488,7 +500,8 @@ jobs:
             exit 1
           fi
           export WAYLAND_DISPLAY=wayland-0
-          ./albor-linux-tests --gtest_filter='-WaylandClipboard.*'
+          # the shared contract needs a seat, which this headless weston does not provide, so it runs in the xvfb step
+          ./albor-linux-tests --gtest_filter='-WaylandClipboard.*:PlatformClipboardContract.*'
 
       - name: linux wayland tests at scale 2
         working-directory: .build-release/tests
@@ -511,7 +524,8 @@ jobs:
           fi
           export WAYLAND_DISPLAY=wayland-scale
           export ALBOR_EXPECT_SCALE=2
-          ./albor-linux-tests --gtest_filter='-WaylandClipboard.*'
+          # the shared contract needs a seat, which this headless weston does not provide, so it runs in the xvfb step
+          ./albor-linux-tests --gtest_filter='-WaylandClipboard.*:PlatformClipboardContract.*'
 
       - name: symbol floor
         run: bash build/check-linux-floor.sh .build-release

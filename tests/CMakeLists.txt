@@ -154,6 +154,11 @@ if(APPLE)
     target_sources(albor-tests PRIVATE "./conditional/clipboard.test.macos.mm")
     set_source_files_properties("./conditional/clipboard.test.macos.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 
+    # the shared contract suite proves the same observable contract against the native surface, which the platform
+    # suite's mechanics alone do not assert (§3.5, BDG-10). it installs the clipboard factory itself, so no whole
+    # archive marker collides with the plain platform link the suites above use
+    target_sources(albor-tests PRIVATE "./conditional/clipboard_contract.test.cpp")
+
     # the icon suite drives the appkit window factory, because the application image is the only native icon surface (§5.1, AD-16)
     target_sources(albor-tests PRIVATE "./conditional/platform_window_icon.test.macos.mm")
     set_source_files_properties("./conditional/platform_window_icon.test.macos.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -185,6 +190,14 @@ endif()
 if(WIN32)
     target_sources(albor-tests PRIVATE "./conditional/platform_window_popup.test.win32.c++")
     target_link_libraries(albor-tests PRIVATE albor-platform-windows)
+    # the clipboard suite drives the native win32 clipboard behind the installed factory, because the contract is
+    # only proven against the real surface (§3.5, BDG-10). the adapter is already linked by the popup suite above,
+    # and the suite installs the clipboard factory itself, so no whole archive marker collides
+    target_sources(albor-tests PRIVATE "./conditional/clipboard.test.win32.c++")
+    # the shared contract suite proves the same observable contract against the native surface, which the platform
+    # suite's mechanics alone do not assert (§3.5, BDG-10). it installs the clipboard factory itself, so no whole
+    # archive marker collides with the plain platform link the suites above use
+    target_sources(albor-tests PRIVATE "./conditional/clipboard_contract.test.cpp")
     # the dialog suite asserts the native style a fixed frame omits, which the win32 half of §5.1 needs (§5.1, AD-16)
     target_sources(albor-tests PRIVATE "./conditional/platform_window_dialog.test.win32.c++")
     # the icon suite drives the per window WM_SETICON images and the process identity, which a double cannot prove (§5.1, §5.3)
@@ -197,7 +210,7 @@ if(WIN32)
     # drives the provider directly and through a ui automation client, and asserts the WM_GETOBJECT hook answers
     target_sources(albor-tests PRIVATE "./conditional/accessibility_role.test.win32.c++")
     target_link_libraries(albor-tests PRIVATE uiautomationcore oleaut32)
-    # the platform services suite drives the clipboard, the input method, dpi and the frame pacing thread directly (§5.3, §8.3)
+    # the platform services suite drives the input method, dpi and the frame pacing thread directly (§5.3, §8.3)
     target_sources(albor-tests PRIVATE "./conditional/platform_services.test.win32.c++")
     # the platform font suite drives the vendored engine's directwrite halves, which are native win32 surfaces (§9.1, AD-28)
     target_sources(albor-tests PRIVATE "./conditional/text_platform_font.test.win32.c++")
@@ -407,6 +420,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (ALBOR_WAYLAND_FOUND OR ALBOR_X11_FOUN
     set(ALBOR_LINUX_TEST_SOURCES)
     set(ALBOR_LINUX_TEST_LINKS)
     set(ALBOR_LINUX_TEST_DEFINITIONS)
+    # the shared clipboard contract suite is one source, which runs against whichever adapter the session installs (§3.5, BDG-10)
+    list(APPEND ALBOR_LINUX_TEST_SOURCES "./conditional/clipboard_contract.test.cpp")
     # the wayland suites drive the xdg adapter and its portals, which exist only where wayland was configured
     if(ALBOR_WAYLAND_FOUND)
         list(APPEND ALBOR_LINUX_TEST_SOURCES "./conditional/wayland_platform.test.linux.c++" "./conditional/wayland_clipboard.test.linux.c++" "./conditional/portal.test.linux.c++")

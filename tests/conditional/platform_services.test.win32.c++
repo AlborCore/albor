@@ -1,4 +1,4 @@
-// the win32 platform services: clipboard, input method, dpi and the frame tick loop (§5.3, §8.3, AD-16)
+// the win32 platform services: input method, dpi and the frame tick loop (§5.3, §8.3, AD-16)
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -12,8 +12,6 @@
 
 #include <gtest/gtest.h>
 
-#include "albor/core/clipboard.h"
-#include "albor/platform/windows/clipboard.h"
 #include "albor/platform/windows/event_loop.h"
 #include "albor/platform/windows/platform_window.h"
 #include "albor/window/window_options.h"
@@ -81,48 +79,7 @@ namespace
         // how many appearance changes the window raised, which a theme flip drives (§8.4)
         int appearance_changed = 0;
     };
-
-    // the installed clipboard factory is reset with the test, because the portable suites expect no platform (§3.5)
-    class ClipboardInstall
-    {
-    public:
-        ClipboardInstall() {
-            // the win32 surface is installed over the portable factory, which is the platform selection (§3.5, AD-16)
-            windows::install_windows_clipboard();
-        }
-
-        ~ClipboardInstall() {
-            // the factory is cleared with the test, because the next suite installs its own double (§3.5)
-            set_clipboard_factory(nullptr);
-        }
-    };
 } // namespace
-
-TEST(Win32PlatformServices, TheClipboardRoundTripsUnicodeText) {
-    // arrange the installed win32 clipboard, which is the surface a field copies through (§3.5)
-    ClipboardInstall install;
-    const std::unique_ptr<Clipboard> clipboard = create_clipboard();
-    ASSERT_NE(clipboard, nullptr);
-    ASSERT_TRUE(clipboard->ready());
-    // act a multi byte copy, which the clipboard stores as utf16 rather than bytes (§3.5)
-    clipboard->set_text("Albor \xC3\xA9");
-    // assert the text survives the conversion in both directions, which a paste reads back (§3.5)
-    EXPECT_EQ(clipboard->text(), "Albor \xC3\xA9");
-    EXPECT_TRUE(clipboard->has_text());
-}
-
-TEST(Win32PlatformServices, AnEmptyCopyClearsTheClipboard) {
-    // arrange a clipboard that carries text from an earlier copy (§3.5)
-    ClipboardInstall install;
-    const std::unique_ptr<Clipboard> clipboard = create_clipboard();
-    ASSERT_NE(clipboard, nullptr);
-    clipboard->set_text("before");
-    // act
-    clipboard->set_text("");
-    // assert the copy replaced the old text with nothing, which a paste reads as no text (§3.5)
-    EXPECT_TRUE(clipboard->text().empty());
-    EXPECT_FALSE(clipboard->has_text());
-}
 
 TEST(Win32PlatformServices, AnInputMethodLifecycleRaisesTheComposingEvents) {
     // arrange a native window with a listener, which the input method messages are delivered into (§8.3)
