@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "albor/core/clipboard.h"
 #include "albor/layout/padding_layout.h"
 #include "albor/render/renderer_backend.h"
 #include "albor/text/text_engine.h"
@@ -79,6 +80,8 @@ namespace albor
         // without a native loop there is nothing to run, so the exit code is reported immediately (§4.1)
         if (!m_event_loop)
             return m_exit_code;
+        // the process clipboard exists before the first user event, which a paste relies on (§3.5)
+        (void)process_clipboard();
         // the pacing source drives frame ticks, which is how the loop reaches a steady sixty hertz (§4.3, AD-16)
         m_event_loop->start_frame_pacing();
         // the native loop blocks the calling thread until quit is called (§4.1)
@@ -148,6 +151,8 @@ namespace albor
     }
 
     WindowHandle Application::create_window(const WindowOptions& options) {
+        // the process clipboard exists before the window can take focus, which a pre-startup selection needs (§3.5)
+        (void)process_clipboard();
         // the application defaults are resolved before the platform sees the options (§5.1)
         const WindowOptions resolved = resolve_window_options(options);
         // the registry builds the native window, and the hook binds the listeners before the window is shown (§5.3)
@@ -172,6 +177,8 @@ namespace albor
     }
 
     WindowHandle Application::create_window_impl(const WindowOptions& options, RootBuilder builder, const MainWindowConfig& config, std::function<void()> on_native_closed, bool keep_on_native_close) {
+        // the process clipboard exists before the window can take focus, which a pre-startup selection needs (§3.5)
+        (void)process_clipboard();
         // the application defaults are resolved before the platform sees the options (§5.1)
         const WindowOptions resolved = resolve_window_options(options);
         // the window joins the registry with the listeners every window carries, which keeps its events routed (§5.3)

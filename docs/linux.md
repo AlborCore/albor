@@ -382,11 +382,19 @@ substitute: it lets X11 applications run on a Wayland host, which is the opposit
   logical bounds rather than screen coordinates, because the adapter never learns where its window sits.
   `dbus-1` is a build-time dependency.
 - **X11** is the Tier 2 adapter, built from `albor/platform/linux/x11/`.
-- A headless Weston has no seat, so clipboard readiness, real input devices and a
-  compositor-driven popup dismissal need a desktop session; the suite covers activation's
-  no-op fallback, the popup dismissal rebuild is judged by code plus the framework's
-  hide/show popup test, and an outside press in the owner window is covered by the widget
-  suite through the real input dispatcher.
+- **Clipboard** is the `wl_data_device` text selection. Each offer keeps the MIME types it
+  advertised, a paste requests the flavour the offer named, and the selection is read only while
+  the client holds keyboard focus; an empty copy clears the selection and the own source serves a
+  copy the compositor does not offer back. A copy uses the focus serial the client's own clipboard
+  keyboard earned, so an unfocused programmatic copy is refused rather than installing a source the
+  compositor cannot validate. The suite runs under a seat-bearing Weston, because a seatless
+  compositor carries no clipboard.
+- A headless Weston has no seat, so real input devices and a compositor-driven popup dismissal
+  need a desktop session; the clipboard suite is excluded from the seatless runs and runs in the
+  Xvfb + Weston X11 step, where the seat exists. The suite covers activation's no-op fallback, the
+  popup dismissal rebuild is judged by code plus the framework's hide/show popup test, and an
+  outside press in the owner window is covered by the widget suite through the real input
+  dispatcher.
 
 ## CI
 
@@ -394,6 +402,6 @@ The Linux debug, release and coverage jobs run in `.github/workflows/build-linux
 lavapipe. Only the `linux-floor` job, which runs the floor check on `almalinux:9`, is disabled
 with `if: false`. The jobs
 install the Wayland, Pango, Cairo and D-Bus development packages, run `albor-linux-tests`
-after `albor-tests`, and add a second run under a scale-2 Weston. The AlmaLinux job also
-ends with `build/check-linux-floor.sh`, which rejects a newer `GLIBC`, `GLIBCXX` or
-`CXXABI`.
+after `albor-tests`, add a second run under a scale-2 Weston, and start a nested Weston on
+Xvfb in the X11 job for the seat-bearing clipboard suite. The AlmaLinux job also ends with
+`build/check-linux-floor.sh`, which rejects a newer `GLIBC`, `GLIBCXX` or `CXXABI`.

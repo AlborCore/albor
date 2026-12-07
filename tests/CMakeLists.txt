@@ -403,8 +403,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (ALBOR_WAYLAND_FOUND OR ALBOR_X11_FOUN
     set(ALBOR_LINUX_TEST_DEFINITIONS)
     # the wayland suites drive the xdg adapter and its portals, which exist only where wayland was configured
     if(ALBOR_WAYLAND_FOUND)
-        list(APPEND ALBOR_LINUX_TEST_SOURCES "./conditional/wayland_platform.test.linux.c++" "./conditional/portal.test.linux.c++")
-        list(APPEND ALBOR_LINUX_TEST_LINKS albor-platform-wayland-auto)
+        list(APPEND ALBOR_LINUX_TEST_SOURCES "./conditional/wayland_platform.test.linux.c++" "./conditional/wayland_clipboard.test.linux.c++" "./conditional/portal.test.linux.c++")
+        list(APPEND ALBOR_LINUX_TEST_LINKS albor-platform-wayland-auto albor-widgets)
     endif()
     # the x11 suite drives the tier two adapter, which exists only where xcb and xkbcommon were configured
     if(ALBOR_X11_FOUND)
