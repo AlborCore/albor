@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -235,6 +236,66 @@ TEST(AlborVulkanBackendChecks, ReadsTheSameFinishedFrameTwice) {
     EXPECT_EQ(first, second);
 }
 
+TEST(AlborVulkanBackendChecks, ABoundedReadReturnsTheFinishedFrame) {
+    // arrange an offscreen surface with one finished frame (§6.3)
+    AlborRendererBackend backend;
+    if (!backend.ready())
+        GTEST_SKIP() << "no vulkan device on this host";
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{4.0f, 4.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    backend.execute_frame(*surface, FrameScene(metrics, Color::rgb(0.2f, 0.4f, 0.6f)));
+    // act the bounded read waits with the capture budget (§6.3)
+    const std::vector<std::uint8_t> bounded = surface->read_pixels_for(std::chrono::seconds(5));
+    // assert the bounded read hands back the same finished frame as the unbounded one (§6.3)
+    ASSERT_FALSE(bounded.empty());
+    EXPECT_EQ(bounded, surface->read_pixels());
+    // act a frame begins, which no read may cross (§6.1)
+    surface->begin_frame();
+    const std::vector<std::uint8_t> during = surface->read_pixels_for(std::chrono::seconds(5));
+    surface->end_frame();
+    // assert the in-flight frame is refused and the finished one reads back (§6.1, §6.3)
+    EXPECT_TRUE(during.empty());
+    EXPECT_FALSE(surface->read_pixels_for(std::chrono::seconds(5)).empty());
+}
+
+TEST(AlborVulkanBackendChecks, ABoundedReadAfterAnExpiredBudgetStillReads) {
+    // arrange an offscreen surface with one finished frame (§6.3)
+    AlborRendererBackend backend;
+    if (!backend.ready())
+        GTEST_SKIP() << "no vulkan device on this host";
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{4.0f, 4.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    backend.execute_frame(*surface, FrameScene(metrics, Color::rgb(0.2f, 0.4f, 0.6f)));
+    // act a zero budget expires, which is the device path a capture takes (§6.3)
+    (void)surface->read_pixels_for(std::chrono::milliseconds(0));
+    // assert a later bounded read still hands back the frame, because a timeout does not wedge the device (§6.3)
+    const std::vector<std::uint8_t> after = surface->read_pixels_for(std::chrono::seconds(5));
+    ASSERT_FALSE(after.empty());
+    EXPECT_EQ(after, surface->read_pixels());
+}
+
+TEST(AlborVulkanBackendChecks, ReportsTheFramesThatReachedTheTarget) {
+    // arrange a fresh offscreen surface, which has presented nothing (§6.3)
+    AlborRendererBackend backend;
+    if (!backend.ready())
+        GTEST_SKIP() << "no vulkan device on this host";
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<RenderSurface> surface = backend.create_surface(NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    // assert a capture refuses before the first frame (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 0u);
+    // act one finished frame reaches the target (§6.1)
+    backend.execute_frame(*surface, FrameScene(metrics, Color::rgb(0.0f, 0.0f, 0.0f)));
+    // assert the target now carries a frame a capture may read (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 1u);
+    // act a resize replaces the target, which carries no frame yet (§6.2)
+    backend.resize_surface(*surface, WindowMetrics::from_logical(Size{16.0f, 16.0f}, 1.0f));
+    // assert the count follows the current extent (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 0u);
+}
+
 TEST(AlborVulkanBackendChecks, APartialFramePreservesPixelsOutsideItsDamage) {
     // arrange a full frame that paints the whole target blue (§6.1)
     AlborRendererBackend backend;
@@ -245,6 +306,8 @@ TEST(AlborVulkanBackendChecks, APartialFramePreservesPixelsOutsideItsDamage) {
     ASSERT_NE(surface, nullptr);
     const Rect full_rect = Rect::from_origin_size(Point{0.0f, 0.0f}, metrics.logical_size);
     backend.execute_frame(*surface, FrameScene(metrics, Color::rgb(0.0f, 0.0f, 1.0f)));
+    // assert the full frame is one the surface presented (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 1u);
     // arrange a partial frame that changes only the top left corner (§6.1)
     const Rect damage = Rect::from_origin_size(Point{0.0f, 0.0f}, Size{4.0f, 4.0f});
     FrameScene partial_scene(metrics, Color::rgb(0.0f, 0.0f, 0.0f), damage);
@@ -254,6 +317,8 @@ TEST(AlborVulkanBackendChecks, APartialFramePreservesPixelsOutsideItsDamage) {
     // act
     backend.execute_frame(*surface, partial_scene);
     const std::vector<std::uint8_t> pixels = surface->read_pixels();
+    // assert the partial frame also counts as presented, which all three backends agree on (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 2u);
     // assert the damaged corner is green and the untouched corner remains the previous blue (§6.1)
     ASSERT_EQ(pixels.size(), 8u * 8u * 4u);
     const std::size_t changed = (1u * 8u + 1u) * 4u;

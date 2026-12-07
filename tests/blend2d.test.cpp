@@ -192,6 +192,23 @@ TEST(Blend2DRenderSurfaceChecks, FramesCountOnlyTheBalancedEnds) {
     EXPECT_EQ(surface->frame_count(), 2u);
 }
 
+TEST(Blend2DRenderSurfaceChecks, ReportsTheFramesAtItsExtent) {
+    // arrange a fresh raster, which has presented nothing (§6.3)
+    const std::unique_ptr<Blend2DRenderSurface> surface = Blend2DRenderSurface::create(WindowMetrics::from_logical(Size{SCENE_WIDTH, SCENE_HEIGHT}, 1.0f));
+    ASSERT_NE(surface, nullptr);
+    // assert a capture refuses before the first frame (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 0u);
+    // act one finished frame reaches the raster (§6.1)
+    Blend2DRendererBackend backend;
+    backend.execute_frame(*surface, FrameScene(surface->metrics(), Color::rgb(0.0f, 0.0f, 0.0f)));
+    // assert the count follows the frame the surface finished (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 1u);
+    // act a resize replaces the raster, which carries no frame yet (§6.2)
+    backend.resize_surface(*surface, WindowMetrics::from_logical(Size{SCENE_WIDTH * 2.0f, SCENE_HEIGHT * 2.0f}, 1.0f));
+    // assert the count follows the current extent (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 0u);
+}
+
 TEST(Blend2DRenderSurfaceChecks, TheRasterReportsTheAlphaItsMetricsCarry) {
     // arrange a translucent request and an opaque one, which are the two grants a popup can ask for (§6.2)
     const WindowMetrics translucent = [] {

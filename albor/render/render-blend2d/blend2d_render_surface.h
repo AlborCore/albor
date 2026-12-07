@@ -48,6 +48,9 @@ namespace albor::blend2d
         // read the pixels as packed bytes, which is the screenshot a conformance check compares (§6.3, AD-26)
         [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override;
 
+        // report how many frames reached the raster at its current extent, which a capture reads (§6.3)
+        [[nodiscard]] std::size_t presented_frames() const override;
+
         // copy the finished frame in native premultiplied bgra rows, which a present path hands to its display (§6.3)
         [[nodiscard]] bool copy_native_pixels(void* destination, std::size_t row_bytes) const;
 

@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -203,6 +204,30 @@ TEST(HeadlessPipelineChecks, TheReferenceIsReproducible) {
     backend.execute_frame(*second, *scene);
     // assert the bytes agree exactly, because a reference that varied could not gate a comparison (§6.3, AD-26)
     EXPECT_EQ(first->read_pixels(), second->read_pixels());
+}
+
+TEST(HeadlessPipelineChecks, ReportsTheFramesThatReachedItsTarget) {
+    // arrange a fresh raster, which has presented nothing at its extent (§6.3)
+    auto surface = software::SoftwareRenderSurface::create(WindowMetrics::from_logical(Size{SURFACE_WIDTH, SURFACE_HEIGHT}, 1.0f));
+    ASSERT_NE(surface, nullptr);
+    // assert a capture refuses before the first frame, because there is no frame at its extent (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 0u);
+    // act one finished frame reaches the raster (§6.1)
+    PaintedNode node;
+    SceneBuilder builder;
+    software::SoftwareRendererBackend backend;
+    const std::shared_ptr<const FrameScene> scene = builder.build(node, surface->metrics(), Color::rgb(0.0f, 0.0f, 0.0f));
+    backend.execute_frame(*surface, *scene);
+    // assert the frame is now the one a capture may read (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 1u);
+    // act the default bounded read is what a CPU surface uses, because it waits on no device (§6.3)
+    const Screenshot bounded = capture_surface(*surface, std::chrono::milliseconds(25));
+    // assert the default forwarded to the synchronous read and produced the frame (§6.3)
+    EXPECT_FALSE(bounded.empty());
+    // act a resize replaces the raster, which carries no frame yet (§6.2)
+    backend.resize_surface(*surface, WindowMetrics::from_logical(Size{SURFACE_WIDTH * 2.0f, SURFACE_HEIGHT * 2.0f}, 1.0f));
+    // assert the count follows the current extent, because a stale frame is not a capture (§6.3)
+    EXPECT_EQ(surface->presented_frames(), 0u);
 }
 
 TEST(HeadlessPipelineChecks, AStaleSceneIsDroppedRatherThanDrawn) {

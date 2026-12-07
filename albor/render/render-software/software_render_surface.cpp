@@ -1,6 +1,7 @@
 #include "albor/render/render-software/software_render_surface.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -26,8 +27,8 @@ namespace albor::software
         // the metrics the surface presents at, which the executor checks a scene against (§6.1, D9.1)
         WindowMetrics metrics;
 
-        // the frames finished on this surface, which is what a headless test counts (§4.3)
-        std::size_t frames = 0;
+        // the frames finished at the current extent, which a capture reads across threads (§6.3)
+        std::atomic<std::size_t> frames{0};
 
         // whether a frame is currently begun, which the begin and end must agree on (§6.1)
         bool begun = false;
@@ -102,6 +103,8 @@ namespace albor::software
         m_state->metrics = metrics;
         // the raster is reallocated at the new size, which is what a cpu surface offers (§6.3)
         m_state->allocated = m_state->raster.create(raster_width(metrics), raster_height(metrics), BL_FORMAT_PRGB32) == BL_SUCCESS;
+        // the replaced raster carries no frame yet, so no stale frame is counted at the new extent (§6.3)
+        m_state->frames.store(0, std::memory_order_relaxed);
         // the old draw context points at the replaced raster, so it is dropped until the next begin rebuilds it (§6.3)
         m_state->draw_context.reset();
     }
@@ -140,7 +143,7 @@ namespace albor::software
         m_state->begun = false;
         // blend2d end flushes synchronously, which is the whole of cpu presentation (§6.3)
         m_state->context.end();
-        m_state->frames++;
+        m_state->frames.fetch_add(1, std::memory_order_relaxed);
     }
 
     std::vector<std::uint8_t> SoftwareRenderSurface::read_pixels() const {
@@ -148,7 +151,7 @@ namespace albor::software
         if (!valid())
             return {};
         // a read is of the last finished frame, so an unfinished one refuses; both backends must agree (§6.3, AD-26)
-        if (m_state->frames == 0 || m_state->begun)
+        if (m_state->frames.load(std::memory_order_relaxed) == 0 || m_state->begun)
             return {};
         BLImageData data;
         // a raster blend2d cannot describe is refused, because a half read is not a screenshot (§6.3)
@@ -178,8 +181,13 @@ namespace albor::software
         return pixels;
     }
 
+    std::size_t SoftwareRenderSurface::presented_frames() const {
+        // the count is the frames finished at the current raster extent, which a capture reads (§6.3)
+        return m_state->frames.load(std::memory_order_relaxed);
+    }
+
     std::size_t SoftwareRenderSurface::frame_count() const {
-        // the count is the frames this surface finished, which a headless test asserts on (§4.3)
-        return m_state->frames;
+        // the count is the frames this surface finished at its current extent (§4.3)
+        return m_state->frames.load(std::memory_order_relaxed);
     }
 } // namespace albor::software

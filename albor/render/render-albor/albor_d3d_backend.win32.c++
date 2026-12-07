@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -19,6 +20,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -484,8 +486,13 @@ namespace albor::render
             RenderContext& begin_frame() override;
             void end_frame() override;
             [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override;
+            [[nodiscard]] std::vector<std::uint8_t> read_pixels_for(std::chrono::milliseconds budget) const override;
+            [[nodiscard]] std::size_t presented_frames() const override;
 
         private:
+            // read the finished target, waiting no longer than the budget when one is given (§6.3)
+            [[nodiscard]] std::vector<std::uint8_t> read_pixels_impl(std::optional<std::chrono::milliseconds> budget) const;
+
             // a structured vertex buffer the surface keeps, which a steady frame rewrites (§6.3, AD-06)
             struct RetainedVertices
             {
@@ -545,8 +552,8 @@ namespace albor::render
             // bind a target and cover it with its viewport, clearing it when the pass begins a surface (§6.2)
             void bind_target(const RenderTarget& target, bool clear);
 
-            // copy the finished frame into the swapchain and submit it, which the caller runs under the lock (§6.3)
-            void present(ID3D11Texture2D* back_buffer);
+            // copy the finished frame into the swapchain and submit it, reporting whether the target took it (§6.3)
+            [[nodiscard]] bool present(ID3D11Texture2D* back_buffer);
 
             // report validity to a caller that already holds the present mutex (§6.3)
             [[nodiscard]] bool valid_locked() const;
@@ -641,6 +648,9 @@ namespace albor::render
 
             // how many frames finished on the current target, which a resize resets (§6.3)
             std::size_t m_finished = 0;
+
+            // how many frames the composition target took, which a capture reads (§6.3)
+            std::atomic<std::size_t> m_presented{0};
 
             // the metrics a resize asked for while a frame was in flight, which the end applies (§6.2)
             WindowMetrics m_pending_metrics;
@@ -820,6 +830,9 @@ namespace albor::render
             const UINT width = std::max<UINT>(1u, static_cast<UINT>(extent.pixel_size.width));
             const UINT height = std::max<UINT>(1u, static_cast<UINT>(extent.pixel_size.height));
             ID3D11Device* device = device_state().device.Get();
+            // the new target carries no finished or presented frame yet, which a failed allocate also resets (§6.3)
+            m_finished = 0;
+            m_presented.store(0, std::memory_order_relaxed);
             // a target is allocated at the physical pixel extent, and the read back copies out of it (§6.3)
             D3D11_TEXTURE2D_DESC description{};
             description.Width = width;
@@ -838,7 +851,6 @@ namespace albor::render
             if (device == nullptr || device->CreateTexture2D(&description, nullptr, target.GetAddressOf()) != S_OK) {
                 m_target.Reset();
                 m_target_view.Reset();
-                m_finished = 0;
                 return;
             }
             // the view the pass clears names the whole target, which the load covers (§6.3)
@@ -849,14 +861,11 @@ namespace albor::render
             if (device->CreateRenderTargetView(target.Get(), &view_description, view.GetAddressOf()) != S_OK) {
                 m_target.Reset();
                 m_target_view.Reset();
-                m_finished = 0;
                 return;
             }
             // the buffers took the extent, so the previous target is replaced only now (§6.2)
             m_target = std::move(target);
             m_target_view = std::move(view);
-            // the new target carries no finished frame yet, so a read back waits for one (§6.3)
-            m_finished = 0;
             // a reallocated target has no pixels to preserve, so the next frame must be full (§6.1)
             m_target_initialized = false;
         }
@@ -879,6 +888,7 @@ namespace albor::render
             ComPtr<ID3D11Texture2D> previous_target = m_target;
             ComPtr<ID3D11RenderTargetView> previous_view = m_target_view;
             const std::size_t previous_finished = m_finished;
+            const std::size_t previous_presented = m_presented.load(std::memory_order_relaxed);
             // the target is reallocated first, because a refused allocation leaves the swapchain untouched (§6.2)
             allocate(metrics);
             if (m_target != nullptr && m_window != nullptr && m_swap_chain != nullptr) {
@@ -900,6 +910,7 @@ namespace albor::render
             m_target = std::move(previous_target);
             m_target_view = std::move(previous_view);
             m_finished = previous_finished;
+            m_presented.store(previous_presented, std::memory_order_relaxed);
         }
 
         bool AlborRenderSurface::retains_target() const {
@@ -1006,12 +1017,16 @@ namespace albor::render
                 profile_encode(encode_scope.elapsed_ms());
                 // a windowed frame copies the target onto its back buffer, which the submit shows (§6.3)
                 const FrameProfileScope commit_scope;
-                present(back_buffer.Get());
+                const bool presented = present(back_buffer.Get());
                 profile_commit(commit_scope.elapsed_ms());
                 // a frame that never reached a back buffer is not finished, so a read back does not answer with it (§6.3)
                 finished = m_window == nullptr || back_buffer != nullptr;
-                if (finished)
+                if (finished) {
                     m_finished++;
+                    // a frame the target took is one a capture may read, which an occluded present is not (§6.3)
+                    if (presented)
+                        m_presented.fetch_add(1, std::memory_order_relaxed);
+                }
                 // the frame is no longer in flight, and a resize that waited for it is taken together (§6.2)
                 m_begun.store(false);
                 // a full frame initializes the target, while a partial keeps the flag it found (§6.1)
@@ -1029,10 +1044,13 @@ namespace albor::render
                 resize(pending_metrics);
         }
 
-        void AlborRenderSurface::present(ID3D11Texture2D* back_buffer) {
-            // an offscreen surface presents nothing, because its target is what a renderer reads back (§6.2)
+        bool AlborRenderSurface::present(ID3D11Texture2D* back_buffer) {
+            // an offscreen surface presents its own target, which is what a renderer reads back (§6.2)
+            if (m_window == nullptr)
+                return true;
+            // a windowed frame with no back buffer reached no compositor, so it is not a frame a capture may read (§6.3)
             if (back_buffer == nullptr || m_swap_chain == nullptr)
-                return;
+                return false;
             // the copy and the submit both reach the process wide context, so the caller holds the present mutex (§6.3)
             device_state().context->CopyResource(back_buffer, m_target.Get());
             // the submit never waits for the display, so the lock never covers a refresh (§6.3)
@@ -1041,9 +1059,21 @@ namespace albor::render
             if (presented == S_OK)
                 submitted_frames().fetch_add(1);
             note_device_result(presented);
+            // an occluded present is not a frame the window composes, which a capture states rather than reads (§6.3)
+            return presented == S_OK;
         }
 
         std::vector<std::uint8_t> AlborRenderSurface::read_pixels() const {
+            // an unbounded read is the diagnostic path, which waits for the device (§6.3)
+            return read_pixels_impl(std::nullopt);
+        }
+
+        std::vector<std::uint8_t> AlborRenderSurface::read_pixels_for(std::chrono::milliseconds budget) const {
+            // a capture passes its deadline, so a device that never answers is a refusal (§6.3)
+            return read_pixels_impl(budget);
+        }
+
+        std::vector<std::uint8_t> AlborRenderSurface::read_pixels_impl(std::optional<std::chrono::milliseconds> budget) const {
             // the read copies on the process wide context, so the lock serializes it with the frames (§6.3)
             const std::lock_guard<std::mutex> lock(process_present_mutex());
             // a read before the first finished frame reports nothing (§6.3)
@@ -1068,6 +1098,28 @@ namespace albor::render
             if (device == nullptr || device->CreateTexture2D(&description, nullptr, staging.GetAddressOf()) != S_OK)
                 return {};
             device_state().context->CopyResource(staging.Get(), m_target.Get());
+            // a bounded read waits for the copy through an event query, because Map has no deadline (§6.3)
+            if (budget.has_value()) {
+                D3D11_QUERY_DESC query_description{};
+                query_description.Query = D3D11_QUERY_EVENT;
+                ComPtr<ID3D11Query> query;
+                if (device->CreateQuery(&query_description, query.GetAddressOf()) != S_OK)
+                    return {};
+                device_state().context->End(query.Get());
+                device_state().context->Flush();
+                const auto deadline = std::chrono::steady_clock::now() + *budget;
+                for (;;) {
+                    // a finished event is the copy the read maps, so the map cannot block (§6.3)
+                    const HRESULT ready = device_state().context->GetData(query.Get(), nullptr, 0, 0);
+                    if (ready == S_OK)
+                        break;
+                    // a failed query or an expired budget reports nothing, which the capture states (§6.3)
+                    if (ready != S_FALSE || std::chrono::steady_clock::now() >= deadline)
+                        return {};
+                    // a short sleep keeps the poll from spinning on the cpu (§6.3)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+            }
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (device_state().context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped) != S_OK)
                 return {};
@@ -1085,6 +1137,11 @@ namespace albor::render
             }
             device_state().context->Unmap(staging.Get(), 0);
             return pixels;
+        }
+
+        std::size_t AlborRenderSurface::presented_frames() const {
+            // the count is the frames the composition target took at the current extent (§6.3)
+            return m_presented.load(std::memory_order_relaxed);
         }
 
         void AlborRenderSurface::upload_textures() {
