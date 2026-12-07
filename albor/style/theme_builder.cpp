@@ -96,8 +96,8 @@ namespace albor
         theme.set_checkbox_outline(ControlState::Disabled, Color::rgba(outline.red, outline.green, outline.blue, 0.5f));
         theme.set_checkbox_outline(ControlState::Focused, lighten(outline, 0.08f));
 
-        // a track is a low contrast surface, so it is the accent sunk toward the surface (§6.1)
-        const Color track = scheme == ColorScheme::Dark ? lighten(accent, 0.05f) : darken(outline, 0.30f);
+        // a track is a neutral groove, so a dark one lifts off the surface while a light one steps off the outline (§6.1)
+        const Color track = scheme == ColorScheme::Dark ? lighten(surface, 0.12f) : darken(outline, 0.30f);
         theme.set_slider_track(ControlState::Normal, track);
         theme.set_slider_track(ControlState::Hovered, lighten(track, 0.08f));
         theme.set_slider_track(ControlState::Pressed, darken(track, 0.15f));

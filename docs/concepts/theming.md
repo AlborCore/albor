@@ -55,6 +55,7 @@ Beyond control metrics, a preset decides the surfaces a form is built from:
 | floating card cast | `panel_shadow` | empty — the window server shadows the panel | soft cast under the card | soft cast under the card |
 | button plate | `button_plate` | neutral face of the pane | neutral face of the surface | neutral face of the surface |
 | field well | `text_field_plate` | white or lifted well, hairline | white or lifted well, hairline | white or lifted well, outline edge |
+| shared track / groove | `slider_track`, `progress_bar_track` | neutral lift off the pane | neutral lift off the surface | outline-derived in light, surface-derived in dark |
 | scrollbar | `scrollbar_overlay`, `scrollbar_hover_extent`, `scrollbar_overlay_inset` | 7px overlay, 11px hovered | 12px gutter | 10px gutter |
 | default control | `button_plate_default`, `button_label_default`, `button_border_default` | accent plate, white label | accent plate, white label | accent plate, white label |
 | vertical tab sidebar | `tab_strip_background` | near-white plate | — | — |
@@ -69,6 +70,12 @@ over a light card. It fills the default-control role with the accent, so only a 
 carries it. A custom `Theme` that leaves the default control role transparent keeps the neutral
 plate, and an authored `background`
 on a button wins over the role.
+
+A progress bar and a slider share one neutral groove: `slider_track` and `progress_bar_track`
+resolve to the same five states. The derived builder draws the groove from the outline in the light
+scheme and lifts it off the surface in the dark one, so the unfilled portion reads as an empty rail
+against the accent fill instead of as a second accent. Every preset that overrides the slider groove
+keeps the progress track in sync, so the two cannot drift apart.
 
 A preset that fills `tab_selection_plate` paints a *vertical* strip's selection as a row and
 suppresses the 2px indicator; a top strip always keeps the indicator. A composed `TabTitle` over a
