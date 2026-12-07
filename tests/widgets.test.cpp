@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -6140,6 +6141,31 @@ TEST(ProgressBarChecks, TheThemeResolvesTheTrackAndFill) {
     EXPECT_EQ(recorder.scene()->commands()[0].paint().fill, Color::rgb(0.1f, 0.2f, 0.3f));
     EXPECT_EQ(recorder.scene()->commands()[1].paint().fill, Color::rgb(0.8f, 0.9f, 1.0f));
     EXPECT_FLOAT_EQ(recorder.scene()->commands()[0].rect_geometry().radius, 4.0f);
+}
+
+TEST(ProgressBarChecks, TheDerivedDarkPalettePaintsAPartialBarVisibly) {
+    // arrange a 30% bar on the derived dark palette, which is the scheme the issue reports (§8.4)
+    BindingEngine engine;
+    const Theme theme = ThemeBuilder::dark(Accents{});
+    ProgressBar bar(&engine);
+    bar.set_theme(&theme);
+    bar.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 6.0f}));
+    bar.set_value(0.3f);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{240.0f, 80.0f}, 1.0f));
+    // act
+    bar.render(recorder);
+    // assert the track and the fill paint the resolved palette, because the derived colours reach the draw path (§6.1)
+    ASSERT_EQ(recorder.scene()->commands().size(), 2u);
+    EXPECT_EQ(recorder.scene()->commands()[0].paint().fill, theme.palette().progress_bar_track[state_index(ControlState::Normal)]);
+    EXPECT_EQ(recorder.scene()->commands()[1].paint().fill, theme.palette().progress_bar_fill[state_index(ControlState::Normal)]);
+    // assert the painted track contrasts the fill, which the old near-accent track failed at 1.07:1 (§8.4)
+    const Color painted_track = recorder.scene()->commands()[0].paint().fill;
+    const Color painted_fill = recorder.scene()->commands()[1].paint().fill;
+    const auto linear = [](float value) { return value <= 0.04045f ? value / 12.92f : static_cast<float>(std::pow((value + 0.055f) / 1.055f, 2.4f)); };
+    const auto luminance = [&linear](const Color& color) { return 0.2126f * linear(color.red) + 0.7152f * linear(color.green) + 0.0722f * linear(color.blue); };
+    EXPECT_GE((std::max(luminance(painted_track), luminance(painted_fill)) + 0.05f) / (std::min(luminance(painted_track), luminance(painted_fill)) + 0.05f), 1.2f);
+    // assert the fill covers the reported fraction, which proves the value path still sizes the visible part (§8)
+    EXPECT_FLOAT_EQ(recorder.scene()->commands()[1].rect_geometry().rect.width, 60.0f);
 }
 
 TEST(ProgressBarChecks, SetTrackColorRedraws) {

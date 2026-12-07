@@ -2,11 +2,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <memory>
 
 #include "albor/style/theme.h"
 #include "albor/style/theme_builder.h"
 #include "albor/widgets/slider.h"
+#include "albor/widgets/theme_controller.h"
 #include "albor/widgets/widget.h"
 
 namespace albor
@@ -632,6 +635,90 @@ namespace albor
         EXPECT_EQ(pro_dark.metrics().numeric_stepper_extent, (Size{120.0f, 28.0f}));
         // assert the face lifts off the surface, which is the contrast a tool separates with (§8.4)
         EXPECT_GT(pro_dark.palette().button_plate[state_index(ControlState::Normal)].red, Accents{}.surface.red);
+    }
+
+    TEST(ThemePresets, TheDerivedDarkTrackIsANeutralGroove) {
+        // arrange the default accents, because the issue measured the derived dark palette against them (§6.1)
+        const Accents accents;
+        const Theme dark = ThemeBuilder::dark(accents);
+        // act
+        const Color track = dark.palette().progress_bar_track[state_index(ControlState::Normal)];
+        // assert the groove is the surface lift rather than a second accent, which made the bar read as full (§6.1)
+        EXPECT_EQ(track, ThemeBuilder::lighten(accents.surface, 0.12f));
+        EXPECT_NE(track, ThemeBuilder::lighten(accents.accent, 0.05f));
+        // assert the state variants move off that neutral groove, so a hover and a press still read (§6.1)
+        EXPECT_EQ(dark.palette().progress_bar_track[state_index(ControlState::Hovered)], ThemeBuilder::lighten(track, 0.08f));
+        EXPECT_EQ(dark.palette().progress_bar_track[state_index(ControlState::Pressed)], ThemeBuilder::darken(track, 0.15f));
+        EXPECT_EQ(dark.palette().progress_bar_track[state_index(ControlState::Focused)], track);
+        // assert a disabled groove fades rather than changing its colour, which is what the disabled state means (§6.1)
+        EXPECT_FLOAT_EQ(dark.palette().progress_bar_track[state_index(ControlState::Disabled)].alpha, 0.5f);
+    }
+
+    TEST(ThemePresets, TheDerivedLightTrackStaysOutlineDerived) {
+        // arrange the default accents, because the light scheme was already visible before the fix (§6.1)
+        const Accents accents;
+        const Theme light = ThemeBuilder::light(accents);
+        // act
+        const Color track = light.palette().progress_bar_track[state_index(ControlState::Normal)];
+        // assert the light groove stays the outline darkened, so a palette change cannot quietly replace it (§6.1)
+        EXPECT_EQ(track, ThemeBuilder::darken(accents.outline, 0.30f));
+        // assert the state variants move off that groove, so a hover and a press still read (§6.1)
+        EXPECT_EQ(light.palette().progress_bar_track[state_index(ControlState::Hovered)], ThemeBuilder::lighten(track, 0.08f));
+        EXPECT_EQ(light.palette().progress_bar_track[state_index(ControlState::Pressed)], ThemeBuilder::darken(track, 0.15f));
+        EXPECT_EQ(light.palette().progress_bar_track[state_index(ControlState::Focused)], track);
+    }
+
+    TEST(ThemePresets, EveryPresetSharesTheSliderGrooveWithTheProgressBar) {
+        // arrange every shipped preset in both schemes, because an overridden groove must copy the other (§8.4)
+        const Accents accents;
+        const Theme themes[] = {ThemeBuilder::light(accents), ThemeBuilder::dark(accents), Theme::macos(accents, ColorScheme::Light), Theme::macos(accents, ColorScheme::Dark), Theme::fluent(accents, ColorScheme::Light), Theme::fluent(accents, ColorScheme::Dark), Theme::pro_dark(accents)};
+        // assert all five states of the progress track follow the slider groove, so the two can never drift (§6.1)
+        for (const Theme& theme : themes) {
+            for (const ControlState state : kStates)
+                EXPECT_EQ(theme.palette().progress_bar_track[state_index(state)], theme.palette().slider_track[state_index(state)]);
+        }
+    }
+
+    TEST(ThemePresets, EveryControllerPresetCarriesTheSharedGroove) {
+        // arrange every preset the controller can build, because an application installs its theme through it (§8.4)
+        const ThemePreset presets[] = {ThemePreset::Derived, ThemePreset::Macos, ThemePreset::Fluent, ThemePreset::ProDark};
+        // assert both schemes of every preset carry the slider groove on the progress track (§6.1)
+        for (const ThemePreset preset : presets) {
+            ThemeController controller(Accents{}, preset);
+            for (const ColorScheme scheme : {ColorScheme::Light, ColorScheme::Dark}) {
+                controller.set_scheme(scheme);
+                for (const ControlState state : kStates)
+                    EXPECT_EQ(controller.theme().palette().progress_bar_track[state_index(state)], controller.theme().palette().slider_track[state_index(state)]);
+            }
+        }
+    }
+
+    TEST(ThemePresets, TheProgressTrackContrastsTheFillInBothSchemes) {
+        // arrange every shipped preset in both schemes, because a visible groove is the point of the token (§8.4)
+        const Accents accents;
+        const Theme themes[] = {ThemeBuilder::light(accents), ThemeBuilder::dark(accents), Theme::macos(accents, ColorScheme::Light), Theme::macos(accents, ColorScheme::Dark), Theme::fluent(accents, ColorScheme::Light), Theme::fluent(accents, ColorScheme::Dark), Theme::pro_dark(accents)};
+        // act the WCAG contrast resolves from each resolved track and fill pair (§8.4)
+        const auto contrast = [](const Color& first, const Color& second) {
+            // a channel is linearised before it contributes luminance, which is how WCAG measures a ratio (§8.4)
+            const auto channel = [](float value) { return value <= 0.04045f ? value / 12.92f : static_cast<float>(std::pow((value + 0.055f) / 1.055f, 2.4f)); };
+            // the luminance weights the three linear channels, which is the standard relative luminance (§8.4)
+            const auto luminance = [&channel](const Color& color) { return 0.2126f * channel(color.red) + 0.7152f * channel(color.green) + 0.0722f * channel(color.blue); };
+            // the ratio divides the brighter luminance by the darker one, offset by the WCAG constant (§8.4)
+            const float bright = std::max(luminance(first), luminance(second));
+            const float dark = std::min(luminance(first), luminance(second));
+            return (bright + 0.05f) / (dark + 0.05f);
+        };
+        // assert every normal groove stays a visible step from the fill, which the defect failed at 1.07:1 (§8.4)
+        for (const Theme& theme : themes) {
+            const Color track = theme.palette().progress_bar_track[state_index(ControlState::Normal)];
+            const Color fill = theme.palette().progress_bar_fill[state_index(ControlState::Normal)];
+            EXPECT_GE(contrast(track, fill), 1.2f);
+            // assert the groove stays neutral by channel range, because a saturated track is a second accent (§6.1)
+            EXPECT_LE(std::max(track.red, std::max(track.green, track.blue)) - std::min(track.red, std::min(track.green, track.blue)), 0.10f);
+        }
+        // assert the derived dark groove keeps a strong step, because the neutral lift is that scheme's fix (§8.4)
+        const Theme dark = ThemeBuilder::dark(accents);
+        EXPECT_GE(contrast(dark.palette().progress_bar_track[state_index(ControlState::Normal)], dark.palette().progress_bar_fill[state_index(ControlState::Normal)]), 3.0f);
     }
 
     TEST(ThemeTypography, ARoleSizeRoundTrips) {

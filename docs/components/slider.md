@@ -11,7 +11,7 @@ parameter scrubber.
 | `min` | `float` | the low end of the range |
 | `max` | `float` | the high end of the range |
 | `disabled` | `bool` | refuses interaction |
-| `track_color` | `color` | the rail colour; defaults to the theme |
+| `track_color` | `color` | the rail colour; defaults to the theme's shared neutral groove |
 | `thumb_color` | `color` | the handle colour; defaults to the theme's accent |
 | `action` | `command` | binds a shared command; `command` is a synonym |
 

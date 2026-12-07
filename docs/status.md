@@ -95,6 +95,15 @@ An application names a window and a component. A normal application links `albor
 are the framework's choice. The target map and advanced composition are on
 [Consuming Albor](consuming.md).
 
+## macOS support
+
+The macOS runtime and build baseline are in the Platforms table above. This section records the
+clipboard surface, which the macOS platform suite proves against the native pasteboard.
+
+| abstraction | level | notes |
+| --- | --- | --- |
+| Clipboard | Full | `NSPasteboard` general pasteboard; an empty copy clears the surface, a string that cannot be encoded leaves it empty, and 12 platform tests prove the contract against the real pasteboard |
+
 ## Linux support
 
 | abstraction | level | notes |

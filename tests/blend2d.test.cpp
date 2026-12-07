@@ -328,6 +328,57 @@ TEST(Blend2DRenderContextChecks, TwoRoundedClipsKeepOnlyTheirIntersection) {
     EXPECT_GT(shot.pixels[single], 230u);
 }
 
+TEST(Blend2DRenderContextChecks, ATranslucentFillInsideARoundedClipBlendsWithThePlate) {
+    // arrange a white plate and a rounded group, which the translucent black must blend with (§6.2)
+    const std::unique_ptr<Blend2DRenderSurface> surface = Blend2DRenderSurface::create(scene_metrics(1.0f));
+    ASSERT_NE(surface, nullptr);
+    RenderContext& context = surface->begin_frame();
+    context.draw_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{SCENE_WIDTH, SCENE_HEIGHT}), Paint{.fill = Color::rgb(1.0f, 1.0f, 1.0f)});
+    context.clip_rounded_rect(Rect::from_origin_size(Point{4.0f, 4.0f}, Size{20.0f, 12.0f}), 4.0f);
+    // act a half opaque black fill inside the group, which must blend with the plate it was seeded from (§6.2)
+    context.set_opacity(0.5f);
+    context.draw_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{SCENE_WIDTH, SCENE_HEIGHT}), Paint{.fill = Color::rgb(0.0f, 0.0f, 0.0f)});
+    surface->end_frame();
+    // assert the centre is the grey blend of the plate and the fill rather than a half transparent black (§6.2)
+    const Screenshot shot = capture_surface(*surface);
+    ASSERT_FALSE(shot.empty());
+    const std::size_t centre = (10u * 64u + 10u) * 4u;
+    EXPECT_NEAR(shot.pixels[centre], 128u, 2u);
+    EXPECT_NEAR(shot.pixels[centre + 1u], 128u, 2u);
+    EXPECT_NEAR(shot.pixels[centre + 2u], 128u, 2u);
+    EXPECT_EQ(shot.pixels[centre + 3u], 255u);
+}
+
+TEST(Blend2DRenderContextChecks, ANestedRoundedClipSeesTheOuterGroupsInk) {
+    // arrange an outer rounded group whose red plate is painted before an inner group starts (§6.2)
+    const std::unique_ptr<Blend2DRenderSurface> surface = Blend2DRenderSurface::create(scene_metrics(1.0f));
+    ASSERT_NE(surface, nullptr);
+    RenderContext& context = surface->begin_frame();
+    context.save();
+    context.clip_rounded_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{SCENE_WIDTH, SCENE_HEIGHT}), 8.0f);
+    context.draw_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{SCENE_WIDTH, SCENE_HEIGHT}), Paint{.fill = Color::rgb(1.0f, 0.0f, 0.0f)});
+    context.save();
+    context.restore();
+    // act the inner group opens after the outer ink, so its destination is the outer group's live target (§6.2)
+    context.clip_rounded_rect(Rect::from_origin_size(Point{4.0f, 4.0f}, Size{20.0f, 12.0f}), 4.0f);
+    context.set_opacity(0.5f);
+    context.draw_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{SCENE_WIDTH, SCENE_HEIGHT}), Paint{.fill = Color::rgb(0.0f, 0.0f, 0.0f)});
+    context.restore();
+    surface->end_frame();
+    // assert the inner fill blended with the outer red instead of replacing it with half transparent black (§6.2)
+    const Screenshot shot = capture_surface(*surface);
+    ASSERT_FALSE(shot.empty());
+    const std::size_t inside = (10u * 64u + 10u) * 4u;
+    const std::size_t outside = (40u * 64u + 40u) * 4u;
+    EXPECT_NEAR(shot.pixels[inside], 128u, 2u);
+    EXPECT_EQ(shot.pixels[inside + 1u], 0u);
+    EXPECT_EQ(shot.pixels[inside + 2u], 0u);
+    EXPECT_EQ(shot.pixels[inside + 3u], 255u);
+    EXPECT_EQ(shot.pixels[outside], 255u);
+    EXPECT_EQ(shot.pixels[outside + 1u], 0u);
+    EXPECT_EQ(shot.pixels[outside + 3u], 255u);
+}
+
 TEST(Blend2DRenderContextChecks, ARoundedClipAfterInkKeepsTheInk) {
     // arrange a plate inside a rounded group, with black ink painted before a collapsed clip (§6.2)
     const std::unique_ptr<Blend2DRenderSurface> surface = Blend2DRenderSurface::create(scene_metrics(1.0f));
@@ -1456,6 +1507,33 @@ TEST(Blend2DMeshChecks, ARoundedClipMasksTheMesh) {
     // assert the centre of the clip is painted red, which proves the mask did not cut everything (§6.2)
     const std::size_t centre = (24u * 64u + 32u) * 4u;
     EXPECT_EQ(screenshot.pixels[centre], 255u);
+    EXPECT_EQ(screenshot.pixels[centre + 3u], 255u);
+}
+
+TEST(Blend2DMeshChecks, ARoundedClipMasksAPreviousFrame) {
+    // arrange a surface whose first frame paints the whole raster opaque, which the next frame reuses (§6.2)
+    const std::unique_ptr<Blend2DRenderSurface> surface = Blend2DRenderSurface::create(scene_metrics(1.0f));
+    ASSERT_NE(surface, nullptr);
+    RenderContext& first = surface->begin_frame();
+    const MeshVertex vertices[4] = {{.position = Point{.x = 0.0f, .y = 0.0f}, .color = Color::rgb(1.0f, 0.0f, 0.0f)}, {.position = Point{.x = 64.0f, .y = 0.0f}, .color = Color::rgb(1.0f, 0.0f, 0.0f)}, {.position = Point{.x = 0.0f, .y = 48.0f}, .color = Color::rgb(1.0f, 0.0f, 0.0f)}, {.position = Point{.x = 64.0f, .y = 48.0f}, .color = Color::rgb(1.0f, 0.0f, 0.0f)}};
+    const std::uint32_t indices[6] = {0u, 1u, 3u, 0u, 3u, 2u};
+    first.draw_mesh(std::make_shared<const MeshResource>(116u, vertices, indices), nullptr, Paint{.fill = Color::rgb(1.0f, 0.0f, 0.0f)});
+    surface->end_frame();
+    // act the next frame clears the reused raster and draws the quad under a rounded clip (§6.2)
+    RenderContext& second = surface->begin_frame();
+    second.clip_rounded_rect(Rect::from_origin_size(Point{.x = 4.0f, .y = 4.0f}, Size{.width = 56.0f, .height = 40.0f}), 12.0f);
+    second.draw_mesh(std::make_shared<const MeshResource>(117u, vertices, indices), nullptr, Paint{.fill = Color::rgb(1.0f, 1.0f, 1.0f)});
+    surface->end_frame();
+    const Screenshot screenshot = capture_surface(*surface);
+    ASSERT_FALSE(screenshot.empty());
+    // assert the corner outside the rounded shape holds the cleared pixel, not the previous frame's ink (§6.2)
+    const std::size_t corner = (5u * 64u + 5u) * 4u;
+    EXPECT_EQ(screenshot.pixels[corner + 3u], 0u);
+    // assert the centre is painted red, which proves the mask did not cut everything (§6.2)
+    const std::size_t centre = (24u * 64u + 32u) * 4u;
+    EXPECT_EQ(screenshot.pixels[centre], 255u);
+    EXPECT_EQ(screenshot.pixels[centre + 1u], 0u);
+    EXPECT_EQ(screenshot.pixels[centre + 2u], 0u);
     EXPECT_EQ(screenshot.pixels[centre + 3u], 255u);
 }
 

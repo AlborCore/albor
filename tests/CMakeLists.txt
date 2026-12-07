@@ -148,6 +148,12 @@ if(APPLE)
     set_source_files_properties("./conditional/platform_window_popup.test.macos.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_link_libraries(albor-tests PRIVATE albor-platform-macos)
 
+    # the clipboard suite drives the appkit pasteboard behind the installed factory, because the contract is
+    # only proven against the native surface (§3.5, BDG-10). the adapter is linked plain for the reason the
+    # popup suite gives: the suite installs the clipboard factory itself, so no whole archive marker collides
+    target_sources(albor-tests PRIVATE "./conditional/clipboard.test.macos.mm")
+    set_source_files_properties("./conditional/clipboard.test.macos.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+
     # the icon suite drives the appkit window factory, because the application image is the only native icon surface (§5.1, AD-16)
     target_sources(albor-tests PRIVATE "./conditional/platform_window_icon.test.macos.mm")
     set_source_files_properties("./conditional/platform_window_icon.test.macos.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
