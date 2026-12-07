@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -705,12 +706,17 @@ namespace albor::blend2d
     }
 
     void Blend2DRenderContext::begin_clip_group() {
+        // pending parent commands are flushed first, because the group copies the destination's pixels (§6.2)
+        if (m_context != nullptr)
+            (void)m_context->flush(BL_CONTEXT_FLUSH_SYNC);
         // a context with no raster context keeps no offscreen, which the rectangular clip above already covers (§6.2)
         BLImage* destination = m_context != nullptr ? m_context->targetImage() : nullptr;
         BLImageData destination_data{};
+        BLImageData target_data{};
+        BLImageData backup_data{};
         auto group = std::make_unique<ClipGroup>();
         // a destination blend2d cannot describe keeps the rectangular clip rather than guessing (§6.2)
-        bool ready = destination != nullptr && destination->getData(&destination_data) == BL_SUCCESS;
+        bool ready = destination != nullptr && destination->getData(&destination_data) == BL_SUCCESS && destination_data.format == BL_FORMAT_PRGB32 && destination_data.pixelData != nullptr && destination_data.size.w > 0 && destination_data.size.h > 0;
         if (ready) {
             group->parent = m_context;
             group->parent_group = m_group;
@@ -718,23 +724,35 @@ namespace albor::blend2d
             // the group and its backup match the destination, so a pixel keeps its meaning across the composite (§6.2)
             ready = group->target.create(destination_data.size.w, destination_data.size.h, BL_FORMAT_PRGB32) == BL_SUCCESS && group->backup.create(destination_data.size.w, destination_data.size.h, BL_FORMAT_PRGB32) == BL_SUCCESS;
         }
+        // the images are read directly, because a second blend2d context cannot read a live target (§6.2)
+        if (ready)
+            ready = group->target.getData(&target_data) == BL_SUCCESS && group->backup.getData(&backup_data) == BL_SUCCESS && target_data.pixelData != nullptr && backup_data.pixelData != nullptr;
+        if (ready) {
+            // every row is copied into the group and its backup, which the mask composites between (§6.2)
+            for (int row = 0; row < destination_data.size.h; row++) {
+                // the source row is the destination the flush above made current (§6.2)
+                const auto* source = static_cast<const std::uint8_t*>(destination_data.pixelData) + static_cast<std::intptr_t>(row) * destination_data.stride;
+                // the group row receives the pixels the draws inside blend with (§6.2)
+                auto* group_row = static_cast<std::uint8_t*>(target_data.pixelData) + static_cast<std::intptr_t>(row) * target_data.stride;
+                // the backup row receives the pixels the mask restores outside the shape (§6.2)
+                auto* backup_row = static_cast<std::uint8_t*>(backup_data.pixelData) + static_cast<std::intptr_t>(row) * backup_data.stride;
+                // the row is four premultiplied bytes per pixel, which both images share (§6.2)
+                const std::size_t bytes = static_cast<std::size_t>(destination_data.size.w) * 4;
+                // the destination row seeds the group, which the draws inside paint over (§6.2)
+                std::memcpy(group_row, source, bytes);
+                // the same row seeds the backup, which the mask restores outside the shape (§6.2)
+                std::memcpy(backup_row, source, bytes);
+            }
+        }
         if (ready)
             ready = group->context.begin(group->target) == BL_SUCCESS;
         if (ready) {
-            // the group starts as a copy of the destination, so the draws inside see the pixels they blend with (§6.2)
-            group->context.blitImage(BLPoint(0.0, 0.0), *destination);
             // the group draws in the same space the frame was recorded in (§6.3, AD-27)
             group->context.scale(m_device_scale, m_device_scale);
             group->context.userToMeta();
             group->context.setTransform(to_blend_matrix(m_transform));
             // the group clips to the intersected rectangle, which bounds the work the mask does (§6.2)
             apply_clip(group->context, m_clip);
-            // the backup keeps the destination the mask leaves outside the shape (§6.2)
-            BLContext copy;
-            if (copy.begin(group->backup) == BL_SUCCESS) {
-                copy.blitImage(BLPoint(0.0, 0.0), *destination);
-                copy.end();
-            }
             // the later draws land in the group, which its flatten composites through the rounded mask (§6.2)
             m_group = group.get();
             m_groups.push_back(std::move(group));
