@@ -147,7 +147,7 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | Application icon and identity | Full | per-window `WM_SETICON` for the title bar, Alt-Tab switcher and taskbar; `SetCurrentProcessExplicitAppUserModelID` groups the taskbar button; the executable icon remains an `.ico` resource the application embeds |
 | Window modality and parent windows | Full | WindowModal and ApplicationModal are enforced before dispatch; an owned dialog closes with its parent; opening activates it and closing restores the parent control (§5.1) |
 | Window events | Full | resize, DPI, close, pointer, keyboard, wheel, appearance |
-| Clipboard | Full | native Win32 clipboard; 2 integration tests |
+| Clipboard | Full | native Win32 clipboard with bounded `OpenClipboard` retries; a failed lock or handover frees the block, and an empty copy clears the surface; 15 platform tests prove ASCII, non-Latin, emoji surrogate pairs, multiline, embedded-NUL and 1 MiB round-trips, own-copy and cross-instance reads, empty clears, a non-text selection and a foreign-window read of the published block |
 | IME and text composition | Full | `WM_IME_*`, candidate anchor and document selection; lifecycle test |
 | DPI and scale factor | Full | `WM_DPICHANGED` and authoritative metrics; 2 integration tests |
 | Event-loop frame pacing | Full | waitable timer thread; live tick test |
