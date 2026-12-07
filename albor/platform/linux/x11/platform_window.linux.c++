@@ -20,6 +20,7 @@
 
 #include "albor/core/env.h"
 #include "albor/platform/linux/common/input_normalization.h"
+#include "albor/platform/linux/x11/clipboard_dispatch.linux.h"
 #include "albor/platform/linux/x11/connection.linux.h"
 #include "albor/platform/linux/x11/native_surface.linux.h"
 #include "albor/render/icon_set.h"
@@ -1101,6 +1102,9 @@ namespace albor::x11
     void dispatch_x11_event(xcb_generic_event_t* event) {
         // an empty event is the loop's end marker, which nothing dispatches
         if (event == nullptr)
+            return;
+        // a clipboard event is served before the window registry, which does not own the hidden window (§3.5)
+        if (dispatch_clipboard_event(event))
             return;
         // the high bit carries a synthetic flag, which the event type masks away
         const std::uint8_t type = event->response_type & 0x7Fu;
