@@ -18,8 +18,10 @@
 using namespace albor;
 
 TEST(PlatformClipboardContract, ReachesASurfaceOnADesktopSession) {
+#if defined(__APPLE__) || defined(_WIN32)
     // arrange the factory the suite found, which the test restores when it ends (§3.5)
     const ClipboardFactory previous = clipboard_factory();
+#endif
 #if defined(__APPLE__)
     // the appkit surface is installed, because the test binary links the adapter plain (§3.5)
     macos::install_macos_clipboard();
@@ -32,13 +34,17 @@ TEST(PlatformClipboardContract, ReachesASurfaceOnADesktopSession) {
     // assert a desktop session reaches a surface, which the contract requires (§3.5)
     ASSERT_NE(clipboard, nullptr);
     EXPECT_TRUE(clipboard->ready());
+#if defined(__APPLE__) || defined(_WIN32)
     // the factory is restored, because the next suite installs its own surface (§3.5)
     set_clipboard_factory(previous);
+#endif
 }
 
 TEST(PlatformClipboardContract, InitialStateIsConsistent) {
+#if defined(__APPLE__) || defined(_WIN32)
     // arrange the factory the suite found, which the test restores when it ends (§3.5)
     const ClipboardFactory previous = clipboard_factory();
+#endif
 #if defined(__APPLE__)
     // the appkit surface is installed, because the test binary links the adapter plain (§3.5)
     macos::install_macos_clipboard();
@@ -56,13 +62,17 @@ TEST(PlatformClipboardContract, InitialStateIsConsistent) {
     // assert a surface that reports no text hands out none, which a paste relies on (§3.5)
     if (!carries)
         EXPECT_TRUE(text.empty());
+#if defined(__APPLE__) || defined(_WIN32)
     // the factory is restored, because the next suite installs its own surface (§3.5)
     set_clipboard_factory(previous);
+#endif
 }
 
 TEST(PlatformClipboardContract, AsciiTextRoundTrips) {
+#if defined(__APPLE__) || defined(_WIN32)
     // arrange the factory the suite found, which the test restores when it ends (§3.5)
     const ClipboardFactory previous = clipboard_factory();
+#endif
 #if defined(__APPLE__)
     // the appkit surface is installed, because the test binary links the adapter plain (§3.5)
     macos::install_macos_clipboard();
@@ -124,13 +134,17 @@ TEST(PlatformClipboardContract, AsciiTextRoundTrips) {
     // the surface is cleared, so the next suite starts from no selection (§3.5)
     clipboard->set_text("");
 #endif
+#if defined(__APPLE__) || defined(_WIN32)
     // the factory is restored, because the next suite installs its own surface (§3.5)
     set_clipboard_factory(previous);
+#endif
 }
 
 TEST(PlatformClipboardContract, AReplacingCopyOverwritesTheText) {
+#if defined(__APPLE__) || defined(_WIN32)
     // arrange the factory the suite found, which the test restores when it ends (§3.5)
     const ClipboardFactory previous = clipboard_factory();
+#endif
 #if defined(__APPLE__)
     // the appkit surface is installed, because the test binary links the adapter plain (§3.5)
     macos::install_macos_clipboard();
@@ -206,13 +220,17 @@ TEST(PlatformClipboardContract, AReplacingCopyOverwritesTheText) {
     // the surface is cleared, so the next suite starts from no selection (§3.5)
     clipboard->set_text("");
 #endif
+#if defined(__APPLE__) || defined(_WIN32)
     // the factory is restored, because the next suite installs its own surface (§3.5)
     set_clipboard_factory(previous);
+#endif
 }
 
 TEST(PlatformClipboardContract, NonLatinTextRoundTrips) {
+#if defined(__APPLE__) || defined(_WIN32)
     // arrange the factory the suite found, which the test restores when it ends (§3.5)
     const ClipboardFactory previous = clipboard_factory();
+#endif
 #if defined(__APPLE__)
     // the appkit surface is installed, because the test binary links the adapter plain (§3.5)
     macos::install_macos_clipboard();
@@ -274,13 +292,17 @@ TEST(PlatformClipboardContract, NonLatinTextRoundTrips) {
     // the surface is cleared, so the next suite starts from no selection (§3.5)
     clipboard->set_text("");
 #endif
+#if defined(__APPLE__) || defined(_WIN32)
     // the factory is restored, because the next suite installs its own surface (§3.5)
     set_clipboard_factory(previous);
+#endif
 }
 
 TEST(PlatformClipboardContract, MultilineTextIsPreserved) {
+#if defined(__APPLE__) || defined(_WIN32)
     // arrange the factory the suite found, which the test restores when it ends (§3.5)
     const ClipboardFactory previous = clipboard_factory();
+#endif
 #if defined(__APPLE__)
     // the appkit surface is installed, because the test binary links the adapter plain (§3.5)
     macos::install_macos_clipboard();
@@ -342,13 +364,17 @@ TEST(PlatformClipboardContract, MultilineTextIsPreserved) {
     // the surface is cleared, so the next suite starts from no selection (§3.5)
     clipboard->set_text("");
 #endif
+#if defined(__APPLE__) || defined(_WIN32)
     // the factory is restored, because the next suite installs its own surface (§3.5)
     set_clipboard_factory(previous);
+#endif
 }
 
 TEST(PlatformClipboardContract, AnEmptyCopyClearsTheClipboard) {
+#if defined(__APPLE__) || defined(_WIN32)
     // arrange the factory the suite found, which the test restores when it ends (§3.5)
     const ClipboardFactory previous = clipboard_factory();
+#endif
 #if defined(__APPLE__)
     // the appkit surface is installed, because the test binary links the adapter plain (§3.5)
     macos::install_macos_clipboard();
@@ -418,13 +444,17 @@ TEST(PlatformClipboardContract, AnEmptyCopyClearsTheClipboard) {
     EXPECT_FALSE(clipboard->has_text());
     EXPECT_TRUE(clipboard->text().empty());
 #endif
+#if defined(__APPLE__) || defined(_WIN32)
     // the factory is restored, because the next suite installs its own surface (§3.5)
     set_clipboard_factory(previous);
+#endif
 }
 
 TEST(PlatformClipboardContract, AnOwnCopyIsImmediatelyReadable) {
+#if defined(__APPLE__) || defined(_WIN32)
     // arrange the factory the suite found, which the test restores when it ends (§3.5)
     const ClipboardFactory previous = clipboard_factory();
+#endif
 #if defined(__APPLE__)
     // the appkit surface is installed, because the test binary links the adapter plain (§3.5)
     macos::install_macos_clipboard();
@@ -486,6 +516,8 @@ TEST(PlatformClipboardContract, AnOwnCopyIsImmediatelyReadable) {
     // the surface is cleared, so the next suite starts from no selection (§3.5)
     clipboard->set_text("");
 #endif
+#if defined(__APPLE__) || defined(_WIN32)
     // the factory is restored, because the next suite installs its own surface (§3.5)
     set_clipboard_factory(previous);
+#endif
 }
