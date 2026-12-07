@@ -474,3 +474,43 @@ TEST(WaylandClipboard, LosingFocusStopsTheRead) {
     EXPECT_TRUE(clipboard->text().empty());
     window->close();
 }
+
+TEST(WaylandClipboard, AnUnfocusedCopyIsRefused) {
+    // arrange the clipboard and a focused window, which the foreign source shares the seat with (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    WindowOptions options;
+    options.title = "albor-wayland-clipboard-unfocused";
+    options.size = Size{160.0f, 96.0f};
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    ASSERT_NE(window, nullptr);
+    window->show();
+    const std::shared_ptr<wayland::WaylandConnection> connection = wayland::WaylandConnection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionSource source(connection);
+    for (int attempt = 0; attempt < 100 && source.serial() == 0; ++attempt)
+        source.pump();
+    ASSERT_NE(source.serial(), 0u);
+    ASSERT_TRUE(source.publish({"text/plain;charset=utf-8"}, "foreign"));
+    for (int attempt = 0; attempt < 100 && !clipboard->has_text(); ++attempt)
+        source.pump();
+    ASSERT_TRUE(clipboard->has_text());
+    // act the window loses focus and the clipboard is asked to copy, which no focus serial can authorize
+    window->hide();
+    for (int attempt = 0; attempt < 20; ++attempt)
+        source.pump();
+    clipboard->set_text("hidden copy");
+    for (int attempt = 0; attempt < 20; ++attempt)
+        source.pump();
+    // assert the hidden copy was refused, which leaves the foreign selection in place
+    EXPECT_FALSE(clipboard->has_text());
+    window->show();
+    std::string text;
+    for (int attempt = 0; attempt < 100 && text != "foreign"; ++attempt) {
+        source.pump();
+        text = clipboard->text();
+    }
+    EXPECT_EQ(text, "foreign");
+    EXPECT_TRUE(source.owns_selection());
+    window->close();
+}

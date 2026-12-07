@@ -22,6 +22,9 @@ namespace albor::wayland
     {
         // the mime types this offer advertised, which a paste selects from (§3.5)
         std::vector<std::string> mimes;
+
+        // whether an own source named this offer, which is released only after that source is gone (§3.5)
+        bool retained = false;
     };
 
     // the data device state a copy and a paste ride, which the listeners reach (§3.5)
@@ -113,6 +116,21 @@ namespace albor::wayland
             wl_data_offer_destroy(offer);
         }
 
+        // destroy the offers an own copy retained, which no source names once it is gone (§3.5)
+        void destroy_retained_offers(WaylandClipboardState* state) {
+            // every retained offer is released in one pass, because the source that named them is gone (§3.5)
+            for (auto entry = state->offers.begin(); entry != state->offers.end();) {
+                // an offer a foreign source named stays until the selection replaces it (§3.5)
+                if (!entry->second->retained) {
+                    ++entry;
+                    continue;
+                }
+                // the proxy is destroyed, because no live source names it now (§3.5)
+                wl_data_offer_destroy(entry->first);
+                entry = state->offers.erase(entry);
+            }
+        }
+
         // the offer the compositor created, which carries the flavours (§3.5)
         void on_device_data_offer(void* data, wl_data_device*, wl_data_offer* offer) {
             // the state is the clipboard's own, which is the only receiver (§3.5)
@@ -156,7 +174,7 @@ namespace albor::wayland
         void on_device_leave(void* data, wl_data_device*) {
             // the state is the clipboard's own, which is the only receiver (§3.5)
             WaylandClipboardState* state = static_cast<WaylandClipboardState*>(data);
-            // the drag offer is destroyed, because the session that carried it ended (§3.5)
+            // the drag offer is destroyed, because the session ended (§3.5)
             destroy_offer(state, state->drag_offer);
         }
 
@@ -164,7 +182,7 @@ namespace albor::wayland
         void on_device_drop(void* data, wl_data_device*) {
             // the state is the clipboard's own, which is the only receiver (§3.5)
             WaylandClipboardState* state = static_cast<WaylandClipboardState*>(data);
-            // the drag offer is destroyed, because the clipboard keeps no drag session (§3.5)
+            // the drag offer is destroyed, because the clipboard keeps no session (§3.5)
             destroy_offer(state, state->drag_offer);
         }
 
@@ -174,12 +192,22 @@ namespace albor::wayland
             WaylandClipboardState* state = static_cast<WaylandClipboardState*>(data);
             // an own source set in this focus session owns the selection, which a stale offer must not replace (§3.5)
             if (state->own_source_authoritative) {
-                // the announced offer is kept, because destroying an own offer cancels its source (§3.5)
+                // the announced offer is kept until its source is gone, which the next copy releases (§3.5)
+                const auto found = state->offers.find(offer);
+                if (found != state->offers.end())
+                    found->second->retained = true;
                 return;
             }
             // the previous offer is destroyed only when no own source names it (§3.5)
-            if (state->selection_offer != offer && state->own_source == nullptr)
+            if (state->selection_offer != offer && state->own_source == nullptr) {
                 destroy_offer(state, state->selection_offer);
+            }
+            else if (state->selection_offer != offer) {
+                // the previous offer is kept until its source is gone, which the next copy releases (§3.5)
+                const auto found = state->offers.find(state->selection_offer);
+                if (found != state->offers.end())
+                    found->second->retained = true;
+            }
             // the new offer becomes the selection, which a paste reads (§3.5)
             state->selection_offer = offer;
             // the flavours come from the offer's own record, which the data_offer event created (§3.5)
@@ -217,7 +245,9 @@ namespace albor::wayland
             // the state is the clipboard's own, which is the only receiver (§3.5)
             WaylandClipboardState* state = static_cast<WaylandClipboardState*>(data);
             // an own source that was cancelled is dropped, which a newer copy replaced (§3.5)
-            if (state->own_source == source) {
+            const bool was_own = state->own_source == source;
+            // the own record is cleared with the source, which a newer copy replaced (§3.5)
+            if (was_own) {
                 state->own_source = nullptr;
                 state->own_text.clear();
                 // the authority ended with the selection the compositor took away (§3.5)
@@ -225,6 +255,9 @@ namespace albor::wayland
             }
             // the proxy is destroyed, which is the last owner (§3.5)
             wl_data_source_destroy(source);
+            // the offers that source named are released now that it is gone (§3.5)
+            if (was_own)
+                destroy_retained_offers(state);
         }
 
         // the target of a deprecated negotiation, which no framework path reads (§3.5)
@@ -397,6 +430,9 @@ namespace albor::wayland
             // a clipboard without a usable connection cannot copy, which the drop reports (§3.5)
             if (!clipboard_ready(*m_state))
                 return;
+            // a copy outside the focus session has no serial the compositor accepts, which the drop reports (§3.5)
+            if (!focus_allows_read(*m_state))
+                return;
             // a copy uses the latest input serial, which is the event that triggered it (§3.5)
             const std::uint32_t serial = m_state->connection->last_input_serial();
             // a copy without a keyboard serial cannot be set, which the compositor refuses (§3.5)
@@ -411,6 +447,8 @@ namespace albor::wayland
                 wl_data_source_destroy(m_state->own_source);
                 m_state->own_source = nullptr;
             }
+            // the offers the previous source named are released now that it is gone (§3.5)
+            destroy_retained_offers(m_state.get());
             // the previous selection offer is released now that its source is gone or foreign (§3.5)
             destroy_offer(m_state.get(), previous_selection);
             // an empty copy clears the text, which the empty source below installs (§3.5)
