@@ -1900,20 +1900,17 @@ namespace albor::render
             // the extent is the physical pixel size the device scale already applied (AD-27)
             const std::uint32_t width = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(extent.pixel_size.width));
             const std::uint32_t height = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(extent.pixel_size.height));
+            // the new target carries no finished or presented frame yet, which a failed allocate also resets (§6.3)
+            m_finished = 0;
+            m_presented.store(0, std::memory_order_relaxed);
             // the target is allocated at the physical pixel extent, and the read back copies out of it (§6.3)
             Image target;
             if (create_image(width, height, 1, TARGET_FORMAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_LAYOUT_UNDEFINED, target) != VK_SUCCESS) {
                 m_target = Image{};
-                m_finished = 0;
-                m_presented.store(0, std::memory_order_relaxed);
                 return;
             }
             // the buffers took the extent, so the previous target is replaced only now (§6.2)
             m_target = std::move(target);
-            // the new target carries no finished frame yet, so a read back waits for one (§6.3)
-            m_finished = 0;
-            // the replaced target carries no presented frame yet, so a capture refuses until one lands (§6.3)
-            m_presented.store(0, std::memory_order_relaxed);
             // a reallocated target has no pixels to preserve, so the next frame must be full (§6.1)
             m_target_initialized = false;
         }

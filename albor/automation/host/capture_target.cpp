@@ -32,11 +32,10 @@ namespace albor::automation
             return CapturedFrame{.error = "the window cannot present a frame", .width = 0, .height = 0, .pixels = {}};
         // the read gets what the settle left, because both waits share one deadline (§6.1, §6.3)
         const auto read_budget = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-        // a settle that spent the whole budget leaves the read no time, which is stated rather than waited for (§6.3)
-        if (read_budget <= std::chrono::milliseconds::zero())
-            return CapturedFrame{.error = "the window did not present a frame within the capture budget", .width = 0, .height = 0, .pixels = {}};
+        // a settle that spent the whole budget leaves a zero read budget, which the read states as a refusal (§6.3)
+        const auto remaining = read_budget > std::chrono::milliseconds::zero() ? read_budget : std::chrono::milliseconds::zero();
         // the last frame the window presented is read within the same deadline (§6.3, §6.1)
-        Screenshot shot = capture_surface(surface, read_budget);
+        Screenshot shot = capture_surface(surface, remaining);
         // a read that produced no bytes is a refusal, and an expired deadline states the budget (§6.3)
         if (shot.empty()) {
             // an expired deadline is the budget refusal, because the device did not answer in time (§6.3)

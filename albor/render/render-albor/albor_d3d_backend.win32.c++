@@ -830,6 +830,9 @@ namespace albor::render
             const UINT width = std::max<UINT>(1u, static_cast<UINT>(extent.pixel_size.width));
             const UINT height = std::max<UINT>(1u, static_cast<UINT>(extent.pixel_size.height));
             ID3D11Device* device = device_state().device.Get();
+            // the new target carries no finished or presented frame yet, which a failed allocate also resets (§6.3)
+            m_finished = 0;
+            m_presented.store(0, std::memory_order_relaxed);
             // a target is allocated at the physical pixel extent, and the read back copies out of it (§6.3)
             D3D11_TEXTURE2D_DESC description{};
             description.Width = width;
@@ -848,8 +851,6 @@ namespace albor::render
             if (device == nullptr || device->CreateTexture2D(&description, nullptr, target.GetAddressOf()) != S_OK) {
                 m_target.Reset();
                 m_target_view.Reset();
-                m_finished = 0;
-                m_presented.store(0, std::memory_order_relaxed);
                 return;
             }
             // the view the pass clears names the whole target, which the load covers (§6.3)
@@ -860,17 +861,11 @@ namespace albor::render
             if (device->CreateRenderTargetView(target.Get(), &view_description, view.GetAddressOf()) != S_OK) {
                 m_target.Reset();
                 m_target_view.Reset();
-                m_finished = 0;
-                m_presented.store(0, std::memory_order_relaxed);
                 return;
             }
             // the buffers took the extent, so the previous target is replaced only now (§6.2)
             m_target = std::move(target);
             m_target_view = std::move(view);
-            // the new target carries no finished frame yet, so a read back waits for one (§6.3)
-            m_finished = 0;
-            // the replaced target carries no presented frame yet, so a capture refuses until one lands (§6.3)
-            m_presented.store(0, std::memory_order_relaxed);
             // a reallocated target has no pixels to preserve, so the next frame must be full (§6.1)
             m_target_initialized = false;
         }

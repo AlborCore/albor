@@ -1,3 +1,4 @@
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -219,6 +220,10 @@ TEST(HeadlessPipelineChecks, ReportsTheFramesThatReachedItsTarget) {
     backend.execute_frame(*surface, *scene);
     // assert the frame is now the one a capture may read (§6.3)
     EXPECT_EQ(surface->presented_frames(), 1u);
+    // act the default bounded read is what a CPU surface uses, because it waits on no device (§6.3)
+    const Screenshot bounded = capture_surface(*surface, std::chrono::milliseconds(25));
+    // assert the default forwarded to the synchronous read and produced the frame (§6.3)
+    EXPECT_FALSE(bounded.empty());
     // act a resize replaces the raster, which carries no frame yet (§6.2)
     backend.resize_surface(*surface, WindowMetrics::from_logical(Size{SURFACE_WIDTH * 2.0f, SURFACE_HEIGHT * 2.0f}, 1.0f));
     // assert the count follows the current extent, because a stale frame is not a capture (§6.3)

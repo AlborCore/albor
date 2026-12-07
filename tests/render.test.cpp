@@ -1254,6 +1254,24 @@ TEST(RenderSurface, ABoundedReadThatReturnsNothingIsARefusal) {
     EXPECT_TRUE(capture_surface(surface, std::chrono::milliseconds(25)).empty());
 }
 
+TEST(RenderSurface, ABoundedReadOfNoExtentIsRefused) {
+    // arrange a surface whose metrics carry no pixel extent, which no frame can fill (§6.3)
+    TestRenderSurface surface;
+    surface.surface_metrics = WindowMetrics{};
+    surface.bounded_pixels = {1, 2, 3, 4};
+    // act and assert the extent is refused rather than treated as a frame (§6.3)
+    EXPECT_TRUE(capture_surface(surface, std::chrono::milliseconds(25)).empty());
+}
+
+TEST(RenderSurface, ABoundedReadWhoseBytesDisagreeWithTheExtentIsRefused) {
+    // arrange a two by two surface whose read carries one pixel, which is a stale snapshot (§6.3)
+    TestRenderSurface surface;
+    surface.surface_metrics = WindowMetrics::from_logical(Size{2.0f, 2.0f}, 1.0f);
+    surface.bounded_pixels = {1, 2, 3, 4};
+    // act and assert the short read is refused rather than stretched (§6.3)
+    EXPECT_TRUE(capture_surface(surface, std::chrono::milliseconds(25)).empty());
+}
+
 TEST(RenderSurface, AnInvalidSurfaceIsNotValid) {
     // arrange
     TestRenderSurface surface;

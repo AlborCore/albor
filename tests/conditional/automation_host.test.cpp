@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -371,10 +372,10 @@ namespace
     class EmptyReadSurface final : public albor::RenderSurface
     {
     public:
-        explicit EmptyReadSurface(albor::WindowMetrics metrics) :
-            m_metrics(metrics), m_surface(albor::software::SoftwareRenderSurface::create(metrics)) {}
+        explicit EmptyReadSurface(albor::WindowMetrics metrics, bool valid = true) :
+            m_valid(valid), m_metrics(metrics), m_surface(albor::software::SoftwareRenderSurface::create(metrics)) {}
 
-        [[nodiscard]] bool valid() const override { return true; }
+        [[nodiscard]] bool valid() const override { return m_valid; }
 
         [[nodiscard]] const albor::WindowMetrics& metrics() const override { return m_metrics; }
 
@@ -392,9 +393,21 @@ namespace
 
         [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override { return {}; }
 
-        [[nodiscard]] std::vector<std::uint8_t> read_pixels_for(std::chrono::milliseconds) const override { return {}; }
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels_for(std::chrono::milliseconds budget) const override {
+            // a delay spends the capture budget, which is what an occluded device looks like (§6.3)
+            if (read_delay > std::chrono::milliseconds::zero())
+                std::this_thread::sleep_for(read_delay);
+            (void)budget;
+            return {};
+        }
+
+        // the delay a read spends before it reports nothing, which an expiry test sets (§6.3)
+        std::chrono::milliseconds read_delay{0};
 
     private:
+        // whether the surface can present, which a lost device test turns off (§6.3)
+        bool m_valid;
+
         // the metrics the capture reads, which the surface reports (§6.3)
         albor::WindowMetrics m_metrics;
 
@@ -436,6 +449,33 @@ TEST(AutomationHost, ACaptureThatReadsNothingRefusesTheFrame) {
     const albor::automation::CapturedFrame frame = albor::automation::capture_window(binding, std::chrono::milliseconds(50));
     // assert the refusal names the missing frame rather than the budget, because the read returned early (§6.3)
     EXPECT_EQ(frame.error, "the window has not presented a frame at its current size");
+    EXPECT_TRUE(frame.pixels.empty());
+}
+
+TEST(AutomationHost, ACaptureOfALostDeviceRefusesAfterTheSettle) {
+    // arrange a surface that presented once but lost its device (§6.3)
+    EmptyReadSurface surface(albor::WindowMetrics::from_logical(albor::Size{8.0f, 8.0f}, 1.0f), false);
+    albor::RenderExecutor executor(nullptr);
+    int root = 0;
+    const albor::dev::WindowBinding binding{.root = &root, .surface = &surface, .executor = &executor};
+    // act the capture settles at once and then sees the surface cannot present (§6.3)
+    const albor::automation::CapturedFrame frame = albor::automation::capture_window(binding, std::chrono::milliseconds(50));
+    // assert the refusal names the device rather than a frame or the budget (§6.3)
+    EXPECT_EQ(frame.error, "the window cannot present a frame");
+    EXPECT_TRUE(frame.pixels.empty());
+}
+
+TEST(AutomationHost, ACaptureWhoseReadExpiresAnswersTheBudget) {
+    // arrange a surface whose read spends the whole budget without producing bytes (§6.3)
+    EmptyReadSurface surface(albor::WindowMetrics::from_logical(albor::Size{8.0f, 8.0f}, 1.0f));
+    surface.read_delay = std::chrono::milliseconds(40);
+    albor::RenderExecutor executor(nullptr);
+    int root = 0;
+    const albor::dev::WindowBinding binding{.root = &root, .surface = &surface, .executor = &executor};
+    // act a twenty millisecond budget expires during the read (§6.3)
+    const albor::automation::CapturedFrame frame = albor::automation::capture_window(binding, std::chrono::milliseconds(20));
+    // assert the expired read answers the budget refusal (§6.3)
+    EXPECT_EQ(frame.error, "the window did not present a frame within the capture budget");
     EXPECT_TRUE(frame.pixels.empty());
 }
 
