@@ -95,19 +95,17 @@ namespace albor::windows
                 }
                 // the units are written while the block is locked, which is what the handover carries (§3.5)
                 auto* units = static_cast<wchar_t*>(GlobalLock(block));
-                // a block that would not lock is freed, because the handover would publish nothing readable (§3.5)
-                if (units == nullptr) {
-                    GlobalFree(block);
-                    CloseClipboard();
-                    return;
+                // a block that did not lock holds no units, which the handover must not publish (§3.5)
+                const bool written = units != nullptr;
+                if (written) {
+                    // the wide units are copied with their terminator, which the clipboard stores as is (§3.5)
+                    (void)memcpy(units, wide.data(), wide.size() * sizeof(wchar_t));
+                    units[wide.size()] = L'\0';
+                    // the block is unlocked before the handover, because the clipboard locks it while it reads (§3.5)
+                    (void)GlobalUnlock(block);
                 }
-                // the wide units are copied with their terminator, which the clipboard stores as is (§3.5)
-                (void)memcpy(units, wide.data(), wide.size() * sizeof(wchar_t));
-                units[wide.size()] = L'\0';
-                // the block is unlocked before the handover, because the clipboard locks it while it reads (§3.5)
-                (void)GlobalUnlock(block);
-                // a handover that failed frees the block again, because the ownership never moved (§3.5)
-                if (SetClipboardData(CF_UNICODETEXT, block) == nullptr)
+                // a block that was not written or one the handover refused is freed, because no ownership moved (§3.5)
+                if (!written || SetClipboardData(CF_UNICODETEXT, block) == nullptr)
                     GlobalFree(block);
                 // the clipboard is closed on every path, because one left open blocks every other copy (§3.5)
                 CloseClipboard();
@@ -115,16 +113,13 @@ namespace albor::windows
 
             // override: hand out the text the clipboard carries, which is empty when it carries none (§3.5)
             [[nodiscard]] std::string text() const override {
-                // a host the process could not create cannot reach the clipboard, which ready reports first (§5.3)
-                if (!ready())
-                    return {};
+                // a host the process could not create cannot reach the clipboard, which an empty read reports (§5.3)
+                const HWND host = ready() ? clipboard_host() : nullptr;
                 // the format check answers before the clipboard is opened, which skips the open bracket (§3.5)
-                if (!IsClipboardFormatAvailable(CF_UNICODETEXT))
+                if (host == nullptr || !IsClipboardFormatAvailable(CF_UNICODETEXT))
                     return {};
-                // the host is the window the clipboard is opened over, which the retry drives (§5.3)
-                const HWND host = clipboard_host();
                 // an open the holder refuses is retried before the read reports nothing (§3.5)
-                if (host == nullptr || !open_clipboard(host))
+                if (!open_clipboard(host))
                     return {};
                 // the data handle is read while the clipboard is open, because it weakens outside the bracket (§3.5)
                 const HGLOBAL block = static_cast<HGLOBAL>(GetClipboardData(CF_UNICODETEXT));
@@ -156,10 +151,7 @@ namespace albor::windows
             // override: report whether the clipboard currently carries text, which a paste checks first (§3.5)
             [[nodiscard]] bool has_text() const override {
                 // an unreachable surface carries nothing, which the ready check answers before the format (§3.5)
-                if (!ready())
-                    return false;
-                // the format is readable without opening, which is what the availability call is for (§3.5)
-                return IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
+                return ready() && IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
             }
 
             // override: report whether the surface can reach a clipboard, which a caller checks before copying (§3.5)
