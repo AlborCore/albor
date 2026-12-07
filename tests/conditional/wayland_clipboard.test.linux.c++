@@ -344,6 +344,61 @@ TEST(WaylandClipboard, ReadsLegacyTextOnly) {
     window->close();
 }
 
+TEST(WaylandClipboard, PrefersUtf8OverTheLegacyFlavour) {
+    // arrange the clipboard and a focused window, which the source shares the seat with (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    WindowOptions options;
+    options.title = "albor-wayland-clipboard-preference";
+    options.size = Size{160.0f, 96.0f};
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    ASSERT_NE(window, nullptr);
+    window->show();
+    const std::shared_ptr<wayland::WaylandConnection> connection = wayland::WaylandConnection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionSource source(connection);
+    for (int attempt = 0; attempt < 100 && source.serial() == 0; ++attempt)
+        source.pump();
+    ASSERT_NE(source.serial(), 0u);
+    // act the source advertises the legacy and compatibility flavours together, which the order decides
+    ASSERT_TRUE(source.publish({"TEXT", "UTF8_STRING"}, "preferred"));
+    std::string text;
+    for (int attempt = 0; attempt < 20 && text != "preferred"; ++attempt) {
+        source.pump();
+        text = clipboard->text();
+    }
+    // assert the compatibility flavour won, which the preference order puts before the legacy one (§3.5)
+    EXPECT_EQ(text, "preferred");
+    EXPECT_EQ(source.last_mime(), "UTF8_STRING");
+    window->close();
+}
+
+TEST(WaylandClipboard, IgnoresASelectionWithNoTextFlavour) {
+    // arrange the clipboard and a focused window, which the source shares the seat with (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    WindowOptions options;
+    options.title = "albor-wayland-clipboard-opaque";
+    options.size = Size{160.0f, 96.0f};
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    ASSERT_NE(window, nullptr);
+    window->show();
+    const std::shared_ptr<wayland::WaylandConnection> connection = wayland::WaylandConnection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionSource source(connection);
+    for (int attempt = 0; attempt < 100 && source.serial() == 0; ++attempt)
+        source.pump();
+    ASSERT_NE(source.serial(), 0u);
+    // act the source advertises a flavour no paste can read, which the clipboard must ignore
+    ASSERT_TRUE(source.publish({"application/x-albor-clipboard-test"}, "opaque"));
+    for (int attempt = 0; attempt < 20; ++attempt)
+        source.pump();
+    // assert the selection carries no text, which an empty paste reports (§3.5)
+    EXPECT_FALSE(clipboard->has_text());
+    EXPECT_TRUE(clipboard->text().empty());
+    window->close();
+}
+
 TEST(WaylandClipboard, ReplacesTheSelection) {
     // arrange the clipboard and a focused window, which the source shares the seat with (§3.5)
     Clipboard* clipboard = process_clipboard();
