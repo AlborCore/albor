@@ -47,6 +47,7 @@ nav:
   - Concepts:
       - Properties and bindings: concepts/bindings.md
       - Commands: concepts/commands.md
+      - Clipboard: concepts/clipboard.md
       - Layout: concepts/layout.md
       - Rendering: concepts/rendering.md
       - Style and theming: concepts/theming.md

@@ -388,7 +388,9 @@ substitute: it lets X11 applications run on a Wayland host, which is the opposit
   copy the compositor does not offer back. A copy uses the latest input serial the client's own
   keyboard reported, so the seat accepts the selection; an unfocused programmatic copy that has no
   current serial is refused rather than installing a source the compositor cannot validate. The
-  suite runs under a seat-bearing Weston, because a seatless compositor carries no clipboard.
+  suite runs under a seat-bearing Weston, because a seatless compositor carries no clipboard. The
+  shared `PlatformClipboardContract` suite runs beside it in the same seat-bearing step, while the
+  seatless headless jobs exclude both.
 - **X11 clipboard** is the ICCCM `CLIPBOARD` selection, owned and served from a hidden 1x1 window on
   the shared X11 connection. A copy installs the window as owner and keeps the UTF-8 text; a paste
   asks the owner for `TARGETS`, then `UTF8_STRING`, falling back to `STRING` and `TEXT` converted to
@@ -398,12 +400,14 @@ substitute: it lets X11 applications run on a Wayland host, which is the opposit
   500 ms bound and stashes window events it passes, which the loop drains before it reads the next
   queued event, in arrival order. A `SELECTION_CLEAR`
   is checked against the server's current owner, because the clear our own release produces can
-  arrive after a later copy; the X11 suite proves both directions under Xvfb.
+  arrive after a later copy; the X11 suite proves both directions under Xvfb. The shared
+  `PlatformClipboardContract` suite runs beside it on the same Xvfb display.
 - A headless Weston has no seat, so real input devices and a compositor-driven popup dismissal
-  need a desktop session; the clipboard suite is excluded from the seatless runs and runs in the
-  Xvfb + Weston X11 step, where the seat exists. The suite covers activation's no-op fallback, the
-  popup dismissal rebuild is judged by code plus the framework's hide/show popup test, and an
-  outside press in the owner window is covered by the widget suite through the real input
+  need a desktop session; the shared clipboard contract suite and the Wayland clipboard suite are
+  excluded from the seatless runs and run in the Xvfb + Weston X11 step, where the seat exists. The
+  Wayland platform suite still runs on the headless compositor: it covers activation's no-op
+  fallback, the popup dismissal rebuild is judged by code plus the framework's hide/show popup test,
+  and an outside press in the owner window is covered by the widget suite through the real input
   dispatcher.
 
 ## CI
@@ -412,7 +416,9 @@ The Linux debug, release and coverage jobs run in `.github/workflows/build-linux
 lavapipe. Only the `linux-floor` job, which runs the floor check on `almalinux:9`, is disabled
 with `if: false`. The jobs
 install the Wayland, Pango, Cairo and D-Bus development packages, run `albor-linux-tests`
-after `albor-tests`, add a second run under a scale-2 Weston, run the X11 platform and clipboard
-suites on a bare Xvfb, and start a nested Weston on the same Xvfb for the seat-bearing Wayland
-clipboard suite. The AlmaLinux job also ends with
+after `albor-tests`, add a second run under a scale-2 Weston, run the shared clipboard contract
+suite and the X11 platform and clipboard suites on a bare Xvfb `:99`, and start a nested Weston
+with `--backend=x11-backend.so` on the same Xvfb for the seat-bearing Wayland clipboard and
+contract suites. The headless Weston runs exclude both clipboard suites, because a seatless
+compositor carries no clipboard. The AlmaLinux job also ends with
 `build/check-linux-floor.sh`, which rejects a newer `GLIBC`, `GLIBCXX` or `CXXABI`.

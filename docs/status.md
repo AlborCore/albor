@@ -98,11 +98,12 @@ are the framework's choice. The target map and advanced composition are on
 ## macOS support
 
 The macOS runtime and build baseline are in the Platforms table above. This section records the
-clipboard surface, which the macOS platform suite proves against the native pasteboard.
+clipboard surface, which the macOS platform suite and the shared contract suite prove against the
+native pasteboard.
 
 | abstraction | level | notes |
 | --- | --- | --- |
-| Clipboard | Full | `NSPasteboard` general pasteboard; an empty copy clears the surface, a string that cannot be encoded leaves it empty, and 12 platform tests prove the contract against the real pasteboard |
+| Clipboard | Full | `NSPasteboard` general pasteboard; an empty copy clears the surface, a string that cannot be encoded leaves it empty, and 12 platform tests prove the contract against the real pasteboard. The shared 8-test `PlatformClipboardContract` suite runs here too |
 
 ## Linux support
 
@@ -112,7 +113,8 @@ clipboard surface, which the macOS platform suite proves against the native past
 | Window roles and close request | Full | Normal, Dialog and Tool are parented toplevels; Popup uses `xdg_popup` + `xdg_positioner`; close veto is framework-enforced; a Wayland popup presents per-pixel alpha through the Vulkan swapchain or the CPU shared memory buffer, reports its card as the surface window geometry so a flip stays flush, reserves only the margin its card paints, forwards a margin press over the trigger to it and dismisses on any other press the owner receives, while an X11 popup presents through a 32-bit ARGB visual when a compositor owns `_NET_WM_CM_Sn` at creation and otherwise falls back to the opaque root visual with no margin, carrying the same press rule; a hidden window that returns to screen repeats the `xdg-shell` initial commit before any buffer, which a strict compositor accepts; the resolved chrome maps resize, minimize, fullscreen (maximize) and close onto the client-side frame capabilities, where maximize is offered only when resize and fullscreen both remain and its button is drawn disabled otherwise, a fixed window pins the xdg toplevel extent and resolves an unset minimize and maximize off, and X11 writes the matching Motif functions, while a server-side compositor or a manager that ignores the hints may still draw an action the protocol cannot remove |
 | Application icon and identity | Full | the Wayland toplevel `app_id` and the X11 `WM_CLASS` follow `Application::set_application_id`; the Wayland adapter attaches the `IconSet` through `xdg-toplevel-icon-v1` where the compositor advertises it, and X11 writes `_NET_WM_ICON`; the launcher icon still comes from the installed `.desktop` entry and its hicolor PNG, so a package confined to its own directory shows the toplevel icon where the protocol exists and the compositor placeholder where it does not |
 | Window modality and parent windows | Full | the framework gate enforces it before dispatch; Wayland has no native dialog role |
-| Clipboard | Full | Wayland carries the `wl_data_device` text selection with per-offer MIME tracking, advertised-flavour transfer and focus-aware reads; readiness follows the seat and the data-device manager, so a headless Weston has no clipboard. X11 carries the ICCCM `CLIPBOARD` selection on the shared connection: `TARGETS` probing, `UTF8_STRING` with `STRING` and `TEXT` fallbacks, `INCR` transfers above 64 KiB, an empty copy that disowns the selection and a local answer for a copy the process owns. Both suites prove copy, paste, selection replacement and empty clears; the X11 suite also proves incremental transfer and runs under Xvfb |
+| Clipboard (Wayland) | Full | the `wl_data_device` text selection with per-offer MIME tracking, advertised-flavour transfer and focus-aware reads; readiness follows the seat and the data-device manager, so a headless Weston has no clipboard. 12 platform tests prove copy, paste, selection replacement, empty clears, the own copy and the advertised-flavour fallbacks; the shared 8-test `PlatformClipboardContract` suite runs here too |
+| Clipboard (X11) | Full | the ICCCM `CLIPBOARD` selection on the shared connection: `TARGETS` probing, `UTF8_STRING` with `STRING` and `TEXT` fallbacks, `INCR` transfers above 64 KiB, an empty copy that disowns the selection and a local answer for a copy the process owns. 21 platform tests prove copy, paste, selection replacement, empty clears, incremental transfer and the Latin-1 targets under Xvfb; the shared 8-test `PlatformClipboardContract` suite runs here too |
 | IME and text composition | Partial | `text-input-v3`; candidate anchor; surrounding text is not sent yet |
 | DPI and scale factor | Full | fractional `wp_fractional_scale_v1` with `wp_viewporter`; integer output fallback, covered at scale 2 by the local container |
 | Event-loop frame pacing | Full | timerfd pacing |
@@ -147,7 +149,7 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | Application icon and identity | Full | per-window `WM_SETICON` for the title bar, Alt-Tab switcher and taskbar; `SetCurrentProcessExplicitAppUserModelID` groups the taskbar button; the executable icon remains an `.ico` resource the application embeds |
 | Window modality and parent windows | Full | WindowModal and ApplicationModal are enforced before dispatch; an owned dialog closes with its parent; opening activates it and closing restores the parent control (§5.1) |
 | Window events | Full | resize, DPI, close, pointer, keyboard, wheel, appearance |
-| Clipboard | Full | native Win32 clipboard with bounded `OpenClipboard` retries; a failed lock or handover frees the block, and an empty copy clears the surface; 15 platform tests prove ASCII, non-Latin, emoji surrogate pairs, multiline, embedded-NUL and 1 MiB round-trips, own-copy and cross-instance reads, empty clears, a non-text selection and a foreign-window read of the published block |
+| Clipboard | Full | native Win32 clipboard with bounded `OpenClipboard` retries; a failed lock or handover frees the block, and an empty copy clears the surface; 15 platform tests prove ASCII, non-Latin, emoji surrogate pairs, multiline, embedded-NUL and 1 MiB round-trips, own-copy and cross-instance reads, empty clears, a non-text selection and a foreign-window read of the published block. The shared 8-test `PlatformClipboardContract` suite runs here too |
 | IME and text composition | Full | `WM_IME_*`, candidate anchor and document selection; lifecycle test |
 | DPI and scale factor | Full | `WM_DPICHANGED` and authoritative metrics; 2 integration tests |
 | Event-loop frame pacing | Full | waitable timer thread; live tick test |

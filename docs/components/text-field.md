@@ -240,6 +240,41 @@ field->set_decorations({
 field->clear_decorations();
 ```
 
+## Clipboard and editing keys
+
+The field answers the editing chords through one portable binding set, which accepts either the
+`command` or the `control` modifier. `Cmd+V` therefore pastes on macOS and `Ctrl+V` on Windows,
+Wayland and X11, with no platform-specific field code. An `option`/`alt` chord is left for platform
+text and is not claimed.
+
+| chord | action |
+| --- | --- |
+| `Cmd+C` / `Ctrl+C` | copy the selection |
+| `Cmd+X` / `Ctrl+X` | cut the selection |
+| `Cmd+V` / `Ctrl+V` | paste at the caret over the selection |
+| `Cmd+A` / `Ctrl+A` | select all |
+| `Cmd+Z` / `Ctrl+Z` | undo |
+| `Cmd+Shift+Z` / `Ctrl+Shift+Z` | redo |
+
+`read_only` keeps copy and select-all, because neither edits the value, while cut and paste are
+refused. A single-line field strips the line breaks of a pasted run; a multi-line field keeps them
+and records one undo step for the paste.
+
+From C++:
+
+```cpp
+field->copy();
+field->cut();
+field->paste();
+field->select_all();
+field->undo();
+field->redo();
+field->set_clipboard(&surface);   // optional: the process clipboard is the default
+```
+
+The field reads and writes `process_clipboard()` unless `set_clipboard` hands it another surface.
+The surface and its platform mechanisms are described on [Clipboard](../concepts/clipboard.md).
+
 ## Notes
 
 - The `value:` assignment is a binding the property drives; `on_changed` is how the user's

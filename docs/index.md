@@ -31,6 +31,7 @@ every new feature lands here alongside its code.
 - **Concepts** — the cross-cutting machinery:
   [properties and bindings](concepts/bindings.md),
   [commands](concepts/commands.md),
+  [clipboard](concepts/clipboard.md),
   [layout](concepts/layout.md),
   [rendering](concepts/rendering.md),
   [style and theming](concepts/theming.md),
