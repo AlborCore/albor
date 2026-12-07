@@ -315,6 +315,35 @@ TEST(WaylandClipboard, ReadsUtf8StringOnly) {
     window->close();
 }
 
+TEST(WaylandClipboard, ReadsLegacyTextOnly) {
+    // arrange the clipboard and a focused window, which the source shares the seat with (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    WindowOptions options;
+    options.title = "albor-wayland-clipboard-legacy";
+    options.size = Size{160.0f, 96.0f};
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    ASSERT_NE(window, nullptr);
+    window->show();
+    const std::shared_ptr<wayland::WaylandConnection> connection = wayland::WaylandConnection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionSource source(connection);
+    for (int attempt = 0; attempt < 100 && source.serial() == 0; ++attempt)
+        source.pump();
+    ASSERT_NE(source.serial(), 0u);
+    // act the source advertises the legacy flavour only, which the receive request must name
+    ASSERT_TRUE(source.publish({"TEXT"}, "legacy"));
+    std::string text;
+    for (int attempt = 0; attempt < 20 && text != "legacy"; ++attempt) {
+        source.pump();
+        text = clipboard->text();
+    }
+    // assert the legacy flavour was requested, which the preference order must reach last (§3.5)
+    EXPECT_EQ(text, "legacy");
+    EXPECT_EQ(source.last_mime(), "TEXT");
+    window->close();
+}
+
 TEST(WaylandClipboard, ReplacesTheSelection) {
     // arrange the clipboard and a focused window, which the source shares the seat with (§3.5)
     Clipboard* clipboard = process_clipboard();
@@ -396,6 +425,44 @@ TEST(WaylandClipboard, OwnCopyRoundTrips) {
     EXPECT_GT(source.selection_count(), selections_before);
     EXPECT_FALSE(clipboard->has_text());
     EXPECT_TRUE(clipboard->text().empty());
+    // the process clipboard is rebuilt, because the test leaves an own source selected (§3.5)
+    const ClipboardFactory factory = clipboard_factory();
+    set_clipboard_factory(factory);
+    window->close();
+}
+
+TEST(WaylandClipboard, OwnCopySurvivesFocusRegain) {
+    // arrange the clipboard and a focused window, which the copy serial comes from (§3.5)
+    Clipboard* clipboard = process_clipboard();
+    ASSERT_NE(clipboard, nullptr);
+    WindowOptions options;
+    options.title = "albor-wayland-clipboard-regain";
+    options.size = Size{160.0f, 96.0f};
+    const std::unique_ptr<PlatformWindow> window = PlatformWindow::create(options);
+    ASSERT_NE(window, nullptr);
+    window->show();
+    const std::shared_ptr<wayland::WaylandConnection> connection = wayland::WaylandConnection::connect(std::string_view());
+    ASSERT_NE(connection, nullptr);
+    TestSelectionSource source(connection);
+    for (int attempt = 0; attempt < 100 && source.serial() == 0; ++attempt)
+        source.pump();
+    ASSERT_NE(source.serial(), 0u);
+    clipboard->set_text("own text");
+    for (int attempt = 0; attempt < 20; ++attempt)
+        source.pump();
+    ASSERT_EQ(clipboard->text(), "own text");
+    // act the window loses and regains focus, which replays the selection
+    const std::uint32_t serial_before = source.serial();
+    window->hide();
+    window->show();
+    for (int attempt = 0; attempt < 100 && source.serial() == serial_before; ++attempt)
+        source.pump();
+    ASSERT_NE(source.serial(), serial_before);
+    for (int attempt = 0; attempt < 50; ++attempt)
+        source.pump();
+    // assert the own text survives the replay, which the own record and its offer agree on (§3.5)
+    EXPECT_TRUE(clipboard->has_text());
+    EXPECT_EQ(clipboard->text(), "own text");
     // the process clipboard is rebuilt, because the test leaves an own source selected (§3.5)
     const ClipboardFactory factory = clipboard_factory();
     set_clipboard_factory(factory);
