@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -880,8 +881,13 @@ namespace albor::render
             RenderContext& begin_frame() override;
             void end_frame() override;
             [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override;
+            [[nodiscard]] std::vector<std::uint8_t> read_pixels_for(std::chrono::milliseconds budget) const override;
+            [[nodiscard]] std::size_t presented_frames() const override;
 
         private:
+            // read the finished target, waiting no longer than the budget when one is given (§6.3)
+            [[nodiscard]] std::vector<std::uint8_t> read_pixels_impl(std::optional<std::chrono::milliseconds> budget) const;
+
             // the implementation map begins with the colour target, which a resize replaces (§6.2, §6.3)
             void allocate(const WindowMetrics& extent);
 
@@ -1068,6 +1074,9 @@ namespace albor::render
 
             // how many frames finished on the current target, which a resize resets (§6.3)
             std::size_t m_finished = 0;
+
+            // how many frames the swapchain or the offscreen target took, which a capture reads (§6.3)
+            std::atomic<std::size_t> m_presented{0};
 
             // the metrics a resize asked for while a frame was in flight, which the end applies (§6.2)
             WindowMetrics m_pending_metrics;
@@ -1891,17 +1900,17 @@ namespace albor::render
             // the extent is the physical pixel size the device scale already applied (AD-27)
             const std::uint32_t width = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(extent.pixel_size.width));
             const std::uint32_t height = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(extent.pixel_size.height));
+            // the new target carries no finished or presented frame yet, which a failed allocate also resets (§6.3)
+            m_finished = 0;
+            m_presented.store(0, std::memory_order_relaxed);
             // the target is allocated at the physical pixel extent, and the read back copies out of it (§6.3)
             Image target;
             if (create_image(width, height, 1, TARGET_FORMAT, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_LAYOUT_UNDEFINED, target) != VK_SUCCESS) {
                 m_target = Image{};
-                m_finished = 0;
                 return;
             }
             // the buffers took the extent, so the previous target is replaced only now (§6.2)
             m_target = std::move(target);
-            // the new target carries no finished frame yet, so a read back waits for one (§6.3)
-            m_finished = 0;
             // a reallocated target has no pixels to preserve, so the next frame must be full (§6.1)
             m_target_initialized = false;
         }
@@ -2049,6 +2058,7 @@ namespace albor::render
             // the previous target is kept aside, so a refused resize leaves the surface on the extent it presented (§6.3)
             Image previous_target = std::move(m_target);
             const std::size_t previous_finished = m_finished;
+            const std::size_t previous_presented = m_presented.load(std::memory_order_relaxed);
             // the target is reallocated first, because a refused allocation leaves the swapchain untouched (§6.2)
             allocate(metrics);
             if (m_target.valid() && (m_surface == VK_NULL_HANDLE || create_swapchain(metrics))) {
@@ -2059,6 +2069,7 @@ namespace albor::render
             // the new extent did not take, so the extent the window already showed is restored with its target (§6.3)
             m_target = std::move(previous_target);
             m_finished = previous_finished;
+            m_presented.store(previous_presented, std::memory_order_relaxed);
         }
 
         bool AlborRenderSurface::retains_target() const {
@@ -2195,6 +2206,9 @@ namespace albor::render
                     m_target_initialized = true;
                     m_finished++;
                 }
+                // a presented frame, or an offscreen target, is one a capture may read, partial or not (§6.3)
+                if (presented || !m_handle.valid())
+                    m_presented.fetch_add(1, std::memory_order_relaxed);
                 // the damage is spent, so the next frame starts full unless told otherwise (§6.1)
                 m_damage.reset();
                 pending = m_resize_pending.exchange(false);
@@ -2339,7 +2353,31 @@ namespace albor::render
             return true;
         }
 
+        // wait one fence, reporting whether it signalled within the deadline when one is given (§6.3)
+        [[nodiscard]] bool wait_for_fence(VkDevice device, VkFence fence, const std::optional<std::chrono::steady_clock::time_point>& deadline) {
+            // an unbounded wait is the diagnostic path, which waits for the device (§6.3)
+            if (!deadline.has_value())
+                return vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+            // the remaining budget is what the fence gets, because the settle and the read share one deadline (§6.3)
+            const auto remaining = std::chrono::duration_cast<std::chrono::nanoseconds>(*deadline - std::chrono::steady_clock::now()).count();
+            // an expired deadline refuses rather than waits, which is what a capture needs (§6.3)
+            if (remaining <= 0)
+                return false;
+            // a fence that signals within the budget is the finished work the read copies (§6.3)
+            return vkWaitForFences(device, 1, &fence, VK_TRUE, static_cast<std::uint64_t>(remaining)) == VK_SUCCESS;
+        }
+
         std::vector<std::uint8_t> AlborRenderSurface::read_pixels() const {
+            // an unbounded read is the diagnostic path, which drains the queue (§6.3)
+            return read_pixels_impl(std::nullopt);
+        }
+
+        std::vector<std::uint8_t> AlborRenderSurface::read_pixels_for(std::chrono::milliseconds budget) const {
+            // a capture passes its deadline, so a device that never answers is a refusal (§6.3)
+            return read_pixels_impl(budget);
+        }
+
+        std::vector<std::uint8_t> AlborRenderSurface::read_pixels_impl(std::optional<std::chrono::milliseconds> budget) const {
             // the read records on the surface's own buffers, so the lock serializes it with the frames (§6.3)
             const std::lock_guard<std::mutex> lock(m_mutex);
             // a read before the first finished frame reports nothing (§6.3)
@@ -2357,7 +2395,27 @@ namespace albor::render
             }
             // every submitted frame is waited, so the target carries the pixels the read copies (§6.3)
             AlborRenderSurface& surface = const_cast<AlborRenderSurface&>(*this);
-            surface.wait_for_idle();
+            std::optional<std::chrono::steady_clock::time_point> deadline;
+            // the capture budget becomes one deadline that spans the frame wait and the read fence (§6.1, §6.3)
+            if (budget.has_value())
+                deadline = std::chrono::steady_clock::now() + *budget;
+            // a bounded read waits only the fences, which a device that never signals cannot extend (§6.3)
+            if (budget.has_value()) {
+                for (FrameSlot& slot : surface.m_slots) {
+                    // a slot with no submit has no fence to wait (§6.3)
+                    if (!slot.submitted)
+                        continue;
+                    // a fence that does not signal within the budget refuses the read (§6.3)
+                    if (!wait_for_fence(device_state().device, slot.fence, deadline))
+                        return {};
+                    // the slot is free once its fence signals (§6.3)
+                    slot.submitted = false;
+                }
+            }
+            // an unbounded read drains the queue, which a resize also needs (§6.3)
+            else {
+                surface.wait_for_idle();
+            }
             // the read records on the slot that submitted the last frame, which the wait left free (§6.3)
             FrameSlot& slot = surface.m_slots[m_last_slot];
             if (vkResetCommandBuffer(slot.command, 0) != VK_SUCCESS)
@@ -2375,7 +2433,8 @@ namespace albor::render
             vkCmdCopyImageToBuffer(slot.command, m_target.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_readback.buffer, 1, &region);
             if (!surface.submit_slot(slot, VK_NULL_HANDLE, 0, VK_NULL_HANDLE))
                 return {};
-            if (vkWaitForFences(device_state().device, 1, &slot.fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+            // the read submit is queued after the present, so waiting this fence also bounds the presentation (§6.3)
+            if (!wait_for_fence(device_state().device, slot.fence, deadline))
                 return {};
             slot.submitted = false;
             // the compositor hands the bytes bgra and the canonical order is rgba, so the read swaps the channels (AD-26)
@@ -2392,6 +2451,11 @@ namespace albor::render
                 }
             }
             return pixels;
+        }
+
+        std::size_t AlborRenderSurface::presented_frames() const {
+            // the count is the frames the swapchain took or the offscreen target finished at this extent (§6.3)
+            return m_presented.load(std::memory_order_relaxed);
         }
 
         void AlborRenderSurface::upload_textures(FrameSlot& slot) {

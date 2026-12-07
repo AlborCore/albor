@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -148,7 +149,7 @@ namespace albor
         // end the frame and present the frame state the begin kept, exactly once per begun frame (§6.1, §6.3)
         virtual void end_frame() = 0;
 
-        // report how many frames the surface has handed to its native target, which a diagnostic or test reads (§6.3)
+        // report how many frames the surface handed to its target, which a capture reads across threads (§6.1, §6.3)
         [[nodiscard]] virtual std::size_t presented_frames() const {
             // a surface with no native target presents nothing through this seam (§6.3)
             return 0;
@@ -158,6 +159,13 @@ namespace albor
         [[nodiscard]] virtual std::vector<std::uint8_t> read_pixels() const {
             // a surface that cannot read back reports nothing, which is a refusal rather than an error (§6.3)
             return {};
+        }
+
+        // read the last FINISHED frame back, waiting no longer than the budget on a device (§6.3)
+        [[nodiscard]] virtual std::vector<std::uint8_t> read_pixels_for(std::chrono::milliseconds budget) const {
+            // a surface that waits on no device reads at once, which the budget cannot shorten (§6.3)
+            (void)budget;
+            return read_pixels();
         }
     };
 } // namespace albor

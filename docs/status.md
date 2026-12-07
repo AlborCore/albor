@@ -26,7 +26,6 @@ limitation of the pre-release, not a defect that may be raised by a change.
 | #7 manifest consistency suite | neither | delivered by `build/check-manifest-consistency.py`; no longer blocks stable |
 | #11 physical pixel lengths | accepted | AD-27 defers density to the surface; codegen refuses the unit deliberately |
 | #97 devrt/preview font-selection properties | accepted | Dev/Test tooling only, excluded from Release at link time |
-| #117 occluded capture can block the UI thread | blocks stable | a hang is not an acceptable pre-release limitation for an application |
 | #257 Codecov coverage | neither | already delivered in #258; the issue is stale and closed |
 | #20, #31–#36, #89, #114, #119–#122, #232 | accepted | enhancements, benchmarks and documentation outside the pre-release contract |
 
@@ -174,7 +173,7 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | Manifest, glue generator and C++ codegen | Full | generated facades build on Windows |
 | Dev runtime and hot swap | Dev/Test | excluded from Release at link time |
 | LSP, preview host and inspector | Dev/Test | excluded from Release at link time |
-| Automation core and MCP server | Dev/Test | named-pipe transport; 15 transport tests and four host MCP exchange tests, including a deferred capture reply, a client that leaves with a reply pending, a reply the last window's command wrote surviving the stop, and screenshots; layout bounds, pointer/key input and typed value, state and range reads |
+| Automation core and MCP server | Dev/Test | named-pipe transport; 15 transport tests and ten host tests, including a deferred capture reply, a client that leaves with a reply pending, a capture that answers a budget refusal without wedging the pump, a lost device and an expired read refusal, a reply the last window's command wrote surviving the stop, and screenshots; layout bounds, pointer/key input and typed value, state and range reads |
 | Accessibility | Full with gaps | UI Automation; 25 suite tests including a client walk; range and text writes, expand/collapse and radio-group selection patterns exposed; a publish that changed the roots raises `ChildrenInvalidated` on the window; only structure is announced, so state, name, selection and focus changes raise no event |
 | Examples (`hello-world`, `form`, `vertical-slice`, `app-icon`) | Full | all build on macOS; the vertical slice is driven end to end through the MCP automation host and captures PNG frames; `app-icon` sets the application icon and identity from the generated asset |
 

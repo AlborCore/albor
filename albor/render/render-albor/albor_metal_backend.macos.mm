@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -352,8 +354,13 @@ namespace albor::render
             RenderContext& begin_frame() override;
             void end_frame() override;
             [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override;
+            [[nodiscard]] std::vector<std::uint8_t> read_pixels_for(std::chrono::milliseconds budget) const override;
+            [[nodiscard]] std::size_t presented_frames() const override;
 
         private:
+            // read the finished target, waiting no longer than the budget when one is given (§6.3)
+            [[nodiscard]] std::vector<std::uint8_t> read_pixels_impl(std::optional<std::chrono::milliseconds> budget) const;
+
             // allocate the colour target the frame draws into, which a resize replaces (§6.2)
             void allocate();
 
@@ -464,6 +471,9 @@ namespace albor::render
             // how many frames finished on the current target, which a resize resets (§4.3)
             std::size_t m_finished = 0;
 
+            // how many frames reached the drawable or the offscreen target, which a capture reads (§6.3)
+            std::atomic<std::size_t> m_presented{0};
+
             // the metrics a resize asked for while a frame was in flight, which the end applies (§6.2)
             WindowMetrics m_pending_metrics;
 
@@ -521,6 +531,8 @@ namespace albor::render
             }
             // the new target carries no finished frame yet, so a read back waits for one (§6.3)
             m_finished = 0;
+            // the replaced target carries no presented frame yet, so a capture refuses until one lands (§6.3)
+            m_presented.store(0, std::memory_order_relaxed);
             // a reallocated target has no pixels to preserve, so the next frame must be full (§6.1)
             m_target_initialized = false;
         }
@@ -1073,6 +1085,9 @@ namespace albor::render
                 profile_commit(commit_scope.elapsed_ms());
                 // the frame counts once it is submitted, which a read back then waits on (§4.3)
                 m_finished++;
+                // a drawable the layer granted, or an offscreen target, is a frame a capture may read (§6.3)
+                if (m_layer == nil || drawable != nil)
+                    m_presented.fetch_add(1, std::memory_order_relaxed);
             }
             // the recorded present includes the wait, the encode and the blit, which the profile reports (§6.3)
             profile_present(present_scope.elapsed_ms());
@@ -1094,6 +1109,16 @@ namespace albor::render
         }
 
         std::vector<std::uint8_t> AlborRenderSurface::read_pixels() const {
+            // an unbounded read is the diagnostic path, which waits for the device (§6.3)
+            return read_pixels_impl(std::nullopt);
+        }
+
+        std::vector<std::uint8_t> AlborRenderSurface::read_pixels_for(std::chrono::milliseconds budget) const {
+            // a capture passes its deadline, so a device that never answers is a refusal (§6.3)
+            return read_pixels_impl(budget);
+        }
+
+        std::vector<std::uint8_t> AlborRenderSurface::read_pixels_impl(std::optional<std::chrono::milliseconds> budget) const {
             // a read before the first finished frame reports nothing (§6.3)
             if (m_target == nil || m_finished == 0 || m_begun)
                 return {};
@@ -1106,16 +1131,60 @@ namespace albor::render
                 id<MTLBuffer> readback = [device_state().device newBufferWithLength:row_bytes * height options:MTLResourceStorageModeShared];
                 // the copy needs a command buffer of its own, because the frame already completed (§6.3)
                 id<MTLCommandBuffer> command = [device_state().queue commandBuffer];
-                id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+                id<MTLBlitCommandEncoder> blit = command == nil ? nil : [command blitCommandEncoder];
+                // a buffer or encoder the device refused is a refusal, because no copy can be observed (§6.3)
+                if (readback == nil || command == nil || blit == nil)
+                    return {};
                 [blit copyFromTexture:m_target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(width, height, 1) toBuffer:readback destinationOffset:0 destinationBytesPerRow:row_bytes destinationBytesPerImage:row_bytes * height];
                 [blit endEncoding];
+                // the completion is what a bounded read waits on, because waitUntilCompleted has no deadline (§6.3)
+                struct Completion
+                {
+                    // the lock the handler and the reader share (§6.3)
+                    std::mutex mutex;
+
+                    // the condition the reader waits on (§6.3)
+                    std::condition_variable condition;
+
+                    // whether the command finished (§6.3)
+                    bool done = false;
+                };
+                const std::shared_ptr<Completion> completion = std::make_shared<Completion>();
+                [command addCompletedHandler:^(id<MTLCommandBuffer>) {
+                  // the readback stays alive with the command, so a timed out read keeps its buffer (§6.3)
+                  (void)readback;
+                  // the lock is taken because the reader publishes its wait through the same cell (§6.3)
+                  const std::lock_guard<std::mutex> lock(completion->mutex);
+                  // the flag is raised last, so a reader that sees it sees the finished copy (§6.3)
+                  completion->done = true;
+                  // the reader is woken, because a bounded wait must end on the completion (§6.3)
+                  completion->condition.notify_all();
+                }];
                 [command commit];
-                [command waitUntilCompleted];
+                {
+                    // the lock is taken for the wait, because the handler changes the flag under it (§6.3)
+                    std::unique_lock<std::mutex> lock(completion->mutex);
+                    // a bounded read refuses on its deadline, which keeps the capture off the ui thread (§6.1, §6.3)
+                    if (budget.has_value()) {
+                        // an expired budget reports nothing, which the capture states as a refusal (§6.3)
+                        if (!completion->condition.wait_for(lock, *budget, [&completion] { return completion->done; }))
+                            return {};
+                    }
+                    // an unbounded read is the diagnostic path, which waits for the device (§6.3)
+                    else {
+                        completion->condition.wait(lock, [&completion] { return completion->done; });
+                    }
+                }
                 // the bytes are already canonical premultiplied rgba8, which the target format guarantees (§6.3, AD-26)
                 std::vector<std::uint8_t> pixels(row_bytes * height);
                 std::memcpy(pixels.data(), readback.contents, pixels.size());
                 return pixels;
             }
+        }
+
+        std::size_t AlborRenderSurface::presented_frames() const {
+            // the count is the frames that reached a drawable, or the offscreen target at the current extent (§6.3)
+            return m_presented.load(std::memory_order_relaxed);
         }
 
         // the one device the process draws through, which the lazy build fills on first use

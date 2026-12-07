@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <vector>
 
@@ -31,4 +32,7 @@ namespace albor
 
     // read a surface back into a screenshot, which is what a parity check and an automation capture both do (§6.3, AD-10)
     [[nodiscard]] Screenshot capture_surface(const RenderSurface& surface);
+
+    // read a surface back within a budget, which a capture uses so an occluded window cannot stall it (§6.1, §6.3)
+    [[nodiscard]] Screenshot capture_surface(const RenderSurface& surface, std::chrono::milliseconds budget);
 } // namespace albor

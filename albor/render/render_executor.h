@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -47,6 +48,9 @@ namespace albor
 
         // block until the render thread has no pending frame, which a test or a capture synchronizes on (§6.1)
         void flush();
+
+        // block until the render thread settles, reporting whether the budget expired first (§6.1, §6.3)
+        [[nodiscard]] bool flush_for(std::chrono::milliseconds budget);
 
         // stop the render thread after it finishes the frame it already started (§6.1)
         void stop();

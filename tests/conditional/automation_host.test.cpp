@@ -1,12 +1,16 @@
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -17,12 +21,14 @@
 #include "albor/automation/capture_commands.h"
 #include "albor/automation/command_commands.h"
 #include "albor/automation/host/automation_host.h"
+#include "albor/automation/host/capture_target.h"
 #include "albor/automation/host/host_state.h"
 #include "albor/automation/host/input_commands.h"
 #include "albor/automation/semantic_commands.h"
 #include "albor/core/dev_hook.h"
 #include "albor/core/json.h"
 #include "albor/core/paint.h"
+#include "albor/render/render-software/software_render_surface.h"
 #include "albor/render/render-software/software_renderer_backend.h"
 #include "albor/render/render_context.h"
 #include "albor/render/render_executor.h"
@@ -300,6 +306,247 @@ std::optional<std::string> HostClient::try_read_line() {
     std::string line = pending.substr(0, newline);
     pending.erase(0, newline + 1);
     return line;
+}
+
+namespace
+{
+    // the backend that parks the render thread inside one frame, which is a drawable that never arrives (§6.1)
+    class GatedRendererBackend final : public albor::RendererBackend
+    {
+    public:
+        [[nodiscard]] bool ready() const override { return true; }
+
+        [[nodiscard]] std::unique_ptr<albor::RenderSurface> create_surface(albor::NativeWindowHandle, const albor::WindowMetrics&) override { return nullptr; }
+
+        void resize_surface(albor::RenderSurface&, const albor::WindowMetrics&) override {}
+
+        albor::FrameOutcome execute_frame(albor::RenderSurface&, const albor::FrameScene&) override {
+            // the lock is taken because the test waits on the parked frame (§6.1)
+            std::unique_lock<std::mutex> lock(m_mutex);
+            // the arrival is published, because the capture must start while the frame is in flight (§6.1)
+            m_arrived = true;
+            // the test is woken, which makes the capture start deterministic (§6.1)
+            m_condition.notify_all();
+            // the frame parks until the test releases it, which no drawable would otherwise end (§6.1)
+            m_condition.wait(lock, [this] { return m_released; });
+            return albor::FrameOutcome::Presented;
+        }
+
+        // wait until the render thread is parked inside one frame (§6.1)
+        void wait_until_arrived() {
+            // the lock is taken because the render thread raises the flag under it (§6.1)
+            std::unique_lock<std::mutex> lock(m_mutex);
+            // the wait ends when the frame arrived, which is the state the capture needs (§6.1)
+            m_condition.wait(lock, [this] { return m_arrived; });
+        }
+
+        // let the parked frame finish, which releases the render thread (§6.1)
+        void release() {
+            {
+                // the lock is taken because the render thread reads the flag under it (§6.1)
+                const std::lock_guard<std::mutex> lock(m_mutex);
+                // the flag ends the park, which lets the executor finish the frame (§6.1)
+                m_released = true;
+            }
+            // the render thread is woken, because it waits for the release (§6.1)
+            m_condition.notify_all();
+        }
+
+        ~GatedRendererBackend() override { release(); }
+
+    private:
+        // the lock the park and the arrival share (§6.1)
+        std::mutex m_mutex;
+
+        // the condition the test and the render thread wait on (§6.1)
+        std::condition_variable m_condition;
+
+        // whether the render thread reached the parked frame (§6.1)
+        bool m_arrived = false;
+
+        // whether the test released the parked frame (§6.1)
+        bool m_released = false;
+    };
+
+    // the surface that reports a presented frame yet hands back no bytes, which a capture must refuse (§6.3)
+    class EmptyReadSurface final : public albor::RenderSurface
+    {
+    public:
+        explicit EmptyReadSurface(albor::WindowMetrics metrics, bool valid = true) :
+            m_valid(valid), m_metrics(metrics), m_surface(albor::software::SoftwareRenderSurface::create(metrics)) {}
+
+        [[nodiscard]] bool valid() const override { return m_valid; }
+
+        [[nodiscard]] const albor::WindowMetrics& metrics() const override { return m_metrics; }
+
+        void resize(const albor::WindowMetrics& metrics) override {
+            // the delegate follows the extent, because the interface hands out its context (§6.2)
+            m_metrics = metrics;
+            m_surface->resize(metrics);
+        }
+
+        albor::RenderContext& begin_frame() override { return m_surface->begin_frame(); }
+
+        void end_frame() override { m_surface->end_frame(); }
+
+        [[nodiscard]] std::size_t presented_frames() const override { return 1; }
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels() const override { return {}; }
+
+        [[nodiscard]] std::vector<std::uint8_t> read_pixels_for(std::chrono::milliseconds budget) const override {
+            // a delay spends the capture budget, which is what an occluded device looks like (§6.3)
+            if (read_delay > std::chrono::milliseconds::zero())
+                std::this_thread::sleep_for(read_delay);
+            (void)budget;
+            return {};
+        }
+
+        // the delay a read spends before it reports nothing, which an expiry test sets (§6.3)
+        std::chrono::milliseconds read_delay{0};
+
+    private:
+        // whether the surface can present, which a lost device test turns off (§6.3)
+        bool m_valid;
+
+        // the metrics the capture reads, which the surface reports (§6.3)
+        albor::WindowMetrics m_metrics;
+
+        // the raster that owns the context the interface requires, which no draw reaches (§6.2)
+        std::unique_ptr<albor::software::SoftwareRenderSurface> m_surface;
+    };
+} // namespace
+
+TEST(AutomationHost, ACaptureOfASurfaceWithNoPresentedFrameRefusesBeforeTheWait) {
+    // arrange a surface that never presented and a render thread parked in one frame (§6.1, §6.3)
+    albor::software::SoftwareRendererBackend backend;
+    const albor::WindowMetrics metrics = albor::WindowMetrics::from_logical(albor::Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<albor::RenderSurface> surface = backend.create_surface(albor::NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    GatedRendererBackend gated;
+    albor::RenderExecutor executor(&gated);
+    const std::shared_ptr<const albor::FrameScene> scene = std::make_shared<const albor::FrameScene>(albor::FrameScene::from_primitives(metrics, albor::Color::rgb(0.0f, 0.0f, 0.0f), {}));
+    ASSERT_TRUE(executor.submit(*surface, scene));
+    gated.wait_until_arrived();
+    int root = 0;
+    const albor::dev::WindowBinding binding{.root = &root, .surface = surface.get(), .executor = &executor};
+    // act the capture sees no presented frame, which it refuses before the settle (§6.3)
+    const albor::automation::CapturedFrame frame = albor::automation::capture_window(binding, std::chrono::milliseconds(10));
+    // assert the refusal names the missing frame rather than the budget, because the surface was refused first (§6.3)
+    EXPECT_EQ(frame.error, "the window has not presented a frame at its current size");
+    EXPECT_TRUE(frame.pixels.empty());
+    // cleanup the parked frame is released, so the executor can stop (§6.1)
+    gated.release();
+    executor.flush();
+}
+
+TEST(AutomationHost, ACaptureThatReadsNothingRefusesTheFrame) {
+    // arrange a surface that reports a presented frame yet hands back no bytes (§6.3)
+    EmptyReadSurface surface(albor::WindowMetrics::from_logical(albor::Size{8.0f, 8.0f}, 1.0f));
+    albor::RenderExecutor executor(nullptr);
+    int root = 0;
+    const albor::dev::WindowBinding binding{.root = &root, .surface = &surface, .executor = &executor};
+    // act the capture settles at once and reads nothing (§6.3)
+    const albor::automation::CapturedFrame frame = albor::automation::capture_window(binding, std::chrono::milliseconds(50));
+    // assert the refusal names the missing frame rather than the budget, because the read returned early (§6.3)
+    EXPECT_EQ(frame.error, "the window has not presented a frame at its current size");
+    EXPECT_TRUE(frame.pixels.empty());
+}
+
+TEST(AutomationHost, ACaptureOfALostDeviceRefusesAfterTheSettle) {
+    // arrange a surface that presented once but lost its device (§6.3)
+    EmptyReadSurface surface(albor::WindowMetrics::from_logical(albor::Size{8.0f, 8.0f}, 1.0f), false);
+    albor::RenderExecutor executor(nullptr);
+    int root = 0;
+    const albor::dev::WindowBinding binding{.root = &root, .surface = &surface, .executor = &executor};
+    // act the capture settles at once and then sees the surface cannot present (§6.3)
+    const albor::automation::CapturedFrame frame = albor::automation::capture_window(binding, std::chrono::milliseconds(50));
+    // assert the refusal names the device rather than a frame or the budget (§6.3)
+    EXPECT_EQ(frame.error, "the window cannot present a frame");
+    EXPECT_TRUE(frame.pixels.empty());
+}
+
+TEST(AutomationHost, ACaptureWhoseReadExpiresAnswersTheBudget) {
+    // arrange a surface whose read spends the whole budget without producing bytes (§6.3)
+    EmptyReadSurface surface(albor::WindowMetrics::from_logical(albor::Size{8.0f, 8.0f}, 1.0f));
+    surface.read_delay = std::chrono::milliseconds(40);
+    albor::RenderExecutor executor(nullptr);
+    int root = 0;
+    const albor::dev::WindowBinding binding{.root = &root, .surface = &surface, .executor = &executor};
+    // act a twenty millisecond budget expires during the read (§6.3)
+    const albor::automation::CapturedFrame frame = albor::automation::capture_window(binding, std::chrono::milliseconds(20));
+    // assert the expired read answers the budget refusal (§6.3)
+    EXPECT_EQ(frame.error, "the window did not present a frame within the capture budget");
+    EXPECT_TRUE(frame.pixels.empty());
+}
+
+TEST(AutomationHost, AZeroBudgetCaptureRefusesInsteadOfWaiting) {
+    // arrange a presented surface and an idle executor (§6.3)
+    albor::software::SoftwareRendererBackend backend;
+    const albor::WindowMetrics metrics = albor::WindowMetrics::from_logical(albor::Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<albor::RenderSurface> surface = backend.create_surface(albor::NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    albor::RenderContext& frame = surface->begin_frame();
+    frame.draw_rect(albor::Rect::from_origin_size(albor::Point{0.0f, 0.0f}, albor::Size{8.0f, 8.0f}), albor::Paint{.fill = albor::Color::rgb(0.1f, 0.2f, 0.8f)});
+    surface->end_frame();
+    albor::RenderExecutor executor(&backend);
+    int root = 0;
+    const albor::dev::WindowBinding binding{.root = &root, .surface = surface.get(), .executor = &executor};
+    // act a zero budget leaves no time for the settle (§6.1, §6.3)
+    const albor::automation::CapturedFrame shot = albor::automation::capture_window(binding, std::chrono::milliseconds(0));
+    // assert the budget refusal, because an expired budget is never a wait (§6.3)
+    EXPECT_EQ(shot.error, "the window did not present a frame within the capture budget");
+    EXPECT_TRUE(shot.pixels.empty());
+}
+
+TEST(AutomationHost, AStalledCaptureAnswersARefusalWithoutWedgingThePump) {
+    // arrange a presented surface and a render thread parked in a second frame, which is an occluded window (§6.1)
+    albor::software::SoftwareRendererBackend backend;
+    const albor::WindowMetrics metrics = albor::WindowMetrics::from_logical(albor::Size{8.0f, 8.0f}, 1.0f);
+    const std::unique_ptr<albor::RenderSurface> surface = backend.create_surface(albor::NativeWindowHandle{}, metrics);
+    ASSERT_NE(surface, nullptr);
+    albor::RenderContext& frame = surface->begin_frame();
+    frame.draw_rect(albor::Rect::from_origin_size(albor::Point{0.0f, 0.0f}, albor::Size{8.0f, 8.0f}), albor::Paint{.fill = albor::Color::rgb(0.1f, 0.2f, 0.8f)});
+    surface->end_frame();
+    GatedRendererBackend gated;
+    albor::RenderExecutor executor(&gated);
+    const std::shared_ptr<const albor::FrameScene> scene = std::make_shared<const albor::FrameScene>(albor::FrameScene::from_primitives(metrics, albor::Color::rgb(0.0f, 0.0f, 0.0f), {}));
+    ASSERT_TRUE(executor.submit(*surface, scene));
+    gated.wait_until_arrived();
+    // act the host observes the window, which starts the endpoint and permits the capture (§10.3)
+    int root = 0;
+    albor::automation::AutomationHost& host = albor::automation::AutomationHost::instance();
+    host.bind(albor::dev::WindowBinding{.root = &root, .surface = surface.get(), .executor = &executor, .has_tree = false});
+    ASSERT_TRUE(host.running());
+    // the token the client presents is the one the transport published (§10.3, AD-10)
+    std::ifstream token_file(host.paths().token);
+    std::string token;
+    std::getline(token_file, token);
+    ASSERT_FALSE(token.empty());
+    HostClient client = HostClient::connect_to(host.paths().socket);
+    ASSERT_GE(client.fd, 0);
+    // the handshake answers before the capture, because every request needs it (§10.3, AD-10)
+    const std::string handshake = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"_meta\":{\"albor/token\":" + albor::core::Json(token).to_string() + "}}}";
+    client.send(handshake);
+    (void)client.read_line(host);
+    // act the first capture waits its budget and answers a refusal (§6.1, §6.3)
+    client.send("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"capture.screenshot\",\"arguments\":{}}}");
+    const std::optional<albor::core::Json> first = albor::core::Json::parse(client.read_line(host));
+    // assert the refusal states the budget, because the parked frame never settles (§6.3)
+    ASSERT_TRUE(first.has_value());
+    const albor::core::Json* first_error = first->member("error");
+    ASSERT_NE(first_error, nullptr);
+    EXPECT_EQ(first_error->member("message")->as_string(), "the window did not present a frame within the capture budget");
+    // act a second capture arrives while the frame is still parked, which must not wedge the pump (§6.3)
+    client.send("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"capture.screenshot\",\"arguments\":{}}}");
+    const std::optional<albor::core::Json> second = albor::core::Json::parse(client.read_line(host));
+    // assert the second capture answers the same refusal, because the pump returned again (§6.3)
+    ASSERT_TRUE(second.has_value());
+    const albor::core::Json* second_error = second->member("error");
+    ASSERT_NE(second_error, nullptr);
+    EXPECT_EQ(second_error->member("message")->as_string(), "the window did not present a frame within the capture budget");
+    // cleanup the parked frame is released and the binding stops the endpoint (§6.1, §10.3)
+    gated.release();
+    host.unbind(&root);
 }
 
 TEST(AutomationHost, AScreenshotCrossesTheSocketAsAnImage) {
