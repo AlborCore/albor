@@ -1443,6 +1443,23 @@ TEST(TextFieldKeyboardChecks, ThePasteKeyPastes) {
     EXPECT_TRUE(event.handled);
 }
 
+TEST(TextFieldKeyboardChecks, ThePasteKeyPastesWithControl) {
+    // arrange
+    EditingTextEngine engine;
+    HoldingClipboard clipboard;
+    clipboard.carried = "XYZ";
+    TextField field(nullptr, &engine, "Albor");
+    field.set_clipboard(&clipboard);
+    field.set_caret(3);
+    Event event{.kind = EventKind::KeyDown, .key = Key::V};
+    event.modifiers.control = true;
+    // act
+    field.dispatch_event(event);
+    // assert
+    EXPECT_EQ(field.value(), "AlbXYZor");
+    EXPECT_TRUE(event.handled);
+}
+
 TEST(TextFieldKeyboardChecks, TheSelectAllKeySpansTheValue) {
     // arrange
     EditingTextEngine engine;

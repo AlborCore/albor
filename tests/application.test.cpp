@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "albor/application/task_queue.h"
 #include "albor/application/timer.h"
 #include "albor/application/ui_timer.h"
+#include "albor/core/clipboard.h"
 #include "albor/render/icon_set.h"
 #include "albor/render/resource_factory.h"
 #include "albor/ui/ui_event.h"
@@ -1677,6 +1679,52 @@ TEST(PlatformEventLoopFactory, InstalledFactoryBuildsTheLoop) {
     // assert
     EXPECT_NE(built, nullptr);
     set_platform_event_loop_factory(nullptr);
+}
+
+TEST(Application, BuildsTheProcessClipboardBeforeTheEventLoopStarts) {
+    // arrange a counting clipboard factory, which the run must ask for before the loop starts (§3.5)
+    const ClipboardFactory saved = clipboard_factory();
+    std::size_t built = 0;
+    set_clipboard_factory([&built] {
+        built++;
+        return std::unique_ptr<Clipboard>();
+    });
+    set_platform_event_loop_factory([] { return std::unique_ptr<PlatformEventLoop>(new TestEventLoop()); });
+    Application application;
+    // act
+    const int code = application.run();
+    // assert the clipboard was built once, which the run does before the loop (§3.5)
+    EXPECT_EQ(built, 1u);
+    EXPECT_EQ(code, 0);
+    set_platform_event_loop_factory(nullptr);
+    set_clipboard_factory(saved);
+}
+
+TEST(Application, BuildsTheProcessClipboardBeforeTheFirstWindow) {
+    // arrange a counting clipboard factory and a window factory that records what it saw (§3.5)
+    const ClipboardFactory saved_clipboard = clipboard_factory();
+    std::size_t built = 0;
+    bool window_saw_clipboard = false;
+    set_clipboard_factory([&built] {
+        built++;
+        return std::unique_ptr<Clipboard>();
+    });
+    set_platform_window_factory([&built, &window_saw_clipboard](const WindowOptions&) -> std::unique_ptr<PlatformWindow> {
+        // the window is built after the clipboard, which a pre-startup selection depends on (§3.5)
+        window_saw_clipboard = built > 0;
+        return std::make_unique<TestPlatformWindow>();
+    });
+    set_platform_event_loop_factory([] { return std::unique_ptr<PlatformEventLoop>(new TestEventLoop()); });
+    Application application;
+    // act
+    const WindowHandle handle = application.create_window(WindowOptions{});
+    // assert the clipboard was built before the window factory ran (§3.5)
+    EXPECT_TRUE(handle.valid());
+    EXPECT_EQ(built, 1u);
+    EXPECT_TRUE(window_saw_clipboard);
+    set_platform_event_loop_factory(nullptr);
+    set_platform_window_factory(nullptr);
+    set_clipboard_factory(saved_clipboard);
 }
 
 TEST(Application, AFactorylessDefaultApplicationRecordsItsRequests) {

@@ -157,7 +157,7 @@ jobs:
             exit 1
           fi
           export WAYLAND_DISPLAY=wayland-0
-          ./albor-linux-tests --gtest_filter='-X11Platform.*'
+          ./albor-linux-tests --gtest_filter='-X11Platform.*:WaylandClipboard.*'
 
       - name: linux wayland tests at scale 2
         if: matrix.enable
@@ -181,7 +181,7 @@ jobs:
           fi
           export WAYLAND_DISPLAY=wayland-scale
           export ALBOR_EXPECT_SCALE=2
-          ./albor-linux-tests --gtest_filter='-X11Platform.*'
+          ./albor-linux-tests --gtest_filter='-X11Platform.*:WaylandClipboard.*'
 
       # the headless weston the suite runs on does not advertise xdg-toplevel-icon-v1, so the icon client path would stay
       # uncovered (BDG-12); labwc does advertise it and runs headless without a session bus, so the icon tests prove the
@@ -218,13 +218,17 @@ jobs:
               ./albor-linux-tests --gtest_filter="WaylandPlatform.*Icon*"
             '
 
-      - name: linux x11 tests
+      - name: linux x11 and wayland clipboard tests
         if: matrix.enable
         working-directory: .build-${{ matrix.preset }}/tests
         run: |
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-x11"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
           Xvfb :99 -screen 0 1280x1024x24 > "$RUNNER_TEMP/xvfb.log" 2>&1 &
           xvfb_pid=$!
-          trap 'kill "$xvfb_pid" 2>/dev/null || true' EXIT
+          weston_pid=""
+          trap 'kill "$xvfb_pid" 2>/dev/null || true; kill "$weston_pid" 2>/dev/null || true' EXIT
           for attempt in $(seq 1 50); do
             if [ -S /tmp/.X11-unix/X99 ]; then
               break
@@ -235,6 +239,24 @@ jobs:
           unset WAYLAND_DISPLAY
           unset XDG_SESSION_TYPE
           ./albor-linux-tests --gtest_filter='X11Platform.*:AlborVulkanWindowChecks.*'
+          weston --backend=x11-backend.so --socket=wayland-clipboard --idle-time=0 --no-config > "$RUNNER_TEMP/weston-clipboard.log" 2>&1 &
+          weston_pid=$!
+          for attempt in $(seq 1 50); do
+            if [ -S "$XDG_RUNTIME_DIR/wayland-clipboard" ]; then
+              break
+            fi
+            sleep 0.1
+          done
+          if [ ! -S "$XDG_RUNTIME_DIR/wayland-clipboard" ]; then
+            cat "$RUNNER_TEMP/xvfb.log" "$RUNNER_TEMP/weston-clipboard.log"
+            exit 1
+          fi
+          export WAYLAND_DISPLAY=wayland-clipboard
+          if ! ./albor-linux-tests --gtest_list_tests --gtest_filter='WaylandClipboard.*' | grep -q '^  '; then
+            echo "no WaylandClipboard tests were built" >&2
+            exit 1
+          fi
+          ./albor-linux-tests --gtest_filter='WaylandClipboard.*'
 
       - name: linux example smoke on wayland
         if: matrix.enable
@@ -466,7 +488,7 @@ jobs:
             exit 1
           fi
           export WAYLAND_DISPLAY=wayland-0
-          ./albor-linux-tests
+          ./albor-linux-tests --gtest_filter='-WaylandClipboard.*'
 
       - name: linux wayland tests at scale 2
         working-directory: .build-release/tests
@@ -489,7 +511,7 @@ jobs:
           fi
           export WAYLAND_DISPLAY=wayland-scale
           export ALBOR_EXPECT_SCALE=2
-          ./albor-linux-tests
+          ./albor-linux-tests --gtest_filter='-WaylandClipboard.*'
 
       - name: symbol floor
         run: bash build/check-linux-floor.sh .build-release
