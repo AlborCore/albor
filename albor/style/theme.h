@@ -297,6 +297,9 @@ namespace albor
         // the placeholder an empty field draws, per state, which sits de-emphasised behind the value (§6.1)
         Color text_field_placeholder[5] = {Color{0.58f, 0.60f, 0.64f, 1.0f}, Color{0.62f, 0.64f, 0.68f, 1.0f}, Color{0.58f, 0.60f, 0.64f, 1.0f}, Color{0.42f, 0.44f, 0.48f, 1.0f}, Color{0.58f, 0.60f, 0.64f, 1.0f}};
 
+        // the line numbers an editable field shows, per state, which stay distinct from its placeholder (§6.1)
+        Color text_field_line_number[5] = {Color{0.58f, 0.60f, 0.64f, 1.0f}, Color{0.62f, 0.64f, 0.68f, 1.0f}, Color{0.58f, 0.60f, 0.64f, 1.0f}, Color{0.42f, 0.44f, 0.48f, 1.0f}, Color{0.58f, 0.60f, 0.64f, 1.0f}};
+
         // the caret an editable field draws, per state, which is the bar the user edits between (§6.1)
         Color text_field_caret[5] = {Color{0.94f, 0.96f, 0.98f, 1.0f}, Color{1.0f, 1.0f, 1.0f, 1.0f}, Color{0.86f, 0.89f, 0.93f, 1.0f}, Color{0.52f, 0.55f, 0.60f, 1.0f}, Color{0.94f, 0.96f, 0.98f, 1.0f}};
 
@@ -485,6 +488,12 @@ namespace albor
 
         // replace one state of the entry, which is what a derived palette writes (§6.1)
         void set_text_field_placeholder(ControlState state, Color value);
+
+        // replace the line-number colour of the normal state of an editable field (§6.1)
+        void set_text_field_line_number(Color value);
+
+        // replace one state of the line-number colour (§6.1)
+        void set_text_field_line_number(ControlState state, Color value);
 
         // replace the caret colour of the normal state of an editable field (§6.1)
         void set_text_field_caret(Color value);

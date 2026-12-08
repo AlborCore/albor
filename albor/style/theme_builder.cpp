@@ -161,6 +161,12 @@ namespace albor
         theme.set_text_field_placeholder(ControlState::Pressed, Color::rgba(on_surface.red, on_surface.green, on_surface.blue, 0.55f));
         theme.set_text_field_placeholder(ControlState::Disabled, Color::rgba(on_surface.red, on_surface.green, on_surface.blue, 0.35f));
         theme.set_text_field_placeholder(ControlState::Focused, Color::rgba(on_surface.red, on_surface.green, on_surface.blue, 0.55f));
+        // line numbers remain secondary but clearer than a placeholder (§6.1)
+        theme.set_text_field_line_number(ControlState::Normal, Color::rgba(on_surface.red, on_surface.green, on_surface.blue, 0.72f));
+        theme.set_text_field_line_number(ControlState::Hovered, Color::rgba(on_surface.red, on_surface.green, on_surface.blue, 0.72f));
+        theme.set_text_field_line_number(ControlState::Pressed, Color::rgba(on_surface.red, on_surface.green, on_surface.blue, 0.72f));
+        theme.set_text_field_line_number(ControlState::Disabled, Color::rgba(on_surface.red, on_surface.green, on_surface.blue, 0.45f));
+        theme.set_text_field_line_number(ControlState::Focused, Color::rgba(on_surface.red, on_surface.green, on_surface.blue, 0.72f));
         // a caret reads as a bar of the text itself, so it follows the same family (§6.1)
         theme.set_text_field_caret(ControlState::Normal, on_surface);
         theme.set_text_field_caret(ControlState::Hovered, lighten(on_surface, 0.1f));

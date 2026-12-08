@@ -87,6 +87,7 @@ namespace albor
             theme.set_scrollbar_thumb(state, red);
             theme.set_text_field_text(state, red);
             theme.set_text_field_placeholder(state, green);
+            theme.set_text_field_line_number(state, blue);
             theme.set_text_field_caret(state, blue);
             theme.set_text_field_selection(state, white);
             theme.set_focus_ring(state, red);
@@ -105,11 +106,15 @@ namespace albor
             EXPECT_EQ(theme.palette().scrollbar_thumb[index], red);
             EXPECT_EQ(theme.palette().text_field_text[index], red);
             EXPECT_EQ(theme.palette().text_field_placeholder[index], green);
+            EXPECT_EQ(theme.palette().text_field_line_number[index], blue);
             EXPECT_EQ(theme.palette().text_field_caret[index], blue);
             EXPECT_EQ(theme.palette().text_field_selection[index], white);
             EXPECT_EQ(theme.palette().focus_ring[index], red);
             EXPECT_EQ(theme.palette().canvas_background[index], green);
         }
+        // the shorthand writes only the normal state, which is the common role edit (§6.1)
+        theme.set_text_field_line_number(white);
+        EXPECT_EQ(theme.palette().text_field_line_number[state_index(ControlState::Normal)], white);
     }
 
     TEST(Theme, TheSurfaceRoundTrips) {
@@ -467,6 +472,27 @@ namespace albor
         EXPECT_FALSE(light.metrics().scrollbar_overlay);
         EXPECT_FLOAT_EQ(light.metrics().scrollbar_extent, 10.0f);
         EXPECT_FLOAT_EQ(light.palette().tab_selection_plate[state_index(ControlState::Normal)].alpha, 0.0f);
+    }
+
+    TEST(ThemePresets, EveryPresetSetsASeparateLineNumberColourForBothSchemes) {
+        // arrange the light and dark accents the builder derives every preset from (§6.1)
+        const Accents light_accents{.surface = Color::rgb(0.925f, 0.925f, 0.930f), .on_surface = Color::rgb(0.18f, 0.18f, 0.20f), .accent = Color::rgb(0.20f, 0.55f, 0.90f), .outline = Color::rgb(0.55f, 0.57f, 0.60f)};
+        const Accents dark_accents{.surface = Color::rgb(0.125f, 0.125f, 0.135f), .on_surface = Color::rgb(0.92f, 0.94f, 0.96f), .accent = Color::rgb(0.20f, 0.55f, 0.90f), .outline = Color::rgb(0.42f, 0.44f, 0.48f)};
+        // each preset shares the builder's line-number role, which keeps platforms at the same colour contract (§6.1)
+        const Theme themes[] = {ThemeBuilder::light(light_accents), ThemeBuilder::dark(dark_accents), Theme::macos(light_accents, ColorScheme::Light), Theme::macos(dark_accents, ColorScheme::Dark), Theme::fluent(light_accents, ColorScheme::Light), Theme::fluent(dark_accents, ColorScheme::Dark), Theme::pro_dark(dark_accents)};
+        for (const Theme& theme : themes) {
+            // the active number colour follows the text's hue at the dedicated 72 percent strength (§6.1)
+            const Color active = theme.palette().text_field_line_number[state_index(ControlState::Normal)];
+            const Color text = theme.palette().text_field_text[state_index(ControlState::Normal)];
+            EXPECT_EQ(active.red, text.red);
+            EXPECT_EQ(active.green, text.green);
+            EXPECT_EQ(active.blue, text.blue);
+            EXPECT_FLOAT_EQ(active.alpha, 0.72f);
+            // the disabled number remains visible but recedes to the disabled role's strength (§6.1)
+            EXPECT_FLOAT_EQ(theme.palette().text_field_line_number[state_index(ControlState::Disabled)].alpha, 0.45f);
+            // the number no longer inherits the weaker placeholder treatment (§6.1)
+            EXPECT_NE(active, theme.palette().text_field_placeholder[state_index(ControlState::Normal)]);
+        }
     }
 
     TEST(ThemePresets, ADerivedCardCarriesItsCaptionInEitherScheme) {

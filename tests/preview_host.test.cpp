@@ -621,6 +621,26 @@ TEST(PreviewHostChecks, WritingTheMultiLineStateLeavesTheReadOnlyStateAlone) {
     EXPECT_FALSE(field->read_only());
 }
 
+TEST(PreviewHostChecks, AFieldCarriesItsLineNumberOption) {
+    // arrange a field requesting its logical line-number gutter (§8.2)
+    const std::string source = R"UI(component NumberedEditor {
+    TextField {
+        id: notes;
+        multiline: true;
+        line_numbers: true;
+    }
+})UI";
+    BindingEngine engine;
+    // act
+    preview::PreviewResult result = preview::build(source, engine);
+    // assert the property was accepted and the preview applies it (§11.2, §12.2)
+    EXPECT_EQ(result.diagnostics, 0U);
+    ASSERT_NE(result.root, nullptr);
+    TextField* field = dynamic_cast<TextField*>(find_first(*result.root, [](UiNode& node) { return dynamic_cast<TextField*>(&node) != nullptr; }));
+    ASSERT_NE(field, nullptr);
+    EXPECT_TRUE(field->line_numbers());
+}
+
 TEST(PreviewHostChecks, TheWrittenFontSizeReachesAFieldAndNotOnlyALabel) {
     // arrange a field writing its size, which a label and a field both own (§9.1)
     const std::string source = R"UI(component SizedField {

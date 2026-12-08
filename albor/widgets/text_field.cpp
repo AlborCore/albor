@@ -2,10 +2,12 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <string_view>
 #include <utility>
 
 #include "albor/animation/animation_engine.h"
 #include "albor/commands/command.h"
+#include "albor/text/line_break.h"
 #include "albor/widgets/scroll_thumb.h"
 #include "albor/widgets/scroll_wheel.h"
 
@@ -22,6 +24,27 @@ namespace albor
         // how close to the end still counts as following it, which absorbs float rounding (§8.2)
         constexpr float FOLLOW_END_EPSILON = 0.5f;
 
+        // count the logical lines the value contains, including an empty line after a trailing break (§8.2)
+        std::size_t logical_line_count(std::string_view value) {
+            std::size_t count = 1;
+            for (std::size_t index = 0; index < value.size();) {
+                // a hard break opens the next logical line and advances over the whole sequence (§9.1)
+                const std::size_t length = hard_line_break_length(value, index);
+                // ordinary text advances one byte, because a break may begin at a later byte (§9.1)
+                if (length == 0) {
+                    index++;
+                    continue;
+                }
+                // every hard break, including a paired CRLF, counts once (§8.2)
+                count++;
+                index += length;
+            }
+            return count;
+        }
+
+        // report whether a shaped row begins a logical line rather than a wrapped continuation (§9.1)
+        bool begins_logical_line(std::string_view value, std::size_t byte) { return byte == 0 || (byte <= value.size() && hard_line_break_start_before(value, byte) != byte); }
+
         // report whether a byte is whitespace, the fallback word boundary of §8.3
         bool is_space_byte(char value) { return value == ' ' || value == '\t' || value == '\n' || value == '\r' || value == '\v' || value == '\f'; }
     } // namespace
@@ -37,8 +60,8 @@ namespace albor
         const bool was_at_end = at_scroll_end();
         // the metrics are asked for once, because every dimension reads them (§8.2)
         const ControlMetrics& m = metrics();
-        // the gutter is reserved whenever the policy asks for one, so a bar never rewraps the run it appeared over (§8.2)
-        const float gutter = bar_reserved() ? bar_extent() : 0.0f;
+        // both gutters are reserved before wrapping, so neither a bar nor a number column reflows the run (§8.2)
+        const float gutter = (bar_reserved() ? bar_extent() : 0.0f) + line_number_gutter_width();
         // a multi line field wraps at the width the parent offers, which is the ceiling the measure phase carries (§8.2)
         if (m_multiline && m_text_engine != nullptr) {
             // the ceiling is honoured in run space, because the inset and the gutter sit outside the run (§8.2)
@@ -47,12 +70,22 @@ namespace albor
             m_measure_width = ceiling;
             // both runs are laid out at that ceiling, because the hint wraps like the value (§8.2)
             m_layout = m_text_engine->measure(m_value, ceiling, m_font_size, m_font_spec);
+            // a trailing hard break names one final empty row, which the text engine does not emit (§8.2)
+            complete_trailing_line(m_layout, m_value);
             m_placeholder_layout = m_text_engine->measure(m_placeholder, ceiling, m_font_size, m_font_spec);
+            // a trailing break in the hint also owns its final row (§8.2)
+            complete_trailing_line(m_placeholder_layout, m_placeholder);
+            // a composition is rewrapped too when its temporary labels widened the gutter (§8.2, §8.3)
+            if (m_line_numbers && has_marked_text() && !m_marked_composed.empty()) {
+                m_marked_layout = m_text_engine->measure(m_marked_composed, ceiling, m_font_size, m_font_spec);
+                complete_trailing_line(m_marked_layout, m_marked_composed);
+            }
         }
         // the content is the widest of the value run and the hint run, because an empty field shows the hint (§8.2)
         const float run_width = std::max(m_layout.size.width, m_placeholder_layout.size.width) + m.text_field_padding * 2.0f + gutter;
-        // the height is the run height, because a field vertically centres the line it draws (§8.2)
-        const float run_height = std::max(m_layout.size.height, m_placeholder_layout.size.height);
+        // the height includes the number labels, because an empty field may still show its first line (§8.2)
+        const float line_number_height = m_line_number_layouts.empty() ? 0.0f : m_line_number_layouts.front().size.height;
+        const float run_height = std::max(std::max(m_layout.size.height, m_placeholder_layout.size.height), line_number_height);
         // the content is at least the minimum extent the metrics carry, and at least the children (§8.2)
         Size content{.width = std::max(run_width, m.text_field_minimum.width), .height = std::max(run_height, m.text_field_minimum.height)};
         // the children are measured too, because a widget is a component and they are part of its content (§8.1, §8.2)
@@ -83,10 +116,8 @@ namespace albor
         // a field with no area draws nothing, which keeps an unarranged field invisible (§6.1)
         if (bounds().empty())
             return;
-        // the metrics are asked for once, because the inset and the caret read them (§8.2)
-        const ControlMetrics& m = metrics();
-        // the text starts one inset in, because the value never touches the plate edge (§8.2)
-        const Point origin{.x = bounds().x + m.text_field_padding, .y = 0.0f};
+        // the text starts after the inset and optional number column, because neither may overlap the run (§8.2)
+        const Point origin = text_origin();
         // the value is what the field shows when it has one, the hint beside nothing, and the mark over both (§8.3)
         const bool shows_placeholder = !has_marked_text() && m_value.empty() && !m_placeholder.empty();
         // the run that paints is the one the present state displays (§6.1)
@@ -105,6 +136,8 @@ namespace albor
             paint_decoration_backgrounds(context, visible, Point{.x = origin.x, .y = draw_y}, draw_y);
         // the selection is painted under the value, because a highlight sits behind the text it covers (§6.1)
         paint_selection(context);
+        // the labels follow the same visible rows as the value, without joining its selection (§8.2)
+        paint_line_numbers(context, displayed, draw_y);
         // the hint or the value or the mark records at the inset and the scrolled top (§6.1)
         if (!visible.empty())
             context.draw_text(visible, Point{.x = origin.x, .y = draw_y}, {.fill = resolve(has_marked_text() ? value_colors() : (shows_placeholder ? placeholder_colors() : value_colors()), has_marked_text() ? m_foreground : (shows_placeholder ? m_placeholder_foreground : m_foreground))});
@@ -306,6 +339,66 @@ namespace albor
         }
     }
 
+    void TextField::paint_line_numbers(RenderContext& context, const TextLayout& displayed, float draw_y) const {
+        // a single line field or an unshaped column has no labels to record (§8.2, §9.1)
+        if (!m_multiline || !m_line_numbers || m_line_number_layouts.empty())
+            return;
+        // a composition uses its own row map and labels until the input method commits (§8.3, §9.1)
+        const bool composing = has_marked_text() && !m_marked_composed.empty() && m_marked_layout.run != nullptr && !m_marked_line_number_layouts.empty();
+        const std::vector<TextLayout>& labels = composing ? m_marked_line_number_layouts : m_line_number_layouts;
+        const float column_width = composing ? std::max(m_line_number_column_width, m_marked_line_number_column_width) : m_line_number_column_width;
+        if (column_width <= 0.0f)
+            return;
+        const TextLayout& rows = composing ? m_marked_layout : (m_value.empty() && displayed.run != nullptr ? displayed : m_layout);
+        // row byte offsets belong to whichever string produced the displayed run (§9.1)
+        const std::string_view row_text = composing ? std::string_view(m_marked_composed) : std::string_view(m_value);
+        // an empty field still has a first logical line, even when neither the value nor hint shaped a row (§8.2)
+        if (rows.run == nullptr || rows.run->lines().empty()) {
+            const TextLayout& label = labels.front();
+            if (label.run == nullptr || label.run->lines().empty())
+                return;
+            // the label aligns to the field's resolved content position when no value row supplies a baseline (§8.2)
+            const float top = aligned_top(label);
+            // the label sits at the leading inset and ends at the number column's trailing edge (§8.2)
+            const float x = bounds().x + metrics().text_field_padding + column_width - label.size.width;
+            // the number uses its dedicated palette role, with the subdued field colour as the unthemed fallback (§6.1)
+            context.draw_text(label, Point{.x = x, .y = top}, {.fill = resolve(line_number_colors(), m_placeholder_foreground)});
+            return;
+        }
+        // the inset starts the number column, which the text origin follows after the reserved gap (§8.2)
+        const float column_left = bounds().x + metrics().text_field_padding;
+        // the active clip bounds number labels just as it bounds the text (§6.2)
+        const Rect clip = context.clip();
+        // the value's first row is logical line one, which later hard breaks advance (§8.2)
+        std::size_t logical_line = 1;
+        const std::vector<ShapedRun::Line>& rows_now = rows.run->lines();
+        for (std::size_t index = 0; index < rows_now.size(); index++) {
+            // the row is read once, because its byte start distinguishes a hard break from a wrap (§9.1)
+            const ShapedRun::Line& row = rows_now[index];
+            // a continuation row keeps its logical number, while a hard break opens the next one (§8.2)
+            const bool starts_line = begins_logical_line(row_text, row.start_byte);
+            if (index > 0 && starts_line)
+                logical_line++;
+            // a wrapped continuation has no duplicate label (§8.2)
+            if (!starts_line || logical_line > labels.size())
+                continue;
+            // a label without a shaped glyph run has no text to draw (§9.1)
+            const TextLayout& label = labels[logical_line - 1];
+            if (label.run == nullptr || label.run->lines().empty())
+                continue;
+            // the label line carries its own baseline, which is aligned to the corresponding text row (§9.1)
+            const ShapedRun::Line& label_row = label.run->lines().front();
+            const float top = draw_y + row.origin.y - label_row.origin.y;
+            // a label outside the clip records no visible pixels (§6.2)
+            if (top + label.size.height < clip.y || top > clip.y + clip.height)
+                continue;
+            // the label is right aligned within the reserved number column (§8.2)
+            const float x = column_left + column_width - label.size.width;
+            // the label uses its dedicated palette role, independent of placeholder styling (§6.1)
+            context.draw_text(label, Point{.x = x, .y = top}, {.fill = resolve(line_number_colors(), m_placeholder_foreground)});
+        }
+    }
+
     Rect TextField::selection_rect(std::size_t index, std::size_t span_start, std::size_t span_end) const {
         // a run without the line names nothing to paint, which a stale index can ask for (§9.1)
         if (m_layout.run == nullptr || index >= m_layout.run->lines().size())
@@ -315,16 +408,16 @@ namespace albor
         // a line the span does not touch highlights nothing (§8.3)
         if (line.end_byte <= span_start || line.start_byte >= span_end)
             return Rect{};
-        // the metrics carry the inset, which is where the run starts (§8.2)
-        const ControlMetrics& metrics_now = metrics();
+        // the text origin carries the inset and optional line-number gutter (§8.2)
+        const float origin_x = text_origin().x;
         // the highlight covers the span within the line, which the bytes of this line bound (§8.3)
         const std::size_t first = std::max(span_start, line.start_byte);
         // the highlight stops at the last byte the span reaches on this line (§8.3)
         const std::size_t last = std::min(span_end, line.end_byte);
         // the highlight runs from the first byte's pen and stops at the last one's (§9.1)
-        const float start_x = bounds().x + metrics_now.text_field_padding + line.origin.x + m_layout.run->x_at_byte(index, first);
+        const float start_x = origin_x + line.origin.x + m_layout.run->x_at_byte(index, first);
         // the right edge is the pen the last byte of the span sits at (§9.1)
-        const float end_x = bounds().x + metrics_now.text_field_padding + line.origin.x + m_layout.run->x_at_byte(index, last);
+        const float end_x = origin_x + line.origin.x + m_layout.run->x_at_byte(index, last);
         // the run hangs where the text paint places it, carried up by the scroll (§8.2)
         const float draw_y = content_top() - m_scroll_offset;
         // the line box ties the highlight to the ascent and descent the line was measured at (§9.1)
@@ -648,6 +741,9 @@ namespace albor
             const std::size_t end = asked.second;
             // the commit resolves the mark, because the provisional string never entered the value (§8.3)
             m_marked.clear();
+            m_marked_composed.clear();
+            m_marked_line_number_layouts.clear();
+            m_marked_line_number_column_width = 0.0f;
             m_marked_layout = TextLayout{};
             // the replacement is one edit, which signals once (§8)
             replace_range(start, end, event.text);
@@ -660,6 +756,8 @@ namespace albor
                 return;
             // the event is claimed, so no ancestor reacts to the same mark (§8.3)
             event.handled = true;
+            // the old width is compared with the provisional column after its labels are shaped (§8.2)
+            const float previous_gutter_width = line_number_gutter_width();
             // the mark replaces the held one, which an empty one renounces (§8.3)
             m_marked = event.text;
             // the display run is what the composed text measures as one (§9.1)
@@ -678,13 +776,33 @@ namespace albor
                 composed.insert(span_start, m_marked);
                 // the mark run shapes at the ceiling the value used, so it wraps the same way (§9.1)
                 m_marked_layout = m_text_engine->measure(composed, m_measure_width, m_font_size, m_font_spec);
+                // a composed string ending in a hard break also owns its final empty row (§8.2)
+                complete_trailing_line(m_marked_layout, composed);
+                // a non-empty mark gets labels for every provisional logical line (§8.2)
+                if (!m_marked.empty())
+                    refresh_marked_line_number_layouts(composed);
+                else {
+                    // a cleared mark releases its temporary label cache (§8.3)
+                    m_marked_line_number_layouts.clear();
+                    // a cleared mark leaves no temporary column extent (§8.2)
+                    m_marked_line_number_column_width = 0.0f;
+                }
+                // the row map must read the same bytes the composed layout shaped (§9.1)
+                m_marked_composed = std::move(composed);
             }
             else {
                 // no engine means no display run, which is what an unmeasurable mark is (§9.1)
                 m_marked_layout = TextLayout{};
+                // an unmeasurable mark has no label rows to resolve (§9.1)
+                m_marked_line_number_layouts.clear();
+                m_marked_line_number_column_width = 0.0f;
+                m_marked_composed.clear();
             }
-            // a mark is visual only, because the value it did not touch did not change (§8.3)
-            invalidate();
+            // a changed temporary extent reflows the mark and the value together (§8.2)
+            if (line_number_gutter_width() != previous_gutter_width)
+                invalidate_layout();
+            else
+                invalidate();
             return;
         }
         // a press inside the plate puts the caret on the byte it lands over (§8.3, §9.1)
@@ -973,6 +1091,21 @@ namespace albor
         return m_multiline;
     }
 
+    void TextField::set_line_numbers(bool line_numbers) {
+        // an unchanged option needs no new layout or frame (§8.2)
+        if (m_line_numbers == line_numbers)
+            return;
+        // the option is stored first, so the measure pass sees the requested gutter (§8.2)
+        m_line_numbers = line_numbers;
+        // the number column changes the available wrap width and the paint (§8.2)
+        remeasure();
+    }
+
+    bool TextField::line_numbers() const {
+        // the getter reports the authored option, even while the field is single-line (§8.2)
+        return m_line_numbers;
+    }
+
     void TextField::set_content_align(Align align) {
         // an unchanged alignment redraws nothing, because the run hangs where it hung (§6.1)
         if (m_content_align == align)
@@ -994,6 +1127,9 @@ namespace albor
             return;
         // the size is stored first, so the invalidation walks a field that already knows its metrics (§9.1)
         m_font_size = font_size;
+        // the cached labels use the old size, so the next measure reshapes them (§9.1)
+        m_line_number_layouts.clear();
+        m_line_number_column_width = 0.0f;
         // a size change resizes both runs, so the layout passes must run again (§8.2, §9.1)
         remeasure();
     }
@@ -1006,6 +1142,9 @@ namespace albor
     void TextField::set_font_family(std::string family) {
         // the family is stored, because the next measure resolves the face through it (§9.1, AD-34)
         m_font_spec.family = std::move(family);
+        // the cached labels use the old face, so the next measure reshapes them (§9.1)
+        m_line_number_layouts.clear();
+        m_line_number_column_width = 0.0f;
         // a family change may resize both runs, so the layout passes must run again (§8.2, §9.1)
         remeasure();
     }
@@ -1013,6 +1152,9 @@ namespace albor
     void TextField::set_font_weight(FontWeight weight) {
         // the weight is stored, because the next measure resolves the face through it (§9.1, AD-34)
         m_font_spec.weight = weight;
+        // the cached labels use the old weight, so the next measure reshapes them (§9.1)
+        m_line_number_layouts.clear();
+        m_line_number_column_width = 0.0f;
         // a weight change may resize both runs, so the layout passes must run again (§8.2, §9.1)
         remeasure();
     }
@@ -1020,6 +1162,9 @@ namespace albor
     void TextField::set_font_fallback(std::vector<std::string> fallback) {
         // the fallback chain is stored, because the next measure resolves the face through it (§9.1, AD-34)
         m_font_spec.fallback = std::move(fallback);
+        // the cached labels use the old fallback, so the next measure reshapes them (§9.1)
+        m_line_number_layouts.clear();
+        m_line_number_column_width = 0.0f;
         // a fallback change may resize both runs, so the layout passes must run again (§8.2, §9.1)
         remeasure();
     }
@@ -1144,8 +1289,8 @@ namespace albor
         // a run the engine did not shape resolves nothing, so the start of the value stands (§9.1)
         if (m_layout.run == nullptr || m_layout.run->lines().empty())
             return 0;
-        // the row hangs at its own origin inside the inset, which is where x is measured from (§8.2)
-        const float x = logical_point.x - (bounds().x + metrics().text_field_padding + m_layout.run->lines()[index].origin.x);
+        // the row hangs at its own origin after the number gutter, which is where x is measured from (§8.2)
+        const float x = logical_point.x - (text_origin().x + m_layout.run->lines()[index].origin.x);
         // the run maps the position on that row to a byte, clamping past both ends (§9.1)
         return caret_byte_on_line(index, m_layout.run->byte_at_x(index, std::max(0.0f, x)));
     }
@@ -1523,8 +1668,6 @@ namespace albor
         // an empty mark has no bar to paint, which is what renouncing is (§8.3)
         if (m_marked_layout.run == nullptr || m_marked_layout.run->lines().empty() || m_marked.empty())
             return;
-        // the metrics carry the inset, which is where the run starts (§8.2)
-        const ControlMetrics& m = metrics();
         // the mark covers the bytes the caret commit opened in the composed string (§8.3)
         const std::size_t from = std::min(m_caret, m_value.size());
         const std::size_t to = std::min(from + m_marked.size(), m_value.size() + m_marked.size());
@@ -1541,8 +1684,8 @@ namespace albor
             const std::size_t first = std::max(from, line.start_byte);
             const std::size_t last = std::min(to, line.end_byte);
             // the underline starts where the caret held the composed run's bytes (§8.3)
-            const float start_x = bounds().x + m.text_field_padding + line.origin.x + m_marked_layout.run->x_at_byte(index, first);
-            const float end_x = bounds().x + m.text_field_padding + line.origin.x + m_marked_layout.run->x_at_byte(index, last);
+            const float start_x = text_origin().x + line.origin.x + m_marked_layout.run->x_at_byte(index, first);
+            const float end_x = text_origin().x + line.origin.x + m_marked_layout.run->x_at_byte(index, last);
             // the bar is one thin line under the baseline, which is where a mark reads (§8.3)
             context.draw_rect(Rect{.x = start_x, .y = draw_y + line.origin.y + 1.0f, .width = std::max(0.0f, end_x - start_x), .height = 1.0f}, {.fill = resolve(caret_colors(), m_caret_foreground)});
         }
@@ -1669,12 +1812,12 @@ namespace albor
         const std::size_t clamped = std::min(m_caret, m_value.size());
         // a run the engine did not shape gives the bar the plate height, because there is no line to hang from (§9.1)
         if (m_layout.run == nullptr || m_layout.run->lines().empty())
-            return Rect{.x = bounds().x + m.text_field_padding, .y = bounds().y, .width = m.text_field_caret_width, .height = bounds().height};
+            return Rect{.x = text_origin().x, .y = bounds().y, .width = m.text_field_caret_width, .height = bounds().height};
         // the line the caret hangs on is the one its byte resolves to, which is what a caret crosses lines by (§9.1)
         const std::size_t index = m_layout.run->line_at_byte(clamped);
         const ShapedRun::Line& line = m_layout.run->lines()[index];
         // the x is one inset in plus the run offset, which is where the caret stands over the value (§9.1)
-        const float x = bounds().x + m.text_field_padding + line.origin.x + m_layout.run->x_at_byte(index, clamped);
+        const float x = text_origin().x + line.origin.x + m_layout.run->x_at_byte(index, clamped);
         // the run hangs where the paint places it, carried up by the scroll (§8.2)
         const float draw_y = content_top() - m_scroll_offset;
         // the line box is the ascent and descent of the caret's own line, which a line above the first hangs lower (§9.1)
@@ -1684,10 +1827,10 @@ namespace albor
     }
 
     Point TextField::text_origin() const {
-        // the metrics carry the inset, which is where the text starts (§8.2)
+        // the metrics carry the inset and number gutter, which is where the text starts (§8.2)
         const ControlMetrics& m = metrics();
         // the first byte paints where the run hangs, carried up by the scroll like the value and the caret (§8.2)
-        return Point{.x = bounds().x + m.text_field_padding, .y = content_top() - m_scroll_offset};
+        return Point{.x = bounds().x + m.text_field_padding + line_number_gutter_width(), .y = content_top() - m_scroll_offset};
     }
 
     void TextField::set_on_change(std::function<void(const std::string&)> handler) {
@@ -1797,6 +1940,18 @@ namespace albor
     bool TextField::owns_vertical_scroll() const {
         // a multi line field keeps its own viewport, which a container must not scroll again (§8.2)
         return m_multiline;
+    }
+
+    float TextField::line_number_gutter_width() const {
+        // a single-line field or an unavailable label has no reserved number column (§8.2)
+        if (!m_multiline || !m_line_numbers || m_line_number_layouts.empty())
+            return 0.0f;
+        // a provisional line count may widen the column until its edit is committed (§8.2, §8.3)
+        const float column_width = has_marked_text() ? std::max(m_line_number_column_width, m_marked_line_number_column_width) : m_line_number_column_width;
+        if (column_width <= 0.0f)
+            return 0.0f;
+        // the existing field inset separates the right-aligned labels from the value (§8.2)
+        return column_width + std::max(0.0f, metrics().text_field_padding);
     }
 
     float TextField::bar_extent() const {
@@ -2092,10 +2247,22 @@ namespace albor
         // a multi line field keeps its breaks, because a break is one of the characters it edits (§8.3)
         if (m_multiline)
             return text;
-        // the breaks are removed, because one line field has no row for them (§8.3)
-        const auto is_line_break = [](char c) { return c == '\n' || c == '\r'; };
-        text.erase(std::remove_if(text.begin(), text.end(), is_line_break), text.end());
-        return text;
+        // the single line result is built without breaks, so every supported sequence can be dropped whole (§8.3)
+        std::string stripped;
+        stripped.reserve(text.size());
+        for (std::size_t index = 0; index < text.size();) {
+            // a hard break advances over all of its bytes and contributes nothing to the value (§9.1)
+            const std::size_t length = hard_line_break_length(text, index);
+            // a sequence that begins here is removed whole, including a paired CRLF (§9.1)
+            if (length != 0) {
+                index += length;
+                continue;
+            }
+            // every other byte is one line of text and is copied unchanged (§9.1)
+            stripped.push_back(text[index]);
+            index++;
+        }
+        return stripped;
     }
 
     void TextField::record_edit(std::string before_value, std::size_t before_caret) {
@@ -2240,7 +2407,9 @@ namespace albor
         // the line edges are the ones the home and end keys reach, so the two gestures agree (§8.3)
         const std::size_t resolved = std::min(byte, m_value.size());
         // a break terminates the line before it, so a click on the break belongs to that line (§8.3)
-        const std::size_t anchor = resolved > 0 && is_line_break_byte(resolved) ? resolved - 1 : resolved;
+        const std::size_t break_start = is_line_break_byte(resolved) ? hard_line_break_start_at(m_value, resolved) : resolved;
+        // a whole encoded break folds back to the content byte before it, which is the line anchor (§8.3)
+        const std::size_t anchor = break_start > 0 ? break_start - 1 : break_start;
         select_range(line_start_byte(anchor), line_end_byte(anchor), extend);
     }
 
@@ -2248,8 +2417,8 @@ namespace albor
         // an offset past the value names no break, because there is no byte to read (§8.3)
         if (byte >= m_value.size())
             return false;
-        // both spellings a line break can arrive in select the line, because they end it either way (§8.3)
-        return m_value[byte] == '\n' || m_value[byte] == '\r';
+        // the first byte of a break and every continuation byte select the line the break ends (§8.3)
+        return hard_line_break_length(m_value, byte) != 0 || hard_line_break_start_at(m_value, byte) != byte;
     }
 
     bool TextField::append_layout(const std::string& value) {
@@ -2258,6 +2427,9 @@ namespace albor
             return false;
         // a value that does not extend the current one needs the full path, because a prefix is what is reused (§9.1)
         if (value.size() <= m_value.size() || value.compare(0, m_value.size(), m_value) != 0)
+            return false;
+        // a CRLF pair appended in two writes changes the old hard-break boundary (§9.1)
+        if (m_line_numbers && !m_value.empty() && m_value.back() == '\r' && value[m_value.size()] == '\n')
             return false;
         // the follow policy reads the old run before the appended tail grows it (§8.2)
         const bool was_at_end = at_scroll_end();
@@ -2270,6 +2442,30 @@ namespace albor
         // a tail the engine could not shape falls back to a full measure, which keeps every byte placed (§9.1)
         if (tail.run == nullptr || tail.run->lines().empty())
             return false;
+        // new labels are prepared separately, so a wider number can fall back to a full remeasure (§8.2)
+        std::vector<TextLayout> appended_line_number_layouts;
+        // the cached maximum stays stable when every appended label fits the existing column (§8.2)
+        float appended_column_width = m_line_number_column_width;
+        if (m_line_numbers) {
+            // the target labels are measured only for newly added logical lines, keeping log appends incremental (§9.1)
+            const std::size_t target_line_count = logical_line_count(value);
+            if (target_line_count > m_line_number_layouts.size()) {
+                // only the missing suffix is prepared, because every existing label is still valid (§9.1)
+                appended_line_number_layouts.reserve(target_line_count - m_line_number_layouts.size());
+                for (std::size_t index = m_line_number_layouts.size(); index < target_line_count; index++) {
+                    // the label uses the field font, which keeps the column typographically consistent (§9.1)
+                    const std::string number = std::to_string(index + 1);
+                    TextLayout label = m_text_engine->measure(number, 0.0f, m_font_size, m_font_spec);
+                    // the widest new label decides whether the existing wrap width remains valid (§8.2)
+                    appended_column_width = std::max(appended_column_width, label.size.width);
+                    // the label is kept for the new logical line, which is what paint reads by index (§9.1)
+                    appended_line_number_layouts.push_back(std::move(label));
+                }
+                // a wider column changes wrapping, so the caller takes the full measure path (§8.2)
+                if (appended_column_width > m_line_number_column_width)
+                    return false;
+            }
+        }
         // the prefix rows are copied whole, because their glyphs and origins did not change (§9.1)
         std::vector<ShapedRun::Line> lines;
         lines.reserve(m_layout.run->lines().size() - 1 + tail.run->lines().size());
@@ -2298,12 +2494,19 @@ namespace albor
         m_layout.run = ShapedRun::make(std::move(lines), m_layout.run->font_size(), m_layout.run->font_hash(), m_layout.run->shape_source());
         // the height is the shifted tail height, which equals the full measure's row count (§9.1)
         m_layout.size = Size{.width = width, .height = baseline_shift + tail.size.height};
+        // the run ends with a numbered empty row when its appended text ends in a hard break (§8.2)
+        complete_trailing_line(m_layout, value);
         // the row metrics stay those of the shaped run, which a log keeps uniform (§9.1)
         m_layout.ascent = std::max(m_layout.ascent, tail.ascent);
         m_layout.descent = std::max(m_layout.descent, tail.descent);
+        // the prepared labels join the cache only after the text append succeeds (§9.1)
+        m_line_number_layouts.insert(m_line_number_layouts.end(), appended_line_number_layouts.begin(), appended_line_number_layouts.end());
         // the mark belonged to the old value, so the append drops it with the old tail (§8.3)
         m_marked_layout = TextLayout{};
         m_marked.clear();
+        m_marked_composed.clear();
+        m_marked_line_number_layouts.clear();
+        m_marked_line_number_column_width = 0.0f;
         // the appended tail may have grown the range, so a view that followed the end stays there (§8.2)
         apply_follow(was_at_end);
         // a text change is a size change, so the layout passes must run again (§8.2)
@@ -2316,6 +2519,8 @@ namespace albor
     void TextField::remeasure() {
         // the follow policy reads the old run before the new measure replaces it (§8.2)
         const bool was_at_end = at_scroll_end();
+        // the labels follow the current logical line count and font selection (§8.2, §9.1)
+        refresh_line_number_layouts();
         // a field with no engine cannot measure, so the runs stay empty and the plate keeps its minimum (§9.1)
         if (m_text_engine == nullptr) {
             m_layout = TextLayout{};
@@ -2329,17 +2534,114 @@ namespace albor
         // the runs are measured at the width the plate last wrapped at, so the edit path matches the paint (§8.2)
         const float width = m_multiline ? m_measure_width : 0.0f;
         m_layout = m_text_engine->measure(m_value, width, m_font_size, m_font_spec);
+        // a trailing hard break names one final empty row, which the text engine does not emit (§8.2)
+        complete_trailing_line(m_layout, m_value);
         // the hint run is measured too, because an empty field shows it (§8)
         m_placeholder_layout = m_text_engine->measure(m_placeholder, width, m_font_size, m_font_spec);
+        // a trailing break in the hint also owns its final row (§8.2)
+        complete_trailing_line(m_placeholder_layout, m_placeholder);
         // a fresh base run invalidates the composed one, because the mark is measured against a new value (§8.3)
         m_marked_layout = TextLayout{};
         m_marked.clear();
+        m_marked_composed.clear();
+        m_marked_line_number_layouts.clear();
+        m_marked_line_number_column_width = 0.0f;
         // the new run may have changed the range, so a view that followed the end stays there (§8.2)
         apply_follow(was_at_end);
         // a text change is a size change, so the layout passes must run again (§8.2)
         invalidate_layout();
         // the value paint changed either way, which is what an edit means (§6.1)
         invalidate();
+    }
+
+    void TextField::refresh_line_number_layouts() {
+        // a disabled option, single-line field, or absent engine has no labels to shape (§8.2)
+        if (!m_multiline || !m_line_numbers || m_text_engine == nullptr) {
+            // labels leave with the mode, so a later enable builds them from its own font and value (§9.1)
+            m_line_number_layouts.clear();
+            // a missing column reserves no width (§8.2)
+            m_line_number_column_width = 0.0f;
+            return;
+        }
+        // the logical count includes empty lines after every hard break (§8.2)
+        const std::size_t count = logical_line_count(m_value);
+        // removed labels may have owned the old maximum width, so a shrink recomputes the remaining maximum (§8.2)
+        if (m_line_number_layouts.size() > count) {
+            m_line_number_layouts.resize(count);
+            m_line_number_column_width = 0.0f;
+            for (const TextLayout& layout : m_line_number_layouts)
+                m_line_number_column_width = std::max(m_line_number_column_width, layout.size.width);
+        }
+        // only missing labels are shaped, which keeps ordinary edits on an existing line inexpensive (§9.1)
+        for (std::size_t index = m_line_number_layouts.size(); index < count; index++) {
+            // the label is one-based, because the first logical row is line one (§8.2)
+            const std::string number = std::to_string(index + 1);
+            TextLayout layout = m_text_engine->measure(number, 0.0f, m_font_size, m_font_spec);
+            // the widest label determines the reserved number column (§8.2)
+            m_line_number_column_width = std::max(m_line_number_column_width, layout.size.width);
+            // the cached layout is replayed directly by the render stage (§6.1, §9.1)
+            m_line_number_layouts.push_back(std::move(layout));
+        }
+    }
+
+    void TextField::refresh_marked_line_number_layouts(std::string_view text) {
+        // each composition starts from the committed labels, because the mark only changes a provisional view (§8.3)
+        m_marked_line_number_layouts.clear();
+        // the temporary width follows only the layouts the mark paints (§8.2)
+        m_marked_line_number_column_width = 0.0f;
+        // a single-line field or absent engine has no logical gutter to build (§8.2)
+        if (!m_multiline || !m_line_numbers || m_text_engine == nullptr)
+            return;
+        // the composed value can contain a different logical line count than the committed value (§8.3)
+        const std::size_t count = logical_line_count(text);
+        // committed labels are reused while they name the same one-based lines (§9.1)
+        const std::size_t reused = std::min(count, m_line_number_layouts.size());
+        // the widest reused label gives the temporary column its starting extent (§8.2)
+        for (std::size_t index = 0; index < reused; index++) {
+            // the committed layout already contains the same one-based label (§9.1)
+            const TextLayout& layout = m_line_number_layouts[index];
+            // the mark shares the immutable shaped run for an unchanged number (§9.1)
+            m_marked_line_number_layouts.push_back(layout);
+            // the widest reused label initializes the temporary column (§8.2)
+            m_marked_line_number_column_width = std::max(m_marked_line_number_column_width, layout.size.width);
+        }
+        // only extra logical lines need new shaped labels (§9.1)
+        for (std::size_t index = reused; index < count; index++) {
+            // the label follows the field's font selection (§9.1)
+            const std::string number = std::to_string(index + 1);
+            TextLayout layout = m_text_engine->measure(number, 0.0f, m_font_size, m_font_spec);
+            // the widest label reserves enough room for every provisional line number (§8.2)
+            m_marked_line_number_column_width = std::max(m_marked_line_number_column_width, layout.size.width);
+            // the label is cached for the row the composed run maps to (§9.1)
+            m_marked_line_number_layouts.push_back(std::move(layout));
+        }
+    }
+
+    void TextField::complete_trailing_line(TextLayout& layout, std::string_view text) const {
+        // an unchanged field keeps its old row behavior unless the number column is active (§8.2)
+        if (!m_multiline || !m_line_numbers || text.empty() || !ends_with_hard_line_break(text) || layout.run == nullptr || layout.run->lines().empty())
+            return;
+        // a test or alternate engine may already report the trailing empty row (§9.1)
+        const ShapedRun::Line& last = layout.run->lines().back();
+        if (last.glyphs.empty() && last.start_byte == text.size() && last.end_byte == text.size())
+            return;
+        // existing rows are copied because the immutable run is the render-stage input (§6.1, §9.1)
+        std::vector<ShapedRun::Line> lines = layout.run->lines();
+        // the added row inherits the last line's metrics, because it has no glyphs of its own (§9.1)
+        ShapedRun::Line empty = last;
+        // the final row carries no glyph or horizontal advance (§9.1)
+        empty.glyphs.clear();
+        empty.width = 0.0f;
+        // the empty row starts and ends at the document byte after its final break (§9.1)
+        empty.start_byte = text.size();
+        empty.end_byte = text.size();
+        // the baseline follows the last row by its ascent and descent (§9.1)
+        empty.origin = Point{.x = 0.0f, .y = last.origin.y + last.ascent + last.descent};
+        // the row height extends the content and its scroll range (§8.2)
+        layout.size.height += empty.ascent + empty.descent;
+        // the immutable run is rebuilt with the added empty row (§9.1)
+        lines.push_back(std::move(empty));
+        layout.run = ShapedRun::make(std::move(lines), layout.run->font_size(), layout.run->font_hash(), layout.run->shape_source());
     }
 
     const Color* TextField::value_colors() const {
@@ -2356,6 +2658,14 @@ namespace albor
             return nullptr;
         // the installed palette answers, because the theme owns the colour (§6.1)
         return theme()->palette().text_field_placeholder;
+    }
+
+    const Color* TextField::line_number_colors() const {
+        // without a theme the labels keep the field's subdued fallback colour (§6.1)
+        if (theme() == nullptr)
+            return nullptr;
+        // the installed palette answers independently from the placeholder role (§6.1)
+        return theme()->palette().text_field_line_number;
     }
 
     const Color* TextField::caret_colors() const {

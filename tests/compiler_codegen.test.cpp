@@ -1435,6 +1435,7 @@ TEST(Codegen, ATextFieldIsConstructedOverBothEnginesAndOwnsItsHeader) {
         value: "Albor";
         placeholder: "type here";
         multiline: true;
+        line_numbers: true;
     }
 })";
     // act
@@ -1448,6 +1449,8 @@ TEST(Codegen, ATextFieldIsConstructedOverBothEnginesAndOwnsItsHeader) {
     EXPECT_TRUE(contains(cpp.content, "set_placeholder("));
     // assert the mode reaches the widget as the author wrote it (§11.3)
     EXPECT_TRUE(contains(cpp.content, "set_multiline("));
+    // assert the number gutter reaches the widget through the registered setter (§11.3)
+    EXPECT_TRUE(contains(cpp.content, "set_line_numbers("));
 }
 
 TEST(Codegen, AReversedBooleanAndABoolStateReachTheirSetters) {

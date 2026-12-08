@@ -26,7 +26,6 @@
 #include "albor/layout/row_layout.h"
 #include "albor/layout/sized_box_layout.h"
 #include "albor/layout/stack_layout.h"
-#include "albor/render/image_resource.h"
 #include "albor/resources/embedded_image.h"
 #include "albor/resources/utf8_path.h"
 #include "albor/text/text_engine.h"
@@ -631,6 +630,12 @@ namespace albor::preview
                     // the field is the only widget that carries it, and writing it leaves read only alone (§8)
                     if (auto* field = dynamic_cast<TextField*>(built.get()))
                         field->set_multiline(numeric->text == "true");
+                }
+                // a line-number option, which a preview applies independently of the multi line mode (§8.2)
+                else if (assignment.name == "line_numbers" && numeric != nullptr) {
+                    // the field is the only widget that paints the logical number column (§8.2)
+                    if (auto* field = dynamic_cast<TextField*>(built.get()))
+                        field->set_line_numbers(numeric->text == "true");
                 }
                 // a label alignment, which a preview applies as the author wrote it (§8.2)
                 else if (assignment.name == "text_align") {

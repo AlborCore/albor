@@ -11,6 +11,7 @@ Single-line by default; set `multiline` for a wrapping, scrolling editor.
 | `placeholder` | `string` | the hint shown while empty |
 | `read_only` | `bool` | displays but refuses editing |
 | `multiline` | `bool` | accepts line breaks, wraps, and scrolls its own viewport |
+| `line_numbers` | `bool` | multi-line only: displays 1-based logical line numbers in a reserved leading gutter; off by default |
 | `follow_end` | `bool` | multi-line only: keeps the last line visible as content grows while the view is at the end |
 | `content_align` | `align` | where the value sits vertically inside the plate: `start`, `center`, `end` or `stretch` |
 | `scrollbar` | `scrollbar` | when a bar is drawn on a multi-line field: `Scrollbar.as_needed`, `Scrollbar.off` or `Scrollbar.on` |
@@ -96,6 +97,37 @@ nothing to scroll. Write the `SizedBox`, not the wrapper.
 That holds when the field is the view's content child. A field nested deeper, inside a `Column`
 the view scrolls, is measured by that container with no ceiling and grows to its whole run, as
 it does anywhere else. The recipe is a height cap, never a wrapper.
+
+### Line numbers
+
+`line_numbers: true` draws a right-aligned, subdued number beside each logical line in a multi-line
+field. The gutter is reserved before wrapping, alongside the scrollbar gutter. Numbers start at 1;
+a wrapped continuation does not get a second number, while blank lines and the empty line after a
+trailing hard break do. The numbers use the dedicated `text_field_line_number` theme role rather
+than the placeholder role, so they can be more legible without changing placeholder text. The
+gutter is visual-only and adds no line-selection or breakpoint action.
+
+Hard breaks follow UAX #14: CRLF counts as one break, and CR, LF, VT, FF, NEL (`U+0085`),
+LS (`U+2028`) and PS (`U+2029`) each count as one. Wrapped rows are not logical lines, so they do
+not advance the gutter. The same break model drives caret movement, selection, composition mapping
+and the single-line stripping rule.
+
+```text
+TextField {
+    id: netlist_editor;
+    multiline: true;
+    line_numbers: true;
+    value: netlist;
+}
+```
+
+From C++, the same option is available directly:
+
+```cpp
+field->set_multiline(true);
+field->set_line_numbers(true);
+field->line_numbers();             // whether the option is enabled
+```
 
 ### Scrolling
 
@@ -257,8 +289,8 @@ text and is not claimed.
 | `Cmd+Shift+Z` / `Ctrl+Shift+Z` | redo |
 
 `read_only` keeps copy and select-all, because neither edits the value, while cut and paste are
-refused. A single-line field strips the line breaks of a pasted run; a multi-line field keeps them
-and records one undo step for the paste.
+refused. A single-line field strips every hard-break sequence of a pasted run; a multi-line field
+keeps them and records one undo step for the paste.
 
 From C++:
 

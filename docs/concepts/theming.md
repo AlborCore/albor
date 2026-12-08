@@ -137,6 +137,12 @@ CheckBox { outline: #0A82FF; check_fill: #0A82FF; }
 Colour literals are `#RRGGBB` or `#RRGGBBAA`; the colour operations
 ([Expressions and bindings](../ui-language/expressions.md#colour-operations)) compose them.
 
+Multi-line [TextField](../components/text-field.md#line-numbers) line labels use the
+`text_field_line_number` role, separate from the placeholder role so increasing their legibility
+does not strengthen placeholder text. The built themes derive active line numbers from
+`on_surface` at 72% opacity and disabled line numbers at 45%; a custom theme can set each state
+with `Theme::set_text_field_line_number`.
+
 An authored colour is an explicit override: it wins over the theme's role entry, while a property
 the author did not write keeps resolving by role and state. The authored value is the base every
 state derives from, so hover and focus lift it, press sinks it, and the disabled state dims it
