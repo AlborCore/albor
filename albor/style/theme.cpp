@@ -1078,6 +1078,16 @@ namespace albor
         m_palette.text_field_placeholder[state_index(state)] = value;
     }
 
+    void Theme::set_text_field_line_number(Color value) {
+        // the normal state is the common case, which is the shorthand (§6.1)
+        m_palette.text_field_line_number[state_index(ControlState::Normal)] = value;
+    }
+
+    void Theme::set_text_field_line_number(ControlState state, Color value) {
+        // the entry is written by its state index, which is what the resolver reads (§6.1)
+        m_palette.text_field_line_number[state_index(state)] = value;
+    }
+
     void Theme::set_text_field_caret(Color value) {
         // the normal state is the common case, which is the shorthand (§6.1)
         m_palette.text_field_caret[state_index(ControlState::Normal)] = value;

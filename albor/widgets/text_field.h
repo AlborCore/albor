@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -104,6 +105,12 @@ namespace albor
 
         // report whether the field edits more than one line (§8.3)
         [[nodiscard]] bool multiline() const;
+
+        // set or clear whether the multi line field shows logical line numbers (§8.2)
+        void set_line_numbers(bool line_numbers);
+
+        // report whether this field is configured to show line numbers (§8.2)
+        [[nodiscard]] bool line_numbers() const;
 
         // set the vertical alignment the run takes inside the plate, which an editor surface pins to the top (§8.2)
         void set_content_align(Align align);
@@ -406,6 +413,9 @@ namespace albor
         // paint the selection over the value, which the value paints over (§6.1)
         void paint_selection(RenderContext& context);
 
+        // paint one label for each visible logical line start (§8.2, §9.1)
+        void paint_line_numbers(RenderContext& context, const TextLayout& displayed, float draw_y) const;
+
         // hand out the highlight rect one line covers within a span, which the paint and the damage share (§8.3)
         [[nodiscard]] Rect selection_rect(std::size_t line, std::size_t span_start, std::size_t span_end) const;
 
@@ -436,11 +446,26 @@ namespace albor
         // lay out the run of a fresh state, which is what every text member change needs (§9.1)
         void remeasure();
 
+        // refresh the labels and their widest extent after the value or font changes (§8.2, §9.1)
+        void refresh_line_number_layouts();
+
+        // refresh the temporary labels a composition may add before its commit (§8.2, §9.1)
+        void refresh_marked_line_number_layouts(std::string_view text);
+
+        // add the empty row a trailing hard break names, which the text engine omits (§8.2, §9.1)
+        void complete_trailing_line(TextLayout& layout, std::string_view text) const;
+
+        // hand out the leading gutter width the line-number column reserves (§8.2)
+        [[nodiscard]] float line_number_gutter_width() const;
+
         // the colours the value text resolves through, which are the palette when a theme is installed (§6.1)
         [[nodiscard]] const Color* value_colors() const;
 
         // the colours the placeholder resolves through, which are the palette when a theme is installed (§6.1)
         [[nodiscard]] const Color* placeholder_colors() const;
+
+        // the colours logical line labels resolve through, which are distinct from the placeholder role (§6.1)
+        [[nodiscard]] const Color* line_number_colors() const;
 
         // the colours the caret resolves through, which are the palette when a theme is installed (§6.1)
         [[nodiscard]] const Color* caret_colors() const;
@@ -469,11 +494,20 @@ namespace albor
         // the run the placeholder was measured at, which an empty field draws instead (§9.1)
         TextLayout m_placeholder_layout;
 
+        // the cached labels the line-number column paints, where the index is the one-based line minus one (§9.1)
+        std::vector<TextLayout> m_line_number_layouts;
+
+        // the cached labels a composition displays, which may have a different logical line count (§8.3, §9.1)
+        std::vector<TextLayout> m_marked_line_number_layouts;
+
         // the run the composed text was measured at, which a mark paints instead of the value (§9.1)
         TextLayout m_marked_layout;
 
         // the marked string a composition holds, which a commit resolves (§8.3)
         std::string m_marked;
+
+        // the composed value the marked run was shaped from, which maps its visual rows to logical lines (§8.3, §9.1)
+        std::string m_marked_composed;
 
         // the edited text, which is the value a handler reads as well (§8)
         std::string m_value;
@@ -495,6 +529,15 @@ namespace albor
 
         // whether the field edits more than one line, which wraps the runs and grows the plate (§8.2)
         bool m_multiline = false;
+
+        // whether logical line numbers are requested, which only paints in multi line mode (§8.2)
+        bool m_line_numbers = false;
+
+        // the widest cached label, which sizes the number column without scanning it during layout (§8.2)
+        float m_line_number_column_width = 0.0f;
+
+        // the widest temporary label, which can widen the gutter until composition commits (§8.2, §8.3)
+        float m_marked_line_number_column_width = 0.0f;
 
         // the vertical alignment the run takes inside the plate, which follows the mode while it is inherited (§8.2)
         Align m_content_align = Align::Inherit;

@@ -1426,6 +1426,7 @@ namespace albor::compiler
                 {"TextField.placeholder", "set_placeholder"},
                 {"TextField.read_only", "set_read_only"},
                 {"TextField.multiline", "set_multiline"},
+                {"TextField.line_numbers", "set_line_numbers"},
                 {"TextField.follow_end", "set_follow_end"},
                 {"TextField.content_align", "set_content_align"},
                 {"TextField.scrollbar", "set_scrollbar_visibility"},

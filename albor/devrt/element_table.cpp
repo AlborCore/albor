@@ -874,6 +874,13 @@ namespace albor::devrt
                      node.set_multiline(multiline);
                      return true;
                  })},
+                {"TextField.line_numbers", setter<TextField>([](TextField& node, std::string_view value) {
+                     bool line_numbers = false;
+                     if (!read_bool(value, line_numbers))
+                         return false;
+                     node.set_line_numbers(line_numbers);
+                     return true;
+                 })},
                 {"TextField.follow_end", setter<TextField>([](TextField& node, std::string_view value) {
                      bool follow_end = false;
                      if (!read_bool(value, follow_end))
