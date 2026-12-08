@@ -14,8 +14,8 @@ namespace albor
         Widget(engine, std::move(explicit_id)) {}
 
     void MenuSeparator::measure(const SizeConstraints& constraints, Size& out_size) {
-        // the rule is one pixel tall and asks for no width, because the menu stretches it to the full row (§8.2)
-        const Size content{.width = 0.0f, .height = 1.0f};
+        // the rule takes its thickness and asks for no width, because the menu stretches it to the full row (§8.2)
+        const Size content{.width = 0.0f, .height = width()};
         // the offered constraints bind the row like any other child (§8.2)
         m_measured_size = constraints.constrain(content);
         // the preferred size follows the measured one, so the menu can query it (§8.2)
@@ -24,11 +24,16 @@ namespace albor
     }
 
     void MenuSeparator::paint_content(RenderContext& context) {
-        // an unarranged separator draws nothing, because there is no line to record (§6.2)
-        if (bounds().empty())
+        // an unarranged or zero width separator draws nothing, because there is no line to record (§6.2)
+        if (bounds().empty() || width() <= 0.0f)
             return;
-        // the rule is a thin horizontal line at the middle of the row, which is what separates groups (§6.1)
-        context.draw_rect(Rect::from_origin_size(Point{.x = bounds().x, .y = bounds().y + (bounds().height - 1.0f) * 0.5f}, Size{.width = bounds().width, .height = 1.0f}), Paint{.fill = Color::rgba(0.55f, 0.58f, 0.64f, 0.45f)});
+        // the inset leaves the rule short of both row edges, which is what separates it from the card sides (§6.1)
+        const float line_width = std::max(0.0f, bounds().width - inset() * 2.0f);
+        // a rule with no inner width draws nothing, because the insets consumed the row (§6.1)
+        if (line_width <= 0.0f)
+            return;
+        // the rule is a horizontal line at the middle of the row, which is what separates groups (§6.1)
+        context.draw_rect(Rect::from_origin_size(Point{.x = bounds().x + inset(), .y = bounds().y + (bounds().height - width()) * 0.5f}, Size{.width = line_width, .height = width()}), Paint{.fill = Color::rgba(0.55f, 0.58f, 0.64f, 0.45f)});
     }
 
     bool MenuSeparator::hit_test(Point) const {
@@ -50,6 +55,56 @@ namespace albor
         return node;
     }
 
+    void MenuSeparator::set_inset(float inset) {
+        // the inset is clamped at zero, because a negative one would push the rule outside the row (§6.1)
+        const float clamped = std::max(0.0f, inset);
+        // the effective inset is read first, because an unchanged write repaints nothing (§6.1)
+        const float previous = this->inset();
+        // the write is stored, because an explicit value outranks the theme (§6.1)
+        m_inset = clamped;
+        // the write is recorded, because an authored inset outranks the theme (§6.1)
+        m_inset_set = true;
+        // the rule moves only when its effective inset changed (§6.1)
+        if (previous != clamped)
+            invalidate();
+    }
+
+    float MenuSeparator::inset() const {
+        // an authored inset wins, because the author wrote it for this rule (§6.1)
+        if (m_inset_set)
+            return m_inset;
+        // a themed rule takes the separator inset the design system names (§6.1)
+        if (theme() != nullptr)
+            return std::max(0.0f, theme()->metrics().menu_separator_inset);
+        // the unthemed fallback keeps the rule full width, which is what the old menu drew (§6.1)
+        return 0.0f;
+    }
+
+    void MenuSeparator::set_width(float width) {
+        // the thickness is clamped at zero, because a negative one would draw no line and break the measure (§6.1)
+        const float clamped = std::max(0.0f, width);
+        // the effective thickness is read first, because an unchanged write remeasures nothing (§6.1)
+        const float previous = this->width();
+        // the write is stored, because an explicit value outranks the theme (§6.1)
+        m_width = clamped;
+        // the write is recorded, because an authored thickness outranks the theme (§6.1)
+        m_width_set = true;
+        // a new thickness changes the row height, so both layout passes run (§8.2)
+        if (previous != clamped)
+            invalidate_layout();
+    }
+
+    float MenuSeparator::width() const {
+        // an authored thickness wins, because the author wrote it for this rule (§6.1)
+        if (m_width_set)
+            return m_width;
+        // a themed rule takes the separator thickness the design system names (§6.1)
+        if (theme() != nullptr)
+            return std::max(0.0f, theme()->metrics().menu_separator_width);
+        // the unthemed fallback keeps the hairline every menu drew (§6.1)
+        return 1.0f;
+    }
+
     Menu::Menu(BindingEngine* engine, TextEngine* text_engine, std::string explicit_id) :
         Widget(engine, std::move(explicit_id)), m_text_engine(text_engine) {}
 
@@ -68,6 +123,16 @@ namespace albor
         return *adopted;
     }
 
+    MenuItem& Menu::add_item(std::string label, std::string explicit_id) {
+        // the local row is built over the engines the menu already carries, so the caller does not repeat them (§9.1)
+        auto item = std::make_unique<MenuItem>(engine(), m_text_engine, std::move(label), std::move(explicit_id));
+        // the raw pointer is kept for the caller, because the tree owns the object from here (§8.1)
+        MenuItem* const adopted = item.get();
+        // the row joins the menu, which is what lays it out and routes its events (§8.1)
+        add_child(std::move(item));
+        return *adopted;
+    }
+
     MenuSeparator& Menu::add_separator() {
         // the rule is built over the engine, because it still participates in layout and paint (§8)
         auto separator = std::make_unique<MenuSeparator>(engine());
@@ -79,8 +144,11 @@ namespace albor
     }
 
     void Menu::measure(const SizeConstraints& constraints, Size& out_size) {
+        // the effective inset and gap are read once, because every row reads the same pair (§8.2)
+        const float inset = padding();
+        const float gap = spacing();
         // the rows see only the space the padding leaves, which keeps the menu from overflowing (§8.2)
-        const SizeConstraints inner = SizeConstraints::at_most(Size{.width = std::max(0.0f, constraints.maximum.width - m_padding * 2.0f), .height = std::max(0.0f, constraints.maximum.height - m_padding * 2.0f)});
+        const SizeConstraints inner = SizeConstraints::at_most(Size{.width = std::max(0.0f, constraints.maximum.width - inset * 2.0f), .height = std::max(0.0f, constraints.maximum.height - inset * 2.0f)});
         // the content accumulates the widest visible row and the stacked height (§8.2)
         Size content{};
         // a gap joins two visible rows, while the first one starts at the top (§8.2)
@@ -96,14 +164,14 @@ namespace albor
             content.width = std::max(content.width, child_size.width);
             // a gap separates this row from the previous visible one (§8.2)
             if (!first)
-                content.height += m_spacing;
+                content.height += gap;
             // the row height joins the stack, which is the column contract (§8.2)
             content.height += child_size.height;
             // the first visible row is recorded, so the second one takes a gap (§8.2)
             first = false;
         }
         // the insets are added back, because the menu surrounds the rows it frames (§8.2)
-        const Size total{.width = content.width + m_padding * 2.0f, .height = content.height + m_padding * 2.0f};
+        const Size total{.width = content.width + inset * 2.0f, .height = content.height + inset * 2.0f};
         // the offered constraints are final, because the parent has the last word (§8.2)
         m_measured_size = constraints.constrain(total);
         // the preferred size follows the measured one, so a parent can query it (§8.2)
@@ -114,10 +182,13 @@ namespace albor
     void Menu::arrange(const Rect& bounds) {
         // the assigned bounds replace the previous ones, which the rows sit inside (§8.2)
         m_bounds = bounds;
+        // the effective inset and gap are read once, because every row reads the same pair (§8.2)
+        const float inset = padding();
+        const float gap = spacing();
         // the insets are capped at the extent, so a wide padding still keeps rows inside (§8.2)
-        const float left = std::min(m_padding, bounds.width);
-        const float top = std::min(m_padding, bounds.height);
-        const float right = std::min(m_padding, std::max(0.0f, bounds.width - left));
+        const float left = std::min(inset, bounds.width);
+        const float top = std::min(inset, bounds.height);
+        const float right = std::min(inset, std::max(0.0f, bounds.width - left));
         // the rows are placed top to bottom inside the inset frame (§8.2)
         float y = bounds.y + top;
         // the width is what both insets leave (§8.2)
@@ -130,7 +201,7 @@ namespace albor
                 continue;
             // a gap separates this row from the previous visible one (§8.2)
             if (!first)
-                y += m_spacing;
+                y += gap;
             // the row keeps its measured height, because a menu never paints a row shorter than it measured (§8.2)
             const float height = child->measured_size().height;
             // the row takes the full inner width, because a menu row is a full-width target (§8.2)
@@ -226,30 +297,52 @@ namespace albor
     void Menu::set_padding(float padding) {
         // the inset is clamped at zero, because a negative one would pull rows outside the menu (§8.2)
         const float clamped = std::max(0.0f, padding);
-        // an unchanged inset remeasures nothing, because the layout did not change (§8.2)
-        if (m_padding == clamped)
-            return;
-        // the inset is stored first, so the invalidation walks a menu that already carries it (§8.2)
+        // the effective inset is read first, because an unchanged write remeasures nothing (§8.2)
+        const float previous = this->padding();
+        // the write is stored, because an explicit value outranks the theme (§8.2)
         m_padding = clamped;
-        // a new inset changes the space the rows receive, so both layout passes run (§8.2)
-        invalidate_layout();
+        // the write is recorded, because an authored inset outranks the theme (§8.2)
+        m_padding_set = true;
+        // a changed inset alters the space the rows receive, so both layout passes run (§8.2)
+        if (previous != clamped)
+            invalidate_layout();
     }
 
-    float Menu::padding() const { return m_padding; }
+    float Menu::padding() const {
+        // an authored inset wins, because the author wrote it for this menu (§8.2)
+        if (m_padding_set)
+            return m_padding;
+        // a themed menu takes the menu inset the design system names (§8.2)
+        if (theme() != nullptr)
+            return std::max(0.0f, theme()->metrics().menu_padding);
+        // the unthemed fallback keeps the inset the menu always had (§8.2)
+        return 4.0f;
+    }
 
     void Menu::set_spacing(float spacing) {
         // the gap is clamped at zero, because a negative one would overlap rows (§8.2)
         const float clamped = std::max(0.0f, spacing);
-        // an unchanged gap remeasures nothing, because the stack did not change (§8.2)
-        if (m_spacing == clamped)
-            return;
-        // the gap is stored first, so the invalidation walks a menu that already carries it (§8.2)
+        // the effective gap is read first, because an unchanged write remeasures nothing (§8.2)
+        const float previous = this->spacing();
+        // the write is stored, because an explicit value outranks the theme (§8.2)
         m_spacing = clamped;
-        // a new gap changes the stacked extent, so both layout passes run (§8.2)
-        invalidate_layout();
+        // the write is recorded, because an authored gap outranks the theme (§8.2)
+        m_spacing_set = true;
+        // a changed gap alters the stacked extent, so both layout passes run (§8.2)
+        if (previous != clamped)
+            invalidate_layout();
     }
 
-    float Menu::spacing() const { return m_spacing; }
+    float Menu::spacing() const {
+        // an authored gap wins, because the author wrote it for this menu (§8.2)
+        if (m_spacing_set)
+            return m_spacing;
+        // a themed menu takes the menu gap the design system names (§8.2)
+        if (theme() != nullptr)
+            return std::max(0.0f, theme()->metrics().menu_gap);
+        // the unthemed fallback keeps the gap the menu always had (§8.2)
+        return 2.0f;
+    }
 
     void Menu::set_background(Color background) {
         // the write repaints only when it can change the paint, which a no-op write cannot (§6.1)
@@ -335,7 +428,7 @@ namespace albor
         if (m_shadow_set)
             return m_shadow;
         // the generic authored cast is the same write, which `.ui` emits through set_drop_shadow (§6.2)
-        if (drop_shadow().casts())
+        if (drop_shadow_authored())
             return drop_shadow();
         // a themed menu takes the panel cast the design system names (§6.2)
         if (theme() != nullptr)
@@ -371,6 +464,38 @@ namespace albor
             return 0.0f;
         // the reach is the cast's own, which is what the popup margin has to cover (§5.2)
         return shadow().reach();
+    }
+
+    void Menu::set_on_activating(std::function<void()> handler) {
+        // the hook is a surface decision, so it is replaced in place and runs at the next activation (§18.3)
+        m_on_activating = std::move(handler);
+    }
+
+    void Menu::set_maximum_height(float height) {
+        // the ceiling is clamped at zero, because a negative one would mean unbounded without saying so (§8.2)
+        m_maximum_height = std::max(0.0f, height);
+        // the write is recorded, because an authored ceiling outranks the theme (§8.2)
+        m_maximum_height_set = true;
+        // no frame is requested, because the in-tree layout does not consume the ceiling until it scrolls (§8.2)
+    }
+
+    float Menu::maximum_height() const {
+        // an authored ceiling wins, because the author wrote it for this menu (§8.2)
+        if (m_maximum_height_set)
+            return m_maximum_height;
+        // a themed menu takes the ceiling the design system names, where zero is unbounded (§8.2)
+        if (theme() != nullptr)
+            return std::max(0.0f, theme()->metrics().menu_maximum_height);
+        // an unthemed menu is unbounded, because no design system named a ceiling (§8.2)
+        return 0.0f;
+    }
+
+    void Menu::notify_activating() {
+        // the hook is copied before it runs, because it may clear itself while the row still acts (§18.3)
+        std::function<void()> hook = m_on_activating;
+        // a menu with no popup owner runs no hook, which leaves the row action unchanged (§18.3)
+        if (hook)
+            hook();
     }
 
     Rect Menu::visual_bounds() const {

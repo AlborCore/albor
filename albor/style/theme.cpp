@@ -132,6 +132,14 @@ namespace albor
             // a compact popup row is twenty eight tall and bounded by a short list (§8.2)
             theme.set_combo_box_item_height(28.0f);
             theme.set_combo_box_popup_max_height(240.0f);
+            // a native menu is compact, with an eight point separator inset and a tall ceiling (§8.2)
+            theme.set_menu_padding(4.0f);
+            theme.set_menu_gap(2.0f);
+            theme.set_menu_item_height(22.0f);
+            theme.set_menu_item_padding(12.0f);
+            theme.set_menu_separator_inset(8.0f);
+            theme.set_menu_separator_width(1.0f);
+            theme.set_menu_maximum_height(600.0f);
             // the ring stands one away and rounds with the plate it surrounds (§6.1, §6.2)
             theme.set_focus_ring_offset(1.0f);
             theme.set_focus_ring_radius(6.0f);
@@ -196,6 +204,14 @@ namespace albor
             // a fluent popup row is thirty two tall (§8.2)
             theme.set_combo_box_item_height(32.0f);
             theme.set_combo_box_popup_max_height(256.0f);
+            // a fluent menu takes the compact language metrics and a wider separator inset (§8.2)
+            theme.set_menu_padding(4.0f);
+            theme.set_menu_gap(0.0f);
+            theme.set_menu_item_height(32.0f);
+            theme.set_menu_item_padding(12.0f);
+            theme.set_menu_separator_inset(12.0f);
+            theme.set_menu_separator_width(1.0f);
+            theme.set_menu_maximum_height(640.0f);
             theme.set_focus_ring_offset(1.0f);
             theme.set_focus_ring_radius(5.0f);
             // the hierarchy resolves at the sizes the system font is set at (§8.4)
@@ -250,6 +266,14 @@ namespace albor
             // a tool popup row is compact (§8.2)
             theme.set_combo_box_item_height(28.0f);
             theme.set_combo_box_popup_max_height(224.0f);
+            // a tool menu stays compact, with a ten point separator inset and a shorter ceiling (§8.2)
+            theme.set_menu_padding(4.0f);
+            theme.set_menu_gap(2.0f);
+            theme.set_menu_item_height(24.0f);
+            theme.set_menu_item_padding(10.0f);
+            theme.set_menu_separator_inset(10.0f);
+            theme.set_menu_separator_width(1.0f);
+            theme.set_menu_maximum_height(480.0f);
             theme.set_focus_ring_offset(1.0f);
             theme.set_focus_ring_radius(5.0f);
             // the hierarchy resolves at the reading sizes a tool screen carries (§8.4)
@@ -1041,6 +1065,41 @@ namespace albor
     void Theme::set_combo_box_popup_max_height(float value) {
         // the popup ceiling is one value because it bounds the whole list (§8.2)
         m_metrics.combo_box_popup_max_height = value;
+    }
+
+    void Theme::set_menu_padding(float value) {
+        // the menu inset is one value because every edge of the card carries it (§8.2)
+        m_metrics.menu_padding = value;
+    }
+
+    void Theme::set_menu_gap(float value) {
+        // the menu gap is one value because every pair of rows shares it (§8.2)
+        m_metrics.menu_gap = value;
+    }
+
+    void Theme::set_menu_item_height(float value) {
+        // the row height is one value because every row is one line (§8.2)
+        m_metrics.menu_item_height = value;
+    }
+
+    void Theme::set_menu_item_padding(float value) {
+        // the row inset is one value because a row carries it on both sides (§8.2)
+        m_metrics.menu_item_padding = value;
+    }
+
+    void Theme::set_menu_separator_inset(float value) {
+        // the separator inset is one value because the rule leaves it at both ends (§6.1)
+        m_metrics.menu_separator_inset = value;
+    }
+
+    void Theme::set_menu_separator_width(float value) {
+        // the separator thickness is one value because the rule draws one line (§6.1)
+        m_metrics.menu_separator_width = value;
+    }
+
+    void Theme::set_menu_maximum_height(float value) {
+        // the menu ceiling is one value because it bounds the whole card (§8.2)
+        m_metrics.menu_maximum_height = value;
     }
 
     void Theme::set_focus_ring_width(float value) {

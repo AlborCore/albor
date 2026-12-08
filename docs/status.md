@@ -8,8 +8,8 @@ and acceptance contract is [`framework-design.md`](framework-design.md).
 ## Pre-release scope
 
 The current external target is a **pre-release**. A stable tag is deliberately withheld while
-the stable-tag blockers below remain open; tracking is in #263. An accepted item is a documented
-limitation of the pre-release, not a defect that may be raised by a change.
+the stable-tag blockers below remain open. An accepted item is a documented limitation of the
+pre-release, not a defect that may be raised by a change.
 
 | Contract gap | Pre-release | Rationale |
 | --- | --- | --- |
@@ -26,8 +26,12 @@ limitation of the pre-release, not a defect that may be raised by a change.
 | #7 manifest consistency suite | neither | delivered by `build/check-manifest-consistency.py`; no longer blocks stable |
 | #11 physical pixel lengths | accepted | AD-27 defers density to the surface; codegen refuses the unit deliberately |
 | #97 devrt/preview font-selection properties | accepted | Dev/Test tooling only, excluded from Release at link time |
+| #115–#116 sweep slab-split and `ear_clip` fallbacks | accepted | both fallbacks are confined to group fills and to the simple rect, rounded-rect and image contours that reach `ear_clip`; no known input paints a wrong region, and a non-simple contour must settle the refusal policy before it is introduced |
+| #121 HarfBuzz GPU glyph rasterizer | neither | the evaluation is a decision record that concluded against adoption; no code is expected and the issue is closed |
 | #257 Codecov coverage | neither | already delivered in #258; the issue is stale and closed |
-| #20, #31–#36, #89, #114, #119–#122, #232 | accepted | enhancements, benchmarks and documentation outside the pre-release contract |
+| #263 pre-release readiness | neither | delivered as `v0.0.1`; the issue is closed |
+| #329 Windows dev-symbol scan | accepted | the Release link already fails on a referenced dev symbol; the archive scan is CI hardening |
+| #20, #31–#36, #89, #114, #119, #122, #232 | accepted | enhancements, benchmarks and documentation outside the pre-release contract |
 
 A consumer of the pre-release should read the platform tables below for the current per-platform
 levels; "Full" there means implemented and covered by the suites that run today, not that every
@@ -38,7 +42,7 @@ requests from this repository: the `port` workflow builds the installed package 
 `tests/consumer` and the `FetchContent` source route against `tests/fetch-consumer`. The `link boundary` step in the macOS and Linux Release jobs runs
 `build/check-link-boundary.sh` over the shipping archives; on Windows the same boundary is held by
 the Release link itself (a reference to an excluded dev symbol fails to link, BDG-03), with a
-native symbol scan tracked in #263.
+native symbol scan tracked in #329.
 
 The debug preset on each platform also exports Google Test's JUnit XML (`GTEST_OUTPUT`) and uploads
 it to Codecov Test Analytics with `report_type: test_results` under the platform's flag. The upload

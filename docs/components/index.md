@@ -27,7 +27,7 @@ every element may carry an `id`.
 | [ToolBar](menu.md#menubar-and-toolbar) | container | a horizontal strip that hosts controls |
 | [Label](label.md) | leaf | a run of text |
 | [Button](button.md) | leaf | a push control with a click signal |
-| [MenuItem](menu.md#menuitem) | leaf | one menu row that invokes a shared command |
+| [MenuItem](menu.md#menuitem) | leaf | one menu row that invokes a shared command or a local action |
 | [MenuSeparator](menu.md#menuseparator) | leaf | the rule between menu groups |
 | [ComboBox](combo-box.md) | leaf | a compact single choice with a popup list |
 | [TextField](text-field.md) | leaf | an editable text field, or a scrolling multi-line editor |

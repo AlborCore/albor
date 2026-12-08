@@ -528,8 +528,8 @@ namespace albor::compiler
                                               .name = "MenuItem",
                                               // a row exposes its label, command and shortcut (§18.2)
                                               .properties = {ElementProperty{.name = "text", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "command", .type = scalar(TypeKind::Command), .assignable = true}, ElementProperty{.name = "shortcut", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "disabled", .type = scalar(TypeKind::Bool), .assignable = true}},
-                                              // a row raises no signal, because the command owns the action (§18.1)
-                                              .signals = {},
+                                              // a row raises an activation, because it carries the action (§18.2)
+                                              .signals = {ElementSignal{.name = "activated", .parameter_types = {}, .parameter_names = {}}},
                                               // a row is a leaf, so it takes no children (§18.2)
                                               .accepts_children = false});
         // a separator groups rows, which is what a menu needs between its action groups (§18.2)

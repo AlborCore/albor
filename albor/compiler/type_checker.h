@@ -463,6 +463,9 @@ namespace albor::compiler
         // resolve one handler body against the component it belongs to (§11.1)
         void resolve_handler(const HandlerAttachment& handler, const ElementType& type, const Scope& scope, CheckedNode& out);
 
+        // reject a local activation beside a bound command, because the command owns the row action (§18.2)
+        void resolve_menu_item_activation(const TreeNode& node, const ElementType& type);
+
         // resolve one handler statement against what it names (§11.1)
         void resolve_statement(const HandlerStatement& statement, const Scope& scope, CheckedHandler& out);
 
