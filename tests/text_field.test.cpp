@@ -2017,6 +2017,32 @@ TEST(TextFieldLineNumberChecks, ATrailingEncodedBreakOwnsItsEmptyRowNumber) {
     EXPECT_EQ(labels, (std::vector<char>{'1', '2'}));
 }
 
+TEST(TextFieldLineNumberChecks, ATrailingBreakKeepsTheRightArrowOnItsOwnRow) {
+    // arrange a value whose final break owns the synthesized empty row (§8.2)
+    EditingTextEngine engine;
+    engine.include_trailing_empty_line = false;
+    TextField field(nullptr, &engine, "abc\n");
+    field.set_multiline(true);
+    field.set_line_numbers(true);
+    Size measured{};
+    field.measure(SizeConstraints::at_most(Size{120.0f, 40.0f}), measured);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 40.0f}));
+    field.set_caret(2);
+    // act the right arrow steps over the last glyph rather than onto the empty row (§8.3)
+    Event first{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    field.dispatch_event(first);
+    // assert the caret stopped at the end of the numbered row (§9.1)
+    EXPECT_TRUE(first.handled);
+    EXPECT_EQ(field.caret(), 3u);
+    EXPECT_FLOAT_EQ(field.caret_rect().y, 0.0f);
+    // act a second press crosses into the row the trailing break owns (§8.3)
+    Event second{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    field.dispatch_event(second);
+    // assert the caret paints on the synthesized empty row (§9.1)
+    EXPECT_EQ(field.caret(), 4u);
+    EXPECT_FLOAT_EQ(field.caret_rect().y, EditingTextEngine::HEIGHT);
+}
+
 TEST(TextFieldLineNumberChecks, InsertingAndDeletingANewlineRenumbersLines) {
     // arrange an editable field with two numbered logical lines (§8.2, §8.3)
     EditingTextEngine engine;
@@ -2385,6 +2411,115 @@ TEST(TextFieldHardBreakChecks, TheCaretStepsAcrossAnEncodedBreak) {
     EXPECT_EQ(field.caret(), 2u);
 }
 
+TEST(TextFieldHardBreakChecks, TheRightArrowStopsAtTheEndOfAHardBrokenLine) {
+    // arrange a two line value whose first row ends with a break (§9.1)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "abc\ndef");
+    field.set_multiline(true);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 40.0f}));
+    field.set_caret(2);
+    // act the right arrow steps over the last glyph rather than the break behind it (§8.3)
+    Event first{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    field.dispatch_event(first);
+    // assert the caret stopped at the end of its own row (§9.1)
+    EXPECT_TRUE(first.handled);
+    EXPECT_EQ(field.caret(), 3u);
+    EXPECT_FLOAT_EQ(field.caret_rect().y, 0.0f);
+    // act a second press crosses the break, which is the next caret stop (§8.3)
+    Event second{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    field.dispatch_event(second);
+    // assert the caret opened the row behind the break (§9.1)
+    EXPECT_EQ(field.caret(), 4u);
+    EXPECT_FLOAT_EQ(field.caret_rect().y, EditingTextEngine::HEIGHT);
+}
+
+TEST(TextFieldHardBreakChecks, DeleteKeepsTheBreakAtTheEndOfAHardBrokenLine) {
+    // arrange a caret before the last glyph of a hard broken row (§8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "abc\ndef");
+    field.set_multiline(true);
+    field.set_caret(2);
+    // act
+    Event event{.kind = EventKind::KeyDown, .key = Key::Delete};
+    field.dispatch_event(event);
+    // assert only the character went, because the break belongs to the next row (§8.3)
+    EXPECT_TRUE(event.handled);
+    EXPECT_EQ(field.value(), "ab\ndef");
+    EXPECT_EQ(field.caret(), 2u);
+}
+
+TEST(TextFieldHardBreakChecks, ShiftRightSelectsOneCharacterAtTheEndOfAHardBrokenLine) {
+    // arrange a caret before the last glyph of a hard broken row (§8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "abc\ndef");
+    field.set_multiline(true);
+    field.set_caret(2);
+    // act
+    Event event{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    event.modifiers.shift = true;
+    field.dispatch_event(event);
+    // assert the selection covers the character and not the break behind it (§8.3)
+    EXPECT_TRUE(event.handled);
+    EXPECT_EQ(field.caret(), 3u);
+    EXPECT_EQ(field.selection_start(), 2u);
+    EXPECT_EQ(field.selection_end(), 3u);
+}
+
+TEST(TextFieldHardBreakChecks, TheRightArrowCrossesAnEncodedBreakInTwoSteps) {
+    // arrange a value whose three byte break separates two words (§9.1)
+    EditingTextEngine engine;
+    std::string value = "abc";
+    value += "\xE2\x80\xA8";
+    value += "def";
+    TextField field(nullptr, &engine, value);
+    field.set_multiline(true);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 40.0f}));
+    field.set_caret(2);
+    // act the right arrow stops at the row end before the whole break sequence (§8.3)
+    Event first{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    field.dispatch_event(first);
+    // assert the caret sits after the last glyph on its own row (§9.1)
+    EXPECT_EQ(field.caret(), 3u);
+    EXPECT_FLOAT_EQ(field.caret_rect().y, 0.0f);
+    // act a second press steps over all three break bytes at once (§8.3)
+    Event second{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    field.dispatch_event(second);
+    // assert the caret opened the row behind the sequence (§9.1)
+    EXPECT_EQ(field.caret(), 6u);
+    EXPECT_FLOAT_EQ(field.caret_rect().y, EditingTextEngine::HEIGHT);
+}
+
+TEST(TextFieldHardBreakChecks, ACaretInsideAnEncodedBreakStillStepsForward) {
+    // arrange a programmatic caret inside a three byte break, which no pointer or key places (§9.1)
+    EditingTextEngine engine;
+    std::string value = "ab";
+    value += "\xE2\x80\xA8";
+    value += "cd";
+    TextField field(nullptr, &engine, value);
+    field.set_multiline(true);
+    field.set_caret(3);
+    // act
+    Event right{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    field.dispatch_event(right);
+    // assert the step advanced past the whole sequence rather than folding backwards (§8.3)
+    EXPECT_EQ(field.caret(), 5u);
+}
+
+TEST(TextFieldHardBreakChecks, DeleteAtTheFoldedRowEndStillJoinsTheLines) {
+    // arrange a caret at the row end, which the fold places before the break (§8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "abc\ndef");
+    field.set_multiline(true);
+    field.set_caret(3);
+    // act
+    Event event{.kind = EventKind::KeyDown, .key = Key::Delete};
+    field.dispatch_event(event);
+    // assert the break still goes, because crossing it is what a delete at the row end means (§8.3)
+    EXPECT_TRUE(event.handled);
+    EXPECT_EQ(field.value(), "abcdef");
+    EXPECT_EQ(field.caret(), 3u);
+}
+
 TEST(TextFieldHardBreakChecks, SingleLineFieldsStripEveryHardBreakOnEveryWritePath) {
     // arrange every hard-break sequence the single-line invariant must remove (§8.3)
     EditingTextEngine engine;
@@ -2648,6 +2783,21 @@ TEST(TextFieldMultiLineChecks, ABackspaceJoinsTwoLines) {
     // assert the break went and the lines joined (§8.3)
     EXPECT_EQ(field.value(), "abcd");
     EXPECT_EQ(field.caret(), 2u);
+}
+
+TEST(TextFieldMultiLineChecks, TheRightArrowAtTheEndOfATrailingBreakStaysPut) {
+    // arrange a value ending in a break whose empty row the real engine omits (§9.1)
+    EditingTextEngine engine;
+    engine.include_trailing_empty_line = false;
+    TextField field(nullptr, &engine, "abc\n");
+    field.set_multiline(true);
+    field.set_caret(4);
+    // act
+    Event event{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    field.dispatch_event(event);
+    // assert the fold never steps backwards from the document end (§8.3)
+    EXPECT_TRUE(event.handled);
+    EXPECT_EQ(field.caret(), 4u);
 }
 
 TEST(TextFieldMultiLineChecks, ALongRunRecordsOnlyTheVisibleLines) {
@@ -3286,6 +3436,22 @@ TEST(TextFieldClickSelectionChecks, ADoubleClickOnALineBreakCoversTheLine) {
     EXPECT_EQ(field.selection_end(), std::size_t{5});
 }
 
+TEST(TextFieldClickSelectionChecks, ADoubleClickOnTheLastWordKeepsTheNextRowOut) {
+    // arrange a two line field whose first row ends with a break (§8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "abc\ndef");
+    field.set_multiline(true);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 40.0f}));
+    // act a double click lands on the last word of the first row (§8.3)
+    Event press{.kind = EventKind::PointerDown, .position = Point{15.0f, 8.0f}, .click_count = 2};
+    field.dispatch_event(press);
+    // assert the word covers its own row and stops before the break (§8.3)
+    EXPECT_TRUE(press.handled);
+    EXPECT_EQ(field.selection_start(), std::size_t{0});
+    EXPECT_EQ(field.selection_end(), std::size_t{3});
+    EXPECT_EQ(field.caret(), std::size_t{3});
+}
+
 TEST(TextFieldImeChecks, AReadOnlyFieldRefusesCompose) {
     // arrange
     EditingTextEngine engine;
@@ -3800,6 +3966,20 @@ TEST(TextFieldChecks, TheCaretActionsMoveTheCaretTheWayTheKeysDo) {
     EXPECT_TRUE(field.semantic_node().invoke("move_caret_left"));
     // assert the caret walked the bytes the keys walk (§8.3)
     EXPECT_EQ(field.caret(), 2u);
+}
+
+TEST(TextFieldChecks, TheRightMoveActionStopsAtTheEndOfAHardBrokenLine) {
+    // arrange a caret before the last glyph of a hard broken row (§10.1)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine);
+    field.set_multiline(true);
+    field.set_value("abc\ndef");
+    field.set_caret(2);
+    // act the reader action steps the caret the way the key does (§10.1)
+    const bool invoked = field.semantic_node().invoke("move_caret_right");
+    // assert the caret stopped at the end of the first row (§8.3)
+    EXPECT_TRUE(invoked);
+    EXPECT_EQ(field.caret(), 3u);
 }
 
 TEST(TextFieldChecks, TheVerticalCaretActionsClampAtTheEndsOfTheValue) {

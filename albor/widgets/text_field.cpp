@@ -1234,9 +1234,11 @@ namespace albor
         // the line the caret stands on is what the boundary is taken within (§9.1)
         const std::size_t line = m_layout.run->line_at_byte(clamped);
         // the boundary the step lands after is where the caret goes (§9.1)
-        const std::size_t candidate = m_layout.run->next_boundary_byte(line, clamped);
-        // a step that moved stands where the boundary is (§9.1)
-        if (candidate != clamped)
+        const std::size_t boundary = m_layout.run->next_boundary_byte(line, clamped);
+        // a break is not a caret stop, so the row end folds onto the row's last glyph (§9.1)
+        const std::size_t candidate = caret_byte_on_line(line, boundary);
+        // a step that advanced stands where the boundary is (§9.1)
+        if (candidate > clamped)
             return candidate;
         // a line with nothing after it steps past the break that ended the line itself (§9.1)
         if (line + 1 < m_layout.run->lines().size())
