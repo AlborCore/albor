@@ -7,6 +7,7 @@
 
 #include "albor/animation/animation_engine.h"
 #include "albor/commands/command.h"
+#include "albor/text/line_break.h"
 #include "albor/widgets/scroll_thumb.h"
 #include "albor/widgets/scroll_wheel.h"
 
@@ -23,24 +24,26 @@ namespace albor
         // how close to the end still counts as following it, which absorbs float rounding (§8.2)
         constexpr float FOLLOW_END_EPSILON = 0.5f;
 
-        // the field's newline spellings, which treat a CRLF pair as one logical break (§8.3)
-        bool is_line_break(char value) { return value == '\n' || value == '\r'; }
-
         // count the logical lines the value contains, including an empty line after a trailing break (§8.2)
         std::size_t logical_line_count(std::string_view value) {
             std::size_t count = 1;
-            for (std::size_t index = 0; index < value.size(); index++) {
-                if (!is_line_break(value[index]))
-                    continue;
-                count++;
-                if (value[index] == '\r' && index + 1 < value.size() && value[index + 1] == '\n')
+            for (std::size_t index = 0; index < value.size();) {
+                // a hard break opens the next logical line and advances over the whole sequence (§9.1)
+                const std::size_t length = hard_line_break_length(value, index);
+                // ordinary text advances one byte, because a break may begin at a later byte (§9.1)
+                if (length == 0) {
                     index++;
+                    continue;
+                }
+                // every hard break, including a paired CRLF, counts once (§8.2)
+                count++;
+                index += length;
             }
             return count;
         }
 
         // report whether a shaped row begins a logical line rather than a wrapped continuation (§9.1)
-        bool begins_logical_line(std::string_view value, std::size_t byte) { return byte == 0 || (byte <= value.size() && is_line_break(value[byte - 1])); }
+        bool begins_logical_line(std::string_view value, std::size_t byte) { return byte == 0 || (byte <= value.size() && hard_line_break_start_before(value, byte) != byte); }
 
         // report whether a byte is whitespace, the fallback word boundary of §8.3
         bool is_space_byte(char value) { return value == ' ' || value == '\t' || value == '\n' || value == '\r' || value == '\v' || value == '\f'; }
@@ -2244,10 +2247,22 @@ namespace albor
         // a multi line field keeps its breaks, because a break is one of the characters it edits (§8.3)
         if (m_multiline)
             return text;
-        // the breaks are removed, because one line field has no row for them (§8.3)
-        const auto is_line_break = [](char c) { return c == '\n' || c == '\r'; };
-        text.erase(std::remove_if(text.begin(), text.end(), is_line_break), text.end());
-        return text;
+        // the single line result is built without breaks, so every supported sequence can be dropped whole (§8.3)
+        std::string stripped;
+        stripped.reserve(text.size());
+        for (std::size_t index = 0; index < text.size();) {
+            // a hard break advances over all of its bytes and contributes nothing to the value (§9.1)
+            const std::size_t length = hard_line_break_length(text, index);
+            // a sequence that begins here is removed whole, including a paired CRLF (§9.1)
+            if (length != 0) {
+                index += length;
+                continue;
+            }
+            // every other byte is one line of text and is copied unchanged (§9.1)
+            stripped.push_back(text[index]);
+            index++;
+        }
+        return stripped;
     }
 
     void TextField::record_edit(std::string before_value, std::size_t before_caret) {
@@ -2392,7 +2407,9 @@ namespace albor
         // the line edges are the ones the home and end keys reach, so the two gestures agree (§8.3)
         const std::size_t resolved = std::min(byte, m_value.size());
         // a break terminates the line before it, so a click on the break belongs to that line (§8.3)
-        const std::size_t anchor = resolved > 0 && is_line_break_byte(resolved) ? resolved - 1 : resolved;
+        const std::size_t break_start = is_line_break_byte(resolved) ? hard_line_break_start_at(m_value, resolved) : resolved;
+        // a whole encoded break folds back to the content byte before it, which is the line anchor (§8.3)
+        const std::size_t anchor = break_start > 0 ? break_start - 1 : break_start;
         select_range(line_start_byte(anchor), line_end_byte(anchor), extend);
     }
 
@@ -2400,8 +2417,8 @@ namespace albor
         // an offset past the value names no break, because there is no byte to read (§8.3)
         if (byte >= m_value.size())
             return false;
-        // both spellings a line break can arrive in select the line, because they end it either way (§8.3)
-        return m_value[byte] == '\n' || m_value[byte] == '\r';
+        // the first byte of a break and every continuation byte select the line the break ends (§8.3)
+        return hard_line_break_length(m_value, byte) != 0 || hard_line_break_start_at(m_value, byte) != byte;
     }
 
     bool TextField::append_layout(const std::string& value) {
@@ -2602,7 +2619,7 @@ namespace albor
 
     void TextField::complete_trailing_line(TextLayout& layout, std::string_view text) const {
         // an unchanged field keeps its old row behavior unless the number column is active (§8.2)
-        if (!m_multiline || !m_line_numbers || text.empty() || !is_line_break(text.back()) || layout.run == nullptr || layout.run->lines().empty())
+        if (!m_multiline || !m_line_numbers || text.empty() || !ends_with_hard_line_break(text) || layout.run == nullptr || layout.run->lines().empty())
             return;
         // a test or alternate engine may already report the trailing empty row (§9.1)
         const ShapedRun::Line& last = layout.run->lines().back();

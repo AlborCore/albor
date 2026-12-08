@@ -103,9 +103,14 @@ it does anywhere else. The recipe is a height cap, never a wrapper.
 `line_numbers: true` draws a right-aligned, subdued number beside each logical line in a multi-line
 field. The gutter is reserved before wrapping, alongside the scrollbar gutter. Numbers start at 1;
 a wrapped continuation does not get a second number, while blank lines and the empty line after a
-trailing newline do. The numbers use the dedicated `text_field_line_number` theme role rather than
-the placeholder role, so they can be more legible without changing placeholder text. The gutter is
-visual-only and adds no line-selection or breakpoint action.
+trailing hard break do. The numbers use the dedicated `text_field_line_number` theme role rather
+than the placeholder role, so they can be more legible without changing placeholder text. The
+gutter is visual-only and adds no line-selection or breakpoint action.
+
+Hard breaks follow UAX #14: CRLF counts as one break, and CR, LF, VT, FF, NEL (`U+0085`),
+LS (`U+2028`) and PS (`U+2029`) each count as one. Wrapped rows are not logical lines, so they do
+not advance the gutter. The same break model drives caret movement, selection, composition mapping
+and the single-line stripping rule.
 
 ```text
 TextField {
@@ -284,8 +289,8 @@ text and is not claimed.
 | `Cmd+Shift+Z` / `Ctrl+Shift+Z` | redo |
 
 `read_only` keeps copy and select-all, because neither edits the value, while cut and paste are
-refused. A single-line field strips the line breaks of a pasted run; a multi-line field keeps them
-and records one undo step for the paste.
+refused. A single-line field strips every hard-break sequence of a pasted run; a multi-line field
+keeps them and records one undo step for the paste.
 
 From C++:
 

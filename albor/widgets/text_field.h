@@ -296,7 +296,7 @@ namespace albor
         // publish a range while keeping the anchor, which is what a shift double click extends (§8.3)
         void select_range(std::size_t first, std::size_t last, bool extend);
 
-        // report whether a byte starts a line break, which selects the line rather than the word (§8.3)
+        // report whether a byte belongs to a hard line break, which selects the line rather than the word (§8.3)
         [[nodiscard]] bool is_line_break_byte(std::size_t byte) const;
 
         // hand out the byte one caret step lands before the given one, which crosses a line break (§9.1)

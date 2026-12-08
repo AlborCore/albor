@@ -16,6 +16,7 @@
 #include "albor/render/frame_scene.h"
 #include "albor/runtime/binding_engine.h"
 #include "albor/style/theme_builder.h"
+#include "albor/text/line_break.h"
 #include "albor/ui/scene_builder.h"
 #include "albor/widgets/scroll_view.h"
 #include "albor/widgets/text_field.h"
@@ -69,12 +70,17 @@ namespace
         // whether a hard break at the end emits the empty row the framework may synthesize (§9.1)
         bool include_trailing_empty_line = true;
 
+        // how many runs the double shaped, which proves a fast path skipped a full remeasure (§9.1)
+        mutable std::size_t measurements = 0;
+
         [[nodiscard]] TextLayout measure(std::string_view text, float max_width) const override {
             // the default size overload forwards to the explicit one, which is the whole implementation (§9.1)
             return measure(text, max_width, DEFAULT_FONT_SIZE);
         }
 
         [[nodiscard]] TextLayout measure(std::string_view text, float max_width, float font_size) const override {
+            // every entered explicit measure is counted, because a fast path is measured by the calls it avoids (§9.1)
+            measurements++;
             // the unused ceiling is read, because the ceiling is part of the call (§8.2)
             (void)max_width;
             // an engine that cannot measure reports nothing, which is what an absent backend looks like (§9.1)
@@ -91,26 +97,28 @@ namespace
             float pen = 0.0f;
             // every character becomes one glyph placed a fixed advance apart, carrying the byte it starts at (§9.1)
             for (std::size_t index = 0; index < text.size();) {
+                // every hard break is one mandatory row boundary, whatever encoding carries it (§9.1)
+                const std::size_t break_length = hard_line_break_length(text, index);
+                // a hard break shapes no glyph, which is what the real engines drop (§9.1)
+                if (break_length != 0) {
+                    // the line ends past the whole break sequence, which is the byte the next row starts at (§9.1)
+                    lines.back().end_byte = index + break_length;
+                    // a terminal break omits its empty row when the test asks for the backend behavior (§9.1)
+                    const bool opens_next_line = include_trailing_empty_line || index + break_length < text.size();
+                    if (opens_next_line) {
+                        // the next line begins past the break sequence (§9.1)
+                        lines.push_back(ShapedRun::Line{});
+                        lines.back().start_byte = index + break_length;
+                    }
+                    pen = 0.0f;
+                    index += break_length;
+                    continue;
+                }
                 // the lead byte opens a character, which the double resolves as the spans utf8 uses (§9.1)
                 std::size_t span = 1;
                 // a two byte lead is the shape the test corpus needs (§9.1)
                 if ((text[index] & 0xE0) == 0xC0)
                     span = 2;
-                // a hard break shapes no glyph, which is what the real engines drop (§9.1)
-                if (text[index] == '\n') {
-                    // the line ends past the break, which is the byte a caret stops at (§9.1)
-                    lines.back().end_byte = index + 1;
-                    // a terminal break omits its empty row when the test asks for the backend behavior (§9.1)
-                    const bool opens_next_line = include_trailing_empty_line || index + 1 < text.size();
-                    if (opens_next_line) {
-                        // the next line begins past the break byte (§9.1)
-                        lines.push_back(ShapedRun::Line{});
-                        lines.back().start_byte = index + 1;
-                    }
-                    pen = 0.0f;
-                    index += 1;
-                    continue;
-                }
                 // a ceiling that no longer fits breaks the line, which is what wrapping is (§9.1)
                 if (max_width > 0.0f && pen + ADVANCE > max_width) {
                     // the line ends where its last glyph fits (§9.1)
@@ -1679,6 +1687,37 @@ TEST(TextFieldLineNumberChecks, AnEmptyMultiLineFieldDrawsItsFirstNumber) {
     EXPECT_EQ(label->text_geometry().layout.run->lines().front().glyphs.front().id, static_cast<std::uint32_t>('1'));
 }
 
+TEST(TextFieldLineNumberChecks, APlaceholderKeepsItsFirstNumberOnItsBaseline) {
+    // arrange an empty field whose hint is what a paint displays in place of a value (§8.2, §9.1)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine);
+    field.set_multiline(true);
+    field.set_line_numbers(true);
+    field.set_placeholder("hint");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{140.0f, 60.0f}, 1.0f));
+    // act the field paints the hint and the first logical number (§6.1)
+    field.render(recorder);
+    // the immutable scene stays alive while its command vector is inspected (§6.1)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    // the hint and the label are separated by their glyph counts, because the label is one digit (§9.1)
+    std::optional<float> hint_y;
+    std::optional<float> label_y;
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() != DrawCommandKind::Text || command.text_geometry().layout.run == nullptr)
+            continue;
+        const ShapedRun& run = *command.text_geometry().layout.run;
+        if (run.glyph_count() == 4)
+            hint_y = command.text_geometry().origin.y;
+        if (run.glyph_count() == 1 && run.lines().front().glyphs.front().id == static_cast<std::uint32_t>('1'))
+            label_y = command.text_geometry().origin.y;
+    }
+    // assert the number and the hint share the first row's baseline, because the hint substitutes for a value row (§9.1)
+    ASSERT_TRUE(hint_y.has_value());
+    ASSERT_TRUE(label_y.has_value());
+    EXPECT_FLOAT_EQ(*label_y, *hint_y);
+}
+
 TEST(TextFieldLineNumberChecks, UsesTheDedicatedThemeColourInsteadOfThePlaceholderColour) {
     // arrange line-number and placeholder roles with deliberately different colours (§6.1)
     EditingTextEngine engine;
@@ -1945,6 +1984,39 @@ TEST(TextFieldLineNumberChecks, LogicalNumbersSkipWrappedRowsAndIncludeBlankTrai
     EXPECT_EQ(labels, (std::vector<char>{'1', '2', '3', '4'}));
 }
 
+TEST(TextFieldLineNumberChecks, ATrailingEncodedBreakOwnsItsEmptyRowNumber) {
+    // arrange a value whose only hard break is a trailing line separator, which the real engine omits as a row (§8.2)
+    EditingTextEngine engine;
+    engine.include_trailing_empty_line = false;
+    std::string value = "row";
+    value += "\xE2\x80\xA8";
+    TextField field(nullptr, &engine, value);
+    field.set_multiline(true);
+    field.set_line_numbers(true);
+    Size measured{};
+    field.measure(SizeConstraints::at_most(Size{160.0f, 100.0f}), measured);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{160.0f, 100.0f}));
+    // assert the synthesized empty row completes the two-row logical document (§8.2)
+    ASSERT_NE(field.layout().run, nullptr);
+    EXPECT_EQ(field.layout().run->lines().size(), 2u);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{180.0f, 120.0f}, 1.0f));
+    // act the field paints the content row and the synthesized blank row (§6.1)
+    field.render(recorder);
+    // the immutable scene stays alive while its command vector is inspected (§6.1)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    // collect the one-glyph labels, where the base text is three glyphs wide (§9.1)
+    std::vector<char> labels;
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() != DrawCommandKind::Text || command.text_geometry().layout.run == nullptr)
+            continue;
+        const ShapedRun& run = *command.text_geometry().layout.run;
+        if (run.glyph_count() == 1 && run.lines().size() == 1 && run.lines().front().glyphs.size() == 1)
+            labels.push_back(static_cast<char>(run.lines().front().glyphs.front().id));
+    }
+    // assert the trailing break owns line two rather than disappearing with the real engine's row omission (§8.2)
+    EXPECT_EQ(labels, (std::vector<char>{'1', '2'}));
+}
+
 TEST(TextFieldLineNumberChecks, InsertingAndDeletingANewlineRenumbersLines) {
     // arrange an editable field with two numbered logical lines (§8.2, §8.3)
     EditingTextEngine engine;
@@ -2023,6 +2095,139 @@ TEST(TextFieldLineNumberChecks, ASecondDigitWidensTheGutterAndRewrapsAppendedTex
     EXPECT_GT(field.layout().run->lines().size(), before_rows);
 }
 
+TEST(TextFieldLineNumberChecks, AnAppendWithinOneDigitAddsALabelWithoutMovingTheGutter) {
+    // arrange eight committed logical lines whose gutter already fits one digit (§8.2)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine);
+    field.set_multiline(true);
+    field.set_line_numbers(true);
+    std::string value = "a";
+    for (int index = 2; index <= 8; index++) {
+        value += '\n';
+        value += static_cast<char>('a' + index - 1);
+    }
+    field.set_value(value);
+    Size before_size{};
+    field.measure(SizeConstraints::at_most(Size{160.0f, 300.0f}), before_size);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{160.0f, 300.0f}));
+    const float before_origin = field.text_origin().x;
+    // the measure count proves the fast path shapes only the tail and its new label (§9.1)
+    const std::size_t measurements_before = engine.measurements;
+    // act an appended ninth line uses the incremental label append branch (§9.1)
+    field.set_value(value + "\ni");
+    // assert the append path reused the committed layout and shaped exactly the tail plus one label (§9.1)
+    EXPECT_EQ(field.layout().run->lines().size(), 9u);
+    EXPECT_EQ(engine.measurements, measurements_before + 2u);
+    Size after_size{};
+    field.measure(SizeConstraints::at_most(Size{160.0f, 300.0f}), after_size);
+    // assert the one-digit column did not move, because no label grew past the cached width (§8.2)
+    EXPECT_FLOAT_EQ(field.text_origin().x, before_origin);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{180.0f, 320.0f}, 1.0f));
+    // act the field paints every committed logical line and its label (§6.1)
+    field.render(recorder);
+    // the immutable scene stays alive while its command vector is inspected (§6.1)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    // collect the one-glyph labels in paint order (§9.1)
+    std::vector<char> labels;
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() != DrawCommandKind::Text || command.text_geometry().layout.run == nullptr)
+            continue;
+        const ShapedRun& run = *command.text_geometry().layout.run;
+        if (run.glyph_count() == 1 && run.lines().size() == 1 && run.lines().front().glyphs.size() == 1)
+            labels.push_back(static_cast<char>(run.lines().front().glyphs.front().id));
+    }
+    // assert the appended line received its own label without a full cache rebuild (§8.2)
+    EXPECT_EQ(labels, (std::vector<char>{'1', '2', '3', '4', '5', '6', '7', '8', '9'}));
+}
+
+TEST(TextFieldLineNumberChecks, AnAppendWithAnEncodedBreakAddsTheNewRow) {
+    // arrange eight committed lines whose append tail will carry a line separator (§8.2, §9.1)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine);
+    field.set_multiline(true);
+    field.set_line_numbers(true);
+    std::string value = "aa";
+    for (int index = 1; index < 8; index++) {
+        value += '\n';
+        value += static_cast<char>('a' + index);
+        value += static_cast<char>('a' + index);
+    }
+    field.set_value(value);
+    Size before_size{};
+    field.measure(SizeConstraints::at_most(Size{160.0f, 300.0f}), before_size);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{160.0f, 300.0f}));
+    const float before_origin = field.text_origin().x;
+    // act the appended tail contains an encoded hard break and its following content (§8.2)
+    field.set_value(value + "\xE2\x80\xA8ii");
+    // assert the fast path shaped the tail, kept the gutter, and produced the ninth row (§8.2, §9.1)
+    ASSERT_NE(field.layout().run, nullptr);
+    EXPECT_EQ(field.layout().run->lines().size(), 9u);
+    EXPECT_FLOAT_EQ(field.text_origin().x, before_origin);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{180.0f, 320.0f}, 1.0f));
+    // act the field paints the nine labelled rows (§6.1)
+    field.render(recorder);
+    // the immutable scene stays alive while its command vector is inspected (§6.1)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    // collect the one-glyph labels in paint order (§9.1)
+    std::vector<char> labels;
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() != DrawCommandKind::Text || command.text_geometry().layout.run == nullptr)
+            continue;
+        const ShapedRun& run = *command.text_geometry().layout.run;
+        if (run.glyph_count() == 1 && run.lines().size() == 1 && run.lines().front().glyphs.size() == 1)
+            labels.push_back(static_cast<char>(run.lines().front().glyphs.front().id));
+    }
+    // assert the encoded tail break opened the ninth logical line and its label (§8.2)
+    EXPECT_EQ(labels, (std::vector<char>{'1', '2', '3', '4', '5', '6', '7', '8', '9'}));
+}
+
+TEST(TextFieldLineNumberChecks, AChangedFontSizeReshapesTheCachedLabels) {
+    // arrange three numbered lines measured at the default size (§9.1)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "a\nb\nc");
+    field.set_multiline(true);
+    field.set_line_numbers(true);
+    Size measured{};
+    field.measure(SizeConstraints::at_most(Size{160.0f, 300.0f}), measured);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{160.0f, 300.0f}));
+    SceneRecorder before_recorder(WindowMetrics::from_logical(Size{180.0f, 320.0f}, 1.0f));
+    field.render(before_recorder);
+    // the immutable scene stays alive while its command vector is inspected (§6.1)
+    const std::shared_ptr<const FrameScene> before_scene = before_recorder.scene();
+    // collect the default-size label run, which the cache must replace with the new face metric (§9.1)
+    std::optional<float> before_font_size;
+    for (const DrawCommand& command : before_scene->commands()) {
+        if (command.kind() != DrawCommandKind::Text || command.text_geometry().layout.run == nullptr)
+            continue;
+        const ShapedRun& run = *command.text_geometry().layout.run;
+        if (run.glyph_count() == 1 && run.lines().size() == 1 && run.lines().front().glyphs.size() == 1)
+            before_font_size = run.font_size();
+    }
+    ASSERT_TRUE(before_font_size.has_value());
+    // act the font grows, which changes every cached label's shaped face (§9.1)
+    field.set_font_size(24.0f);
+    Size after_size{};
+    field.measure(SizeConstraints::at_most(Size{160.0f, 300.0f}), after_size);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{160.0f, 300.0f}));
+    SceneRecorder after_recorder(WindowMetrics::from_logical(Size{180.0f, 320.0f}, 1.0f));
+    field.render(after_recorder);
+    // the immutable scene stays alive while its command vector is inspected (§6.1)
+    const std::shared_ptr<const FrameScene> after_scene = after_recorder.scene();
+    // collect the reshaped label run after the font change (§9.1)
+    std::optional<float> after_font_size;
+    for (const DrawCommand& command : after_scene->commands()) {
+        if (command.kind() != DrawCommandKind::Text || command.text_geometry().layout.run == nullptr)
+            continue;
+        const ShapedRun& run = *command.text_geometry().layout.run;
+        if (run.glyph_count() == 1 && run.lines().size() == 1 && run.lines().front().glyphs.size() == 1)
+            after_font_size = run.font_size();
+    }
+    // assert the cached labels were reshaped rather than replayed at the old size (§9.1)
+    ASSERT_TRUE(after_font_size.has_value());
+    EXPECT_FLOAT_EQ(*before_font_size, TextEngine::DEFAULT_FONT_SIZE);
+    EXPECT_FLOAT_EQ(*after_font_size, 24.0f);
+}
+
 TEST(TextFieldLineNumberChecks, ASeparateCrLfAppendKeepsOneLogicalBreak) {
     // arrange eight lines with a trailing carriage return that will receive its line feed later (§8.2)
     EditingTextEngine engine;
@@ -2044,9 +2249,29 @@ TEST(TextFieldLineNumberChecks, ASeparateCrLfAppendKeepsOneLogicalBreak) {
     field.set_value(value + "\nrow9");
     Size after_size{};
     field.measure(SizeConstraints::at_most(Size{240.0f, 500.0f}), after_size);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{240.0f, 500.0f}));
     // assert the paired break stays one logical line and the gutter remains one digit wide (§8.2)
     EXPECT_FLOAT_EQ(before_origin, 18.0f);
     EXPECT_FLOAT_EQ(field.text_origin().x, before_origin);
+    // assert the fast path did not leave a blank row between row eight and row nine (§9.1)
+    ASSERT_NE(field.layout().run, nullptr);
+    EXPECT_EQ(field.layout().run->lines().size(), 9u);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{260.0f, 520.0f}, 1.0f));
+    // act the field paints the nine committed rows and their labels (§6.1)
+    field.render(recorder);
+    // the immutable scene stays alive while its command vector is inspected (§6.1)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    // collect the one-glyph labels in paint order (§9.1)
+    std::vector<char> labels;
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() != DrawCommandKind::Text || command.text_geometry().layout.run == nullptr)
+            continue;
+        const ShapedRun& run = *command.text_geometry().layout.run;
+        if (run.glyph_count() == 1 && run.lines().size() == 1 && run.lines().front().glyphs.size() == 1)
+            labels.push_back(static_cast<char>(run.lines().front().glyphs.front().id));
+    }
+    // assert every remaining logical row carries its own label, with no orphaned break row (§8.2)
+    EXPECT_EQ(labels, (std::vector<char>{'1', '2', '3', '4', '5', '6', '7', '8', '9'}));
 }
 
 TEST(TextFieldLineNumberChecks, TheCaretAndPointerUseTheShiftedTextOrigin) {
@@ -2092,6 +2317,167 @@ TEST(TextFieldLineNumberChecks, ScrolledPaintingKeepsOnlyVisibleLineLabels) {
         labels.push_back(static_cast<char>(run.lines().front().glyphs.front().id));
     }
     EXPECT_EQ(labels, (std::vector<char>{'3', '4'}));
+}
+
+TEST(TextFieldHardBreakChecks, LogicalLineNumbersCountEveryHardBreak) {
+    // arrange letters separated by every hard-break sequence the shared utility recognizes (§9.1)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine);
+    field.set_multiline(true);
+    field.set_line_numbers(true);
+    std::string value = "aa";
+    value += "\n";
+    value += "bb";
+    value += "\r\n";
+    value += "cc";
+    value += "\r";
+    value += "dd";
+    value += "\v";
+    value += "ee";
+    value += "\f";
+    value += "ff";
+    value += "\xC2\x85";
+    value += "gg";
+    value += "\xE2\x80\xA8";
+    value += "hh";
+    value += "\xE2\x80\xA9";
+    value += "ii";
+    field.set_value(value);
+    Size measured{};
+    field.measure(SizeConstraints::at_most(Size{240.0f, 400.0f}), measured);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{240.0f, 400.0f}));
+    // act the field records one label per logical line, independent of the break encoding (§8.2, §9.1)
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{260.0f, 420.0f}, 1.0f));
+    field.render(recorder);
+    // the immutable scene stays alive while its command vector is inspected (§6.1)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    // collect the one-glyph labels, where the base text is two glyphs wide (§9.1)
+    std::vector<char> labels;
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() != DrawCommandKind::Text || command.text_geometry().layout.run == nullptr)
+            continue;
+        const ShapedRun& run = *command.text_geometry().layout.run;
+        if (run.glyph_count() == 1 && run.lines().size() == 1 && run.lines().front().glyphs.size() == 1)
+            labels.push_back(static_cast<char>(run.lines().front().glyphs.front().id));
+    }
+    // assert every hard break counted once and every line number is sequential (§8.2)
+    EXPECT_EQ(labels, (std::vector<char>{'1', '2', '3', '4', '5', '6', '7', '8', '9'}));
+}
+
+TEST(TextFieldHardBreakChecks, TheCaretStepsAcrossAnEncodedBreak) {
+    // arrange text where a three-byte line separator sits between two letters (§8.3, §9.1)
+    EditingTextEngine engine;
+    std::string value = "ab";
+    value += "\xE2\x80\xA8";
+    value += "cd";
+    TextField field(nullptr, &engine, value);
+    field.set_multiline(true);
+    field.set_caret(2);
+    // act the right arrow crosses the encoded break and lands on the next line (§8.3)
+    Event right{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    field.dispatch_event(right);
+    // assert the caret reached the byte after the whole break sequence, not an inner byte (§9.1)
+    EXPECT_EQ(field.caret(), 5u);
+    // act the left arrow crosses the same break back to the previous line's end (§8.3)
+    Event left{.kind = EventKind::KeyDown, .key = Key::ArrowLeft};
+    field.dispatch_event(left);
+    // assert the caret stopped before the whole break sequence (§9.1)
+    EXPECT_EQ(field.caret(), 2u);
+}
+
+TEST(TextFieldHardBreakChecks, SingleLineFieldsStripEveryHardBreakOnEveryWritePath) {
+    // arrange every hard-break sequence the single-line invariant must remove (§8.3)
+    EditingTextEngine engine;
+    const std::vector<std::string> breaks = {"\r\n", "\r", "\n", "\v", "\f", "\xC2\x85", "\xE2\x80\xA8", "\xE2\x80\xA9"};
+    std::string inserted = "a";
+    std::string expected = "a";
+    for (std::size_t index = 0; index < breaks.size(); index++) {
+        inserted += breaks[index];
+        const char letter = static_cast<char>('b' + index);
+        inserted += letter;
+        expected += letter;
+    }
+    // act set_value strips the whole sequence rather than leaving its bytes behind (§8.3)
+    TextField set_field(nullptr, &engine);
+    set_field.set_value(inserted);
+    EXPECT_EQ(set_field.value(), expected);
+    // act committed text follows the same invariant (§8.3)
+    TextField input_field(nullptr, &engine);
+    Event commit{.kind = EventKind::TextInput, .text = inserted};
+    input_field.dispatch_event(commit);
+    EXPECT_EQ(input_field.value(), expected);
+    // act a paste reaches the same funnel and strips the break sequences (§3.5, §8.3)
+    HoldingClipboard clipboard;
+    clipboard.carried = inserted;
+    TextField paste_field(nullptr, &engine);
+    paste_field.set_clipboard(&clipboard);
+    paste_field.set_caret(0);
+    paste_field.paste();
+    EXPECT_EQ(paste_field.value(), expected);
+    // act an undo restore cannot reintroduce a break a single-line field refuses (§18, §8.3)
+    const std::string historical = "z" + inserted + "y";
+    TextField undo_field(nullptr, &engine, historical);
+    UndoStack stack;
+    undo_field.bind_undo_stack(&stack);
+    undo_field.set_caret(0);
+    Event edit{.kind = EventKind::TextInput, .text = "!"};
+    undo_field.dispatch_event(edit);
+    undo_field.undo();
+    // assert the restored snapshot is stripped even though it entered the field before the edit (§18, §8.3)
+    EXPECT_EQ(undo_field.value(), "z" + expected + "y");
+}
+
+TEST(TextFieldHardBreakChecks, CompositionMapsAnEncodedBreakToItsLogicalLabel) {
+    // arrange a field with one committed line and a composition that inserts a line separator (§8.2, §8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "ab");
+    field.set_multiline(true);
+    field.set_line_numbers(true);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 100.0f}));
+    field.set_caret(1);
+    // act the composition divides the provisional line into two logical lines (§8.3)
+    Event composition{.kind = EventKind::Composing, .text = "\xE2\x80\xA8"};
+    field.dispatch_event(composition);
+    ASSERT_TRUE(field.has_marked_text());
+    SceneRecorder composing_recorder(WindowMetrics::from_logical(Size{140.0f, 120.0f}, 1.0f));
+    field.render(composing_recorder);
+    // the immutable scene stays alive while its command vector is inspected (§6.1)
+    const std::shared_ptr<const FrameScene> composing_scene = composing_recorder.scene();
+    // collect the one-glyph labels in composition paint order (§9.1)
+    std::vector<char> composing_labels;
+    for (const DrawCommand& command : composing_scene->commands()) {
+        if (command.kind() != DrawCommandKind::Text || command.text_geometry().layout.run == nullptr)
+            continue;
+        const ShapedRun& run = *command.text_geometry().layout.run;
+        if (run.glyph_count() == 1 && run.lines().size() == 1 && run.lines().front().glyphs.size() == 1)
+            composing_labels.push_back(static_cast<char>(run.lines().front().glyphs.front().id));
+    }
+    // assert the encoded break receives the second provisional label (§8.2, §9.1)
+    EXPECT_EQ(composing_labels, (std::vector<char>{'1', '2'}));
+    // act the input method commits the same encoded break (§8.3)
+    Event commit{.kind = EventKind::TextInput, .text = "\xE2\x80\xA8"};
+    field.dispatch_event(commit);
+    // assert the committed text keeps the break as a logical line (§8.3)
+    EXPECT_EQ(field.value(), std::string("a\xE2\x80\xA8") + "b");
+}
+
+TEST(TextFieldClickSelectionChecks, ADoubleClickOnAnEncodedBreakCoversTheLine) {
+    // arrange a field whose first row ends at a three-byte line separator (§8.3, §9.1)
+    EditingTextEngine engine;
+    std::string value = "alpha";
+    value += "\xE2\x80\xA8";
+    value += "beta";
+    TextField field(nullptr, &engine, value);
+    field.set_multiline(true);
+    Size measured{};
+    field.measure(SizeConstraints::at_most(Size{200.0f, 80.0f}), measured);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 80.0f}));
+    // act a double click lands on the break that ends the first row (§8.3)
+    Event press{.kind = EventKind::PointerDown, .position = Point{58.0f, 8.0f}, .click_count = 2};
+    field.dispatch_event(press);
+    // assert the line content before the whole break is selected (§8.3)
+    EXPECT_EQ(field.selection_start(), 0u);
+    EXPECT_EQ(field.selection_end(), 5u);
 }
 
 TEST(TextFieldMultiLineChecks, AWrappedRunGrowsThePlateHeight) {
