@@ -293,6 +293,12 @@ namespace albor
         // open a popup over the margin its card asks for, or over the platform's when the caller names none (§5.2)
         WindowHandle open_popup_impl(const UiNode& anchor, Rect anchor_rect, Size size, PopupRootBuilder builder, Color background, std::function<void()> on_closed, std::optional<float> card_inset);
 
+        // hand out the newest visible popup card an owner holds, which is the surface a forwarded key belongs to (§5.1)
+        [[nodiscard]] UiNode* visible_popup_card(WindowHandle owner);
+
+        // offer a key the owner kept to the popup it shows, which is the non activating forwarding path (§5.1, §8.3)
+        bool forward_key_to_popup(WindowHandle owner, Event& event);
+
         // attach the framework listeners to a window, which is what makes its events reach the application (§5.3)
         void bind_window(WindowHandle handle, Window& window, std::function<void()> on_native_closed, bool keep_on_native_close);
 

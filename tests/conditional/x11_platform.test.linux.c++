@@ -20,6 +20,7 @@
 #include "albor/core/clipboard.h"
 #include "albor/core/env.h"
 #include "albor/core/geometry.h"
+#include "albor/platform/linux/common/input_normalization.h"
 #include "albor/platform/linux/x11/clipboard_dispatch.linux.h"
 #include "albor/platform/linux/x11/connection.linux.h"
 #include "albor/platform/linux/x11/event_dispatch.linux.h"
@@ -724,6 +725,11 @@ TEST(X11Platform, ClosesOnTheWindowManagerDeleteProtocol) {
     EXPECT_FALSE(window->native_handle().valid());
     std::free(protocols);
     std::free(delete_window);
+}
+
+TEST(X11Platform, MapsTheMenuKeysym) {
+    // act, assert the menu key maps onto the portable name, which the popup keys depend on (§8.3)
+    EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_MENU), Key::Menu);
 }
 
 TEST(X11Platform, MapsKeysButtonsAndWheelFromXcbEvents) {

@@ -1,6 +1,7 @@
 #include "albor/widgets/menu.h"
 
 #include <algorithm>
+#include <cctype>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -10,6 +11,27 @@
 
 namespace albor
 {
+    namespace
+    {
+        // collect the visible enabled rows, which are the only keyboard stops (§18.2)
+        std::vector<MenuItem*> focus_stops(const Menu& menu) {
+            std::vector<MenuItem*> stops;
+            for (const auto& child : menu.children()) {
+                auto* item = dynamic_cast<MenuItem*>(child.get());
+                if (item != nullptr && item->visible() && !item->disabled())
+                    stops.push_back(item);
+            }
+            return stops;
+        }
+
+        // clear every row's focus, including a stale row that became hidden or disabled (§8.3)
+        void clear_focus(const Menu& menu) {
+            for (const auto& child : menu.children())
+                if (auto* item = dynamic_cast<MenuItem*>(child.get()); item != nullptr)
+                    item->set_focused(false);
+        }
+    } // namespace
+
     MenuSeparator::MenuSeparator(BindingEngine* engine, std::string explicit_id) :
         Widget(engine, std::move(explicit_id)) {}
 
@@ -235,21 +257,58 @@ namespace albor
     }
 
     void Menu::dispatch_event(Event& event) {
-        // a menu only handles unmodified keys, because a modified key is an application shortcut (§18.5)
-        if (event.kind != EventKind::KeyDown || !event.modifiers.none())
+        // a release carries no traversal, because it names no key press (§8.3)
+        if (event.kind != EventKind::KeyDown)
+            return;
+        // a typed character moves to the next matching row before the modifier guard, because shift types a capital (§8.3)
+        const std::string typed = key_label(event.key);
+        if (typed.size() == 1 && !event.modifiers.control && !event.modifiers.option && !event.modifiers.command) {
+            focus_typed(typed.front(), event);
+            return;
+        }
+        // the remaining keys are unmodified, because a modified key is an application shortcut (§18.5)
+        if (!event.modifiers.none())
             return;
         // the down arrow moves to the next row, and the up arrow to the previous one (§8.3)
         if (event.key == Key::ArrowDown) {
+            m_type_ahead.clear();
             focus_relative(1, event);
             return;
         }
         if (event.key == Key::ArrowUp) {
+            m_type_ahead.clear();
             focus_relative(-1, event);
             return;
         }
-        // escape drops the row focus, which is the dismissal a menu offers without a popup surface (§8.3)
+        // home and end reach the edges of the row stack, which is the traversal a menu offers (§8.3)
+        if (event.key == Key::Home) {
+            m_type_ahead.clear();
+            focus_edge(true, event);
+            return;
+        }
+        if (event.key == Key::End) {
+            m_type_ahead.clear();
+            focus_edge(false, event);
+            return;
+        }
+        // return and space activate the focused row, which is the same path a pointer takes (§8.3, §18.3)
+        if (event.key == Key::Return || event.key == Key::Space) {
+            m_type_ahead.clear();
+            for (const auto& child : children()) {
+                if (auto* item = dynamic_cast<MenuItem*>(child.get()); item != nullptr && item->focused()) {
+                    item->dispatch_event(event);
+                    break;
+                }
+            }
+            // an open menu owns activation even when the row refuses, so the owner cannot act behind it (§8.3)
+            event.handled = true;
+            return;
+        }
+        // the horizontal arrows belong to the submenu slice, which owns their traversal (§18.2)
         if (event.key != Key::Escape)
             return;
+        // escape drops the row focus, which is the dismissal a menu offers without a popup surface (§8.3)
+        m_type_ahead.clear();
         // the focused row is cleared, because escape ends the traversal (§8.3)
         for (const auto& child : children()) {
             if (auto* item = dynamic_cast<MenuItem*>(child.get()); item != nullptr && item->focused()) {
@@ -262,14 +321,15 @@ namespace albor
         }
     }
 
+    bool Menu::dispatch_popup_key(Event& event) {
+        // the forwarded key uses the same traversal the focused tree uses, so a menu has one key path (§8.3)
+        dispatch_event(event);
+        return event.handled;
+    }
+
     void Menu::focus_relative(int direction, Event& event) {
         // the visible enabled rows are the only stops, because a disabled row is skipped (§18.2)
-        std::vector<MenuItem*> stops;
-        for (const auto& child : children()) {
-            auto* item = dynamic_cast<MenuItem*>(child.get());
-            if (item != nullptr && item->visible() && !item->disabled())
-                stops.push_back(item);
-        }
+        const std::vector<MenuItem*> stops = focus_stops(*this);
         // a menu with no stop has nothing to move, so the key belongs to the application (§8.3)
         if (stops.empty())
             return;
@@ -285,11 +345,82 @@ namespace albor
             next = (index + (direction > 0 ? 1 : stops.size() - 1)) % stops.size();
         }
         // the previous row drops its ring even when it became disabled or hidden, which is the stale focus case (§8.3)
-        for (const auto& child : children())
-            if (auto* item = dynamic_cast<MenuItem*>(child.get()); item != nullptr)
-                item->set_focused(false);
+        clear_focus(*this);
         // the chosen row takes the focus, which is the one stop the reader is on (§8.3)
         stops.at(next)->set_focused(true);
+        // the key is consumed, so no ancestor also moves the focus (§8.3)
+        event.handled = true;
+    }
+
+    void Menu::focus_edge(bool first, Event& event) {
+        // the visible enabled rows are the only stops, because a disabled row is skipped (§18.2)
+        const std::vector<MenuItem*> stops = focus_stops(*this);
+        // a menu with no stop has nothing to move, so the key belongs to the application (§8.3)
+        if (stops.empty())
+            return;
+        // every row drops its ring, which also clears a stale focus (§8.3)
+        clear_focus(*this);
+        // the first or last stop takes the focus, which is the edge the key names (§8.3)
+        (first ? stops.front() : stops.back())->set_focused(true);
+        // the key is consumed, so no ancestor also moves the focus (§8.3)
+        event.handled = true;
+    }
+
+    void Menu::focus_typed(char typed, Event& event) {
+        // the visible enabled rows are the only stops, because a disabled row is skipped (§18.2)
+        const std::vector<MenuItem*> stops = focus_stops(*this);
+        // a menu with no stop has nothing to match, so the key belongs to the application (§8.3)
+        if (stops.empty())
+            return;
+        // the focused row is where a fresh character starts, because a repeated key cycles the matches (§8.3)
+        std::size_t focused = stops.size();
+        for (std::size_t index = 0; index < stops.size(); index++)
+            if (stops.at(index)->focused()) {
+                focused = index;
+                break;
+            }
+        // a label matches a prefix case insensitively, which is what a typed run names (§8.3)
+        const auto matches = [](const MenuItem* item, const std::string& prefix) {
+            const std::string& label = item->label();
+            if (label.size() < prefix.size())
+                return false;
+            for (std::size_t index = 0; index < prefix.size(); index++) {
+                const char left = static_cast<char>(std::toupper(static_cast<unsigned char>(label.at(index))));
+                const char right = static_cast<char>(std::toupper(static_cast<unsigned char>(prefix.at(index))));
+                if (left != right)
+                    return false;
+            }
+            return true;
+        };
+        // a match is searched from a start stop, wrapping through the visible rows (§8.3)
+        const auto find = [&stops, &matches](const std::string& prefix, std::size_t start) -> MenuItem* {
+            for (std::size_t offset = 0; offset < stops.size(); offset++) {
+                MenuItem* candidate = stops.at((start + offset) % stops.size());
+                if (matches(candidate, prefix))
+                    return candidate;
+            }
+            return nullptr;
+        };
+        // a longer run extends the prefix, which searches every row because the current match may grow (§8.3)
+        const std::string candidate = m_type_ahead + typed;
+        MenuItem* match = candidate.size() > 1 ? find(candidate, 0) : nullptr;
+        // a matched longer run keeps the prefix, which the next character extends (§8.3)
+        if (match != nullptr) {
+            m_type_ahead = candidate;
+        }
+        // a fresh or unmatched character starts a new search after the focused row, which cycles repeats (§8.3)
+        else {
+            match = find(std::string(1, typed), focused < stops.size() ? focused + 1 : 0);
+            // a character that matches nothing clears the run, so the next key starts fresh (§8.3)
+            if (match == nullptr) {
+                m_type_ahead.clear();
+                return;
+            }
+            m_type_ahead = std::string(1, typed);
+        }
+        // every row drops its ring before the match takes it, which leaves one focused row (§8.3)
+        clear_focus(*this);
+        match->set_focused(true);
         // the key is consumed, so no ancestor also moves the focus (§8.3)
         event.handled = true;
     }

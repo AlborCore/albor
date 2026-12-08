@@ -7,6 +7,7 @@
 #include "albor/layout/padding_layout.h"
 #include "albor/render/renderer_backend.h"
 #include "albor/text/text_engine.h"
+#include "albor/ui/popup_key_target.h"
 
 namespace albor
 {
@@ -307,6 +308,54 @@ namespace albor
         const std::map<std::uint64_t, UiNode*>::const_iterator found = m_popup_cards.find(popup.id());
         // a handle the map does not name has no card to hand out (§5.2)
         return found == m_popup_cards.end() ? nullptr : found->second;
+    }
+
+    UiNode* Application::visible_popup_card(WindowHandle owner) {
+        // the newest visible popup is the one a key belongs to, because only one menu is open at a time (§5.1)
+        for (auto entry = m_owned_windows.rbegin(); entry != m_owned_windows.rend(); ++entry) {
+            // a child of another window is not this window's popup (§5.1)
+            if (entry->second != owner)
+                continue;
+            // the entry names the child, which the registry resolves to the live surface (§5.2)
+            const WindowHandle popup = WindowHandle::from_id(entry->first);
+            const Window* window = m_windows.find(popup);
+            // only a shown transient surface receives a forwarded key, because a hidden one is dismissed (§5.1)
+            if (window == nullptr || window->options().role != WindowRole::Popup || !window->visible())
+                continue;
+            // the card is what the popup presents, which a cast margin wrapper would otherwise hide (§5.2)
+            if (UiNode* card = popup_card(popup); card != nullptr)
+                return card;
+        }
+        // an owner with no shown popup keeps every key for its own tree (§8.3)
+        return nullptr;
+    }
+
+    bool Application::forward_key_to_popup(WindowHandle owner, Event& event) {
+        // a pointer or a release carries no traversal, so only a key press is forwarded (§8.3)
+        if (event.kind != EventKind::KeyDown)
+            return false;
+        // the newest visible popup is the surface the key belongs to, because only one menu is open (§5.1)
+        auto* target = dynamic_cast<PopupKeyTarget*>(visible_popup_card(owner));
+        // a popup that does not opt in keeps its owner's key routing, which the combo box relies on (§8.3)
+        if (target == nullptr)
+            return false;
+        // the dispatch is bracketed, because a forwarded action may tear its window down (§4.2)
+        m_dispatch_depth++;
+        (void)target->dispatch_popup_key(event);
+        // an escape always dismisses the surface, even when the target consumed it to clear its row focus (§8.3)
+        if (event.key == Key::Escape) {
+            event.handled = true;
+            (void)dismiss_owned_popups(owner);
+        }
+        // a chosen row closes the surface after its action, which is what a menu activation means (§18.3)
+        else if (event.handled && (event.key == Key::Return || event.key == Key::Space)) {
+            (void)dismiss_owned_popups(owner);
+        }
+        m_dispatch_depth--;
+        // a teardown the action requested is posted, because the window is still on its stack (§4.2)
+        if (m_dispatch_depth == 0 && !m_deferred.empty())
+            (void)m_tasks.post([this] { drain_deferred_stages(); });
+        return event.handled;
     }
 
     void Application::show_popup(WindowHandle popup) {
@@ -943,6 +992,13 @@ namespace albor
             }
             // a main window routes into its own tree, which is where the widgets answer (§8.3)
             Event routed = event;
+            // a key the owner keeps goes to the popup first, because the popup never takes key status (§5.1, §8.3)
+            if (forward_key_to_popup(handle, routed)) {
+                // a main window is observed too, because a host reacts to what its popup answered (§8.3, AD-24)
+                if (m_input_handler)
+                    m_input_handler(handle, routed);
+                return;
+            }
             // a window with a stage routes through the bracketed delivery, which defers a handler's teardown (§4.2)
             const bool delivered = deliver_input(handle, routed);
             // an unclaimed escape dismisses the popups the window owns, which is the keyboard dismissal (§5.1, §8.3)

@@ -64,7 +64,27 @@ An ordered vertical set of `MenuItem` and `MenuSeparator` children.
 | `drop_shadow` | `Shadow` | the card cast; an authored empty shadow removes it |
 
 A hidden child takes no layout space. A disabled item stays in place and is skipped by the arrow
-traversal. Up and down arrows move between visible enabled rows; Escape drops the row focus.
+traversal.
+
+### Keyboard
+
+| key | behavior |
+| --- | --- |
+| `Up` / `Down` | move between visible enabled rows, wrapping at the ends |
+| `Home` / `End` | focus the first or last visible enabled row |
+| `Return` / `Space` | run the focused row through the command or local activation path |
+| `Escape` | drop the row focus; the owning popup is dismissed in the same press |
+| letter / digit | type-ahead over row labels |
+
+Type-ahead is case-insensitive and prefix based: a run of characters extends the prefix, a longer
+prefix searches every row, and an unmatched continuation falls back to the fresh character so a
+repeated key cycles the matches. Any traversal, activation or Escape key clears the run. There is no
+timer.
+
+A `Menu` in a popup implements `PopupKeyTarget`. The popup never takes key status; the owner window
+forwards its key presses to the target before its own tree sees them, so the owner keeps its focus
+owner and the menu receives traversal without stealing activation. `Left` and `Right` are deliberately
+left unhandled here: horizontal submenu traversal belongs to #333.
 
 A row measures its label on one line, and the menu sizes to its widest row. A `Menu` never wraps a
 label or shortens a row below the height it measured, so a popup that rounds its native card by a

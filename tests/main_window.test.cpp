@@ -13,6 +13,7 @@
 #include "albor/application/file_dialog.h"
 #include "albor/application/tooltip_controller.h"
 #include "albor/application/window_stage.h"
+#include "albor/commands/command_registry.h"
 #include "albor/core/dev_hook.h"
 #include "albor/layout/column_layout.h"
 #include "albor/layout/padding_layout.h"
@@ -30,6 +31,7 @@
 #include "albor/widgets/button.h"
 #include "albor/widgets/label.h"
 #include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "albor/widgets/text_field.h"
 #include "albor/widgets/tool_bar.h"
 #include "albor/window/platform_window_factory.h"
@@ -2652,6 +2654,288 @@ TEST(MainWindow, APopupCloserThatClosesItsOwnerIsDeferred) {
     application.pump();
     // assert the owner left with the popup it anchored, so the deferred close was not lost (§5.1)
     EXPECT_EQ(application.window(handle), nullptr);
+}
+
+TEST(MainWindow, AKeyboardMenuTraversesAndActivatesThroughTheOwner) {
+    // arrange a focused button that opens a menu popup from the keyboard (§8.3)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    albor::Button* host = nullptr;
+    albor::RootBuilder form = [&host](albor::BindingEngine& engine, albor::TextEngine& text) {
+        // the column owns the button, which is the focus the menu anchors to (§8.1)
+        auto column = std::make_unique<albor::ColumnLayout>();
+        // the button is the control that opens the menu and keeps key status (§8.3)
+        auto button = std::make_unique<albor::Button>(&engine, &text, "Chart");
+        // the pointer is kept for the context request the test raises (§8.3)
+        host = button.get();
+        // the button joins the column, which is the owner tree (§8.1)
+        column->add_child(std::move(button));
+        return column;
+    };
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, form);
+    ASSERT_TRUE(owner.valid());
+    application.pump();
+    albor::WindowStage* owner_stage = application.stage(owner);
+    ASSERT_NE(owner_stage, nullptr);
+    owner_stage->focus().request_focus(host, albor::FocusReason::Keyboard);
+    ASSERT_EQ(owner_stage->focus().focused(), host);
+    albor::WindowHandle popup{};
+    albor::Menu* menu = nullptr;
+    albor::MenuItem* copy = nullptr;
+    albor::MenuItem* paste = nullptr;
+    albor::MenuItem* select_all = nullptr;
+    int copy_activations = 0;
+    int paste_activations = 0;
+    host->set_on_context_menu([&](albor::Point) {
+        // the menu is the popup card the application presents, which is the surface under test (§5.1, §18.2)
+        popup = application.open_popup(
+            *host, albor::Rect::from_origin_size(albor::Point{10.0f, 10.0f}, albor::Size{120.0f, 40.0f}), albor::Size{160.0f, 80.0f},
+            [&](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+                // the menu is the card the popup owns, whose rows the forwarded keys traverse (§18.2)
+                auto built = std::make_unique<albor::Menu>(&engine, &text);
+                // the rows give the traversal edges and a shared prefix, which the forwarded keys exercise (§8.3)
+                copy = &built->add_item("Copy");
+                paste = &built->add_item("Paste");
+                select_all = &built->add_item("Select All");
+                // the handlers are the actions the test observes (§18.3)
+                copy->set_on_activate([&copy_activations] { copy_activations++; });
+                paste->set_on_activate([&paste_activations] { paste_activations++; });
+                // the pointer is kept for the focus assertion after the activation (§8.3)
+                menu = built.get();
+                return built;
+            },
+            albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    });
+    // act shift f10 opens the menu at the focused host (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::F10, .modifiers = albor::Modifiers{.shift = true}});
+    ASSERT_TRUE(popup.valid());
+    ASSERT_NE(menu, nullptr);
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act the down arrow is forwarded into the popup, which focuses its first row (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_NE(copy, nullptr);
+    EXPECT_TRUE(copy->focused());
+    // act end reaches the last row, which is the edge a forwarded key traverses (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::End});
+    ASSERT_NE(select_all, nullptr);
+    EXPECT_TRUE(select_all->focused());
+    // act home returns to the first row, which is the other edge (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Home});
+    EXPECT_TRUE(copy->focused());
+    // act a typed prefix is forwarded into the popup, which focuses the matching row (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::P});
+    ASSERT_NE(paste, nullptr);
+    EXPECT_TRUE(paste->focused());
+    // act return runs the matching row and closes the surface (§8.3, §18.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the typed row acted, the first row did not, and the owner kept its focus (§5.1, §8.3)
+    EXPECT_EQ(copy_activations, 0);
+    EXPECT_EQ(paste_activations, 1);
+    EXPECT_FALSE(application.window(popup)->visible());
+    EXPECT_EQ(owner_stage->focus().focused(), host);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
+}
+
+TEST(MainWindow, APointerOpenedMenuTraversesByKeyboard) {
+    // arrange a button that opens a menu from a secondary press (§8.3)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    albor::Button* host = nullptr;
+    albor::RootBuilder form = [&host](albor::BindingEngine& engine, albor::TextEngine& text) {
+        // the column owns the button the secondary press lands on (§8.1)
+        auto column = std::make_unique<albor::ColumnLayout>();
+        // the button is the surface that raises the request and anchors the menu (§8.3)
+        auto button = std::make_unique<albor::Button>(&engine, &text, "Chart");
+        // the pointer is kept for the press position the test raises (§8.3)
+        host = button.get();
+        // the button joins the column, which is the owner tree (§8.1)
+        column->add_child(std::move(button));
+        return column;
+    };
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, form);
+    ASSERT_TRUE(owner.valid());
+    application.pump();
+    albor::WindowHandle popup{};
+    albor::MenuItem* row = nullptr;
+    int activations = 0;
+    host->set_on_context_menu([&](albor::Point) {
+        // the menu is the popup card the pointer opening presents (§5.1)
+        popup = application.open_popup(
+            *host, albor::Rect::from_origin_size(albor::Point{10.0f, 10.0f}, albor::Size{120.0f, 40.0f}), albor::Size{160.0f, 80.0f},
+            [&row, &activations](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+                // the menu is the card whose rows the forwarded keys traverse (§18.2)
+                auto menu = std::make_unique<albor::Menu>(&engine, &text);
+                // the row is what the keyboard activation runs (§18.3)
+                row = &menu->add_item("Copy");
+                // the handler is the action the test observes (§18.3)
+                row->set_on_activate([&activations] { activations++; });
+                return menu;
+            },
+            albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    });
+    // act a secondary press lands on the button and opens the menu (§8.3)
+    const albor::Rect bounds = host->bounds();
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::PointerDown, .position = albor::Point{.x = bounds.x + bounds.width * 0.5f, .y = bounds.y + bounds.height * 0.5f}, .button = albor::PointerButton::Right});
+    ASSERT_TRUE(popup.valid());
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act the keyboard traverses the pointer-opened menu and runs the row (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_NE(row, nullptr);
+    ASSERT_TRUE(row->focused());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the pointer-opened menu is keyboard operable and closes on the chosen row (§8.3, §18.3)
+    EXPECT_EQ(activations, 1);
+    EXPECT_FALSE(application.window(popup)->visible());
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
+}
+
+TEST(MainWindow, OneEscapeDismissesAForwardedMenu) {
+    // arrange an open menu popup whose owner keeps key status (§5.1, §8.3)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(owner.valid());
+    albor::MenuItem* row = nullptr;
+    const albor::WindowHandle popup = application.open_popup(
+        *application.root(owner), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{160.0f, 80.0f},
+        [&row](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+            // the menu card is the popup target, which the forwarded escape reaches (§18.2)
+            auto menu = std::make_unique<albor::Menu>(&engine, &text);
+            // the row gives the menu a focusable stop, which escape clears before the dismissal (§8.3)
+            row = &menu->add_item("Copy");
+            return menu;
+        },
+        albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act the down arrow focuses the row before the escape is raised (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_NE(row, nullptr);
+    ASSERT_TRUE(row->focused());
+    // act one escape is raised on the owner, which never gave the popup key status (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Escape});
+    // assert one press cleared the ring and dismissed the popup in the same event (§8.3)
+    EXPECT_FALSE(row->focused());
+    EXPECT_FALSE(application.window(popup)->visible());
+    // act a key arrives while the popup is hidden, which must not reach its retained tree (§5.1)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    // assert the hidden row stayed unfocused, because only a shown popup receives forwarded keys (§5.1)
+    EXPECT_FALSE(row->focused());
+    // act the retained surface is shown again and one escape is raised again (§5.1)
+    application.show_popup(popup);
+    ASSERT_TRUE(application.window(popup)->visible());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_TRUE(row->focused());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Escape});
+    // assert the second opening also needs one press, so the dismissal never became two (§8.3)
+    EXPECT_FALSE(row->focused());
+    EXPECT_FALSE(application.window(popup)->visible());
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
+}
+
+TEST(MainWindow, AnActivationMayDestroyItsPopup) {
+    // arrange a menu row whose action destroys the popup it is dispatching from (§18.3)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(owner.valid());
+    albor::WindowHandle popup{};
+    int activations = 0;
+    popup = application.open_popup(
+        *application.root(owner), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{160.0f, 80.0f},
+        [&](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+            // the menu is the card whose row the forwarding path activates (§18.2)
+            auto menu = std::make_unique<albor::Menu>(&engine, &text);
+            // the row destroys the popup while its own dispatch is still on the stack (§4.2)
+            albor::MenuItem& row = menu->add_item("Remove");
+            // the action records the activation before it tears the surface down (§18.3)
+            row.set_on_activate([&application, &popup, &activations] {
+                activations++;
+                application.destroy_popup(popup);
+            });
+            return menu;
+        },
+        albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    // act the forwarded keys focus the row and run its destroying action (§8.3, §18.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the action ran and the owner survived the teardown the action requested (§4.2)
+    EXPECT_EQ(activations, 1);
+    EXPECT_NE(application.window(owner), nullptr);
+    // act pump applies the teardown the action deferred (§4.2)
+    application.pump();
+    // assert the popup left without taking the owner with it (§5.1)
+    EXPECT_EQ(application.window(popup), nullptr);
+    // act a key arrives after the popup card is gone, which must not be forwarded (§5.1)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    // assert the late key left the owner alive, because the popup entry left with its tree (§4.2)
+    EXPECT_NE(application.window(owner), nullptr);
+    EXPECT_TRUE(application.destroy_window(owner));
+}
+
+TEST(MainWindow, ARefusedFocusedRowDoesNotActivateTheOwner) {
+    // arrange a focused button with a menu popup whose row can become disabled (§8.3, §18.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    albor::Button* host = nullptr;
+    int clicks = 0;
+    albor::RootBuilder form = [&host, &clicks](albor::BindingEngine& engine, albor::TextEngine& text) {
+        // the column owns the button, which is the control behind the popup (§8.1)
+        auto column = std::make_unique<albor::ColumnLayout>();
+        // the button is the focus owner that must not activate while the menu is open (§8.3)
+        auto button = std::make_unique<albor::Button>(&engine, &text, "Chart");
+        // the click count is the owner activation the test observes (§8.3)
+        button->set_on_click([&clicks] { clicks++; });
+        // the pointer is kept for the request the test raises (§8.3)
+        host = button.get();
+        // the button joins the column, which is the owner tree (§8.1)
+        column->add_child(std::move(button));
+        return column;
+    };
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, form);
+    ASSERT_TRUE(owner.valid());
+    application.pump();
+    albor::WindowStage* owner_stage = application.stage(owner);
+    ASSERT_NE(owner_stage, nullptr);
+    owner_stage->focus().request_focus(host, albor::FocusReason::Keyboard);
+    ASSERT_EQ(owner_stage->focus().focused(), host);
+    albor::CommandRegistry registry;
+    std::unique_ptr<albor::Command> command = registry.declare("edit.copy", "Copy");
+    albor::MenuItem* row = nullptr;
+    const albor::WindowHandle popup = application.open_popup(
+        *host, albor::Rect::from_origin_size(albor::Point{10.0f, 10.0f}, albor::Size{120.0f, 40.0f}), albor::Size{160.0f, 80.0f},
+        [&row, &command](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+            // the menu is the popup card whose command row the owner keys reach (§18.2)
+            auto menu = std::make_unique<albor::Menu>(&engine, &text);
+            // the command row is the stop that becomes disabled while it is focused (§18.2)
+            row = &menu->add_item(*command);
+            return menu;
+        },
+        albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    // act the down arrow focuses the command row (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_NE(row, nullptr);
+    ASSERT_TRUE(row->focused());
+    // act the command publishes disabled while its row holds the ring (§18.2)
+    command->set_enabled(false);
+    // assert the row left the focus stops at once (§18.2)
+    EXPECT_FALSE(row->focused());
+    // act return is raised on the owner while the menu is still open (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the owner button never activated behind the menu and the menu claimed the key (§8.3)
+    EXPECT_EQ(clicks, 0);
+    EXPECT_FALSE(application.window(popup)->visible());
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
 }
 
 TEST(MainWindow, APressOnTheTriggerKeepsThePopupOpen) {

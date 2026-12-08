@@ -236,6 +236,9 @@ namespace albor
         // a bound command owns applicability, so the imperative write is recorded and not applied (§18.7)
         if (command() != nullptr)
             return;
+        // a disabled row leaves the focus stops, so its ring drops at once (§18.2, §8.3)
+        if (m_disabled)
+            set_focused(false);
         // a disabled row fades and leaves focus traversal, so the frame changes (§6.1)
         invalidate();
     }
@@ -318,6 +321,9 @@ namespace albor
             set_label(state.label);
         // applicability is the other published field, which the row follows without a copy (§18.2)
         UiNode::set_visible(state.visible);
+        // a row that became disabled or hidden leaves the focus stops, so its ring drops at once (§18.2, §8.3)
+        if (!state.enabled || !state.visible)
+            set_focused(false);
         // the disabled state changes the plate and the text, so the row repaints (§6.1)
         invalidate();
     }
