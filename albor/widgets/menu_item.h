@@ -60,11 +60,26 @@ namespace albor
         // replace the work a press performs when no command is bound (§8.3)
         void set_on_invoke(std::function<void()> handler);
 
+        // install the work a local activation runs, which is the declarative `on_activated:` slot (§8.3)
+        void set_on_activate(std::function<void()> handler);
+
         // refuse or accept input, which a bound command overrides with its own enablement (§18.7)
         void set_disabled(bool disabled);
 
         // override: report whether the row refuses activation (§18.7)
         [[nodiscard]] bool disabled() const override;
+
+        // replace the inset the row leaves beside its label and accelerator (§8.2)
+        void set_padding(float padding);
+
+        // hand out the inset the row applies, which the theme names while none is authored (§8.2)
+        [[nodiscard]] float padding() const;
+
+        // replace the smallest height the row takes, which is what keeps it grabbable (§8.2)
+        void set_minimum_height(float height);
+
+        // hand out the smallest height the row takes, which the theme names while none is authored (§8.2)
+        [[nodiscard]] float minimum_height() const;
 
         // override: hand out the row plate, which is the hover fill over the menu surface (§6.1)
         [[nodiscard]] Color background() const override;
@@ -97,6 +112,18 @@ namespace albor
 
         // whether the row refuses input while no command owns applicability (§8.3)
         bool m_disabled = false;
+
+        // the inset the row leaves, which the theme replaces while none is authored (§8.2)
+        float m_padding = 12.0f;
+
+        // whether the author wrote the inset, because an explicit value wins over the theme (§8.2)
+        bool m_padding_set = false;
+
+        // the smallest height the row takes, which the theme replaces while none is authored (§8.2)
+        float m_minimum_height = 22.0f;
+
+        // whether the author wrote the height, because an explicit value wins over the theme (§8.2)
+        bool m_minimum_height_set = false;
 
         // the size the row's two runs are measured at, which follows the theme typography (§8.4, §9.1)
         [[nodiscard]] float label_font_size() const;

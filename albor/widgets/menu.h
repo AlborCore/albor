@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "albor/commands/shortcut.h"
@@ -37,6 +38,31 @@ namespace albor
 
         // override: a separator means nothing to a reader, so it announces no role (§10.1)
         [[nodiscard]] SemanticNode semantic_node() const override;
+
+        // replace the horizontal inset the rule leaves at either end (§6.1)
+        void set_inset(float inset);
+
+        // hand out the inset the rule leaves, which the theme names while none is authored (§6.1)
+        [[nodiscard]] float inset() const;
+
+        // replace the thickness of the rule, which is the height the row measures (§6.1)
+        void set_width(float width);
+
+        // hand out the thickness of the rule, which the theme names while none is authored (§6.1)
+        [[nodiscard]] float width() const;
+
+    private:
+        // the inset the rule leaves, which the theme replaces while none is authored (§6.1)
+        float m_inset = 0.0f;
+
+        // whether the author wrote the inset, because an explicit value wins over the theme (§6.1)
+        bool m_inset_set = false;
+
+        // the thickness the rule draws, which the theme replaces while none is authored (§6.1)
+        float m_width = 1.0f;
+
+        // whether the author wrote the thickness, because an explicit value wins over the theme (§6.1)
+        bool m_width_set = false;
     };
 
     // the ordered set of menu items and separators, which is the in-tree menu the shell hosts (§18.2)
@@ -49,8 +75,14 @@ namespace albor
         // adopt one command as a row, which is the shared action object the menu presents (§18.1)
         MenuItem& add_item(Command& command, const ShortcutTable* shortcuts = nullptr, Shortcut shortcut = {});
 
+        // adopt a label as a local row, which runs the handler the caller installs (§8.3, §18.2)
+        MenuItem& add_item(std::string label, std::string explicit_id = {});
+
         // adopt a separator, which groups the rows around it (§18.2)
         MenuSeparator& add_separator();
+
+        // install the work that runs before a row acts, which a popup owner closes its surface in (§18.3)
+        void set_on_activating(std::function<void()> handler);
 
         // override: measure the visible rows stacked inside the padding (§8.2)
         void measure(const SizeConstraints& constraints, Size& out_size) override;
@@ -112,18 +144,33 @@ namespace albor
         // hand out how far the cast paints past the card, which the popup reserves as its margin (§5.2)
         [[nodiscard]] float shadow_reach() const;
 
+        // replace the ceiling a popup owner sizes a scrolling surface by (§8.2)
+        void set_maximum_height(float height);
+
+        // hand out the ceiling a popup owner applies, which the theme names while none is authored (§8.2)
+        [[nodiscard]] float maximum_height() const;
+
     private:
         // move the focus one visible enabled row forward or backward, wrapping at the ends (§8.3)
         void focus_relative(int direction, Event& event);
 
+        // notify the owner before a row acts, which closes the surface without freeing the row (§18.3)
+        void notify_activating();
+
         // the text engine a newly adopted row measures through (§9.1)
         TextEngine* m_text_engine = nullptr;
 
-        // the inset between the menu edge and its rows (§8.2)
+        // the inset between the menu edge and its rows, which the theme replaces while none is authored (§8.2)
         float m_padding = 4.0f;
 
-        // the gap between two rows (§8.2)
+        // whether the author wrote the inset, because an explicit value wins over the theme (§8.2)
+        bool m_padding_set = false;
+
+        // the gap between two rows, which the theme replaces while none is authored (§8.2)
         float m_spacing = 2.0f;
+
+        // whether the author wrote the gap, because an explicit value wins over the theme (§8.2)
+        bool m_spacing_set = false;
 
         // the menu surface, which the theme replaces by state when one is installed (§6.1)
         Color m_background{0.13f, 0.15f, 0.19f, 1.0f};
@@ -142,5 +189,17 @@ namespace albor
 
         // whether the author wrote the cast, because an explicit value wins over the theme role (§6.2)
         bool m_shadow_set = false;
+
+        // the ceiling a popup owner applies, which the theme replaces while none is authored (§8.2)
+        float m_maximum_height = 0.0f;
+
+        // whether the author wrote the ceiling, because an explicit value wins over the theme (§8.2)
+        bool m_maximum_height_set = false;
+
+        // the work that runs before a row acts, which a popup owner closes its surface in (§18.3)
+        std::function<void()> m_on_activating;
+
+        // the row calls the hook, because a menu is the surface that closes before its action (§18.3)
+        friend class MenuItem;
     };
 } // namespace albor

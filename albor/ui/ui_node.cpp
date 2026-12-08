@@ -660,20 +660,27 @@ namespace albor
     }
 
     void UiNode::set_drop_shadow(Shadow shadow) {
-        // an unchanged shadow invalidates nothing, because the node looks the same (§6.1)
-        if (m_drop_shadow == shadow)
+        // an unchanged authored shadow invalidates nothing, because the node looks the same (§6.1)
+        if (m_drop_shadow_set && m_drop_shadow == shadow)
             return;
         // the old extent is read before the cast changes, because a removed shadow has to erase its old reach (§6.1)
         const Rect old_visual = visual_bounds();
         // the shadow is stored first, so the invalidation walks a tree that already casts the new one (§6.1)
         m_drop_shadow = shadow;
-        // both extents are damaged, because a cast that shrank still leaves pixels where it used to fall (§6.1)
+        // the write is recorded, because an explicit empty cast outranks a theme role (§6.2)
+        m_drop_shadow_set = true;
+        // the write damages both extents, because the first authored cast may clear a theme role (§6.2)
         invalidate(old_visual.unioned(visual_bounds()));
     }
 
     const Shadow& UiNode::drop_shadow() const {
         // the cast is what the author set, because the tree does not invent one (§6.1)
         return m_drop_shadow;
+    }
+
+    bool UiNode::drop_shadow_authored() const {
+        // the flag is the difference between an authored empty cast and an unwritten one (§6.2)
+        return m_drop_shadow_set;
     }
 
     void UiNode::set_shadow_suppressed(bool suppressed) {

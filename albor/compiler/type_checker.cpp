@@ -980,6 +980,8 @@ namespace albor::compiler
         resolve_assignments(node, *type, scope, *out);
         // the handlers resolve against the element's signals (§11.1)
         resolve_handlers(node, *type, scope, *out);
+        // a menu row's local action and its bound command are mutually exclusive (§18.2)
+        resolve_menu_item_activation(node, *type);
         // the draw calls resolve against the primitive vocabulary, which only a canvas writes (§6.4)
         resolve_draw_calls(node, *type, scope, *out);
         // the children resolve against whether the element is a container (§11.1, §8)
@@ -1171,6 +1173,25 @@ namespace albor::compiler
             // the name is remembered, because the next attachment is checked against it (§11.3)
             attached.push_back(handler.name);
             resolve_handler(handler, type, scope, out);
+        }
+    }
+
+    void TypeChecker::resolve_menu_item_activation(const TreeNode& node, const ElementType& type) {
+        // only a menu row carries the rule, because another element cannot bind a row command (§18.2)
+        if (type.name != "MenuItem")
+            return;
+        // a row without a command is a local row, so its activation is the action it runs (§18.2)
+        const bool binds_command = std::any_of(node.assignments.begin(), node.assignments.end(), [](const PropertyAssignment& assignment) { return assignment.name == "command"; });
+        // a local row owns its activation, which is the shape the command conflict does not reach (§18.2)
+        if (!binds_command)
+            return;
+        // each activation attachment is reported, because the command already owns the action (§18.2)
+        for (const HandlerAttachment& handler : node.handlers) {
+            // only the local activation conflicts with the command, because other signals are independent (§18.2)
+            if (handler.name != "activated")
+                continue;
+            // the report points at the handler, because that is the attachment the author must remove (§18.2)
+            m_diagnostics.add(Diagnostic::Severity::Error, handler.span, "E0437", "'on_activated' cannot be attached to a menu item that binds 'command'");
         }
     }
 

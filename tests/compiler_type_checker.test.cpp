@@ -536,6 +536,26 @@ TEST(TypeChecker, ResolvesAHandlerAgainstTheElementSignal) {
     EXPECT_TRUE(only(file).root->handlers.at(0).body.empty());
 }
 
+TEST(TypeChecker, ResolvesAMenuRowLocalActivation) {
+    // arrange, act a menu row that carries its action rather than a bound command (§18.2)
+    const CheckedFile file = check("component C { Menu { MenuItem { on_activated: { } } } }");
+    // assert the row resolved the activation handler the codegen wires to its local slot (§18.2)
+    ASSERT_EQ(only(file).root->children.size(), 1U);
+    const std::shared_ptr<CheckedNode>& row = only(file).root->children.at(0);
+    ASSERT_EQ(row->handlers.size(), 1U);
+    EXPECT_EQ(row->handlers.at(0).name, "activated");
+}
+
+TEST(TypeChecker, ReportsAMenuRowThatBindsACommandAndALocalActivation) {
+    // arrange a row that declares both a shared command and a local activation (§18.2)
+    DiagnosticList diagnostics;
+    // act
+    check("component C { command copy \"Copy\"; Menu { MenuItem { command: copy; on_activated: { } } } }", diagnostics);
+    // assert the command already owns the action, so the second path is refused (§18.2)
+    ASSERT_GE(diagnostics.count(), 1U);
+    EXPECT_EQ(first(diagnostics).code, "E0437");
+}
+
 TEST(TypeChecker, ReportsAHandlerForASignalTheElementDoesNotRaise) {
     // arrange
     DiagnosticList diagnostics;

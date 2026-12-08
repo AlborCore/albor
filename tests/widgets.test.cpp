@@ -10075,6 +10075,379 @@ TEST(MenuChecks, ASeparatorIsAbsentFromTheSemanticTree) {
     EXPECT_EQ(tree.count_role(SemanticRole::None), 0U);
 }
 
+TEST(MenuChecks, AMenuTakesItsInsetGapAndCeilingFromTheTheme) {
+    // arrange a themed menu whose menu metrics differ from the widget fallbacks (§8.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_menu_padding(9.0f);
+    theme.set_menu_gap(5.0f);
+    theme.set_menu_maximum_height(320.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    MenuItem& first = menu.add_item("One");
+    menu.add_item("Two");
+    Size themed{};
+    // act the rows measure under the theme, which is the card the design system names (§8.2)
+    menu.measure(SizeConstraints::unconstrained(), themed);
+    // assert the inset and gap come from the theme rather than the literal fallbacks (§8.2)
+    EXPECT_FLOAT_EQ(menu.padding(), 9.0f);
+    EXPECT_FLOAT_EQ(menu.spacing(), 5.0f);
+    EXPECT_FLOAT_EQ(menu.maximum_height(), 320.0f);
+    EXPECT_FLOAT_EQ(first.measured_size().width, 30.0f + 24.0f);
+    EXPECT_FLOAT_EQ(themed.width, 30.0f + 24.0f + 18.0f);
+    EXPECT_FLOAT_EQ(themed.height, first.measured_size().height * 2.0f + 5.0f + 18.0f);
+    // act the author writes each metric, which outranks the theme (§8.2)
+    menu.set_padding(3.0f);
+    menu.set_spacing(1.0f);
+    menu.set_maximum_height(200.0f);
+    Size authored{};
+    menu.measure(SizeConstraints::unconstrained(), authored);
+    // assert the authored values win, which is what an explicit write means (§8.2)
+    EXPECT_FLOAT_EQ(menu.padding(), 3.0f);
+    EXPECT_FLOAT_EQ(menu.spacing(), 1.0f);
+    EXPECT_FLOAT_EQ(menu.maximum_height(), 200.0f);
+    EXPECT_FLOAT_EQ(authored.height, first.measured_size().height * 2.0f + 1.0f + 6.0f);
+}
+
+TEST(MenuChecks, ARowTakesItsHeightAndInsetFromTheTheme) {
+    // arrange a themed menu whose row metrics differ from the widget fallbacks (§8.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_menu_item_height(30.0f);
+    theme.set_menu_item_padding(20.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    MenuItem& row = menu.add_item("Copy");
+    Size themed{};
+    // act
+    menu.measure(SizeConstraints::unconstrained(), themed);
+    // assert the row takes the inset and the minimum height the theme names (§8.2)
+    EXPECT_FLOAT_EQ(row.measured_size().width, 40.0f + 40.0f);
+    EXPECT_FLOAT_EQ(row.measured_size().height, 30.0f);
+    // act the author writes both metrics, which outrank the theme (§8.2)
+    row.set_padding(2.0f);
+    row.set_minimum_height(18.0f);
+    Size authored{};
+    menu.measure(SizeConstraints::unconstrained(), authored);
+    // assert the authored row metrics win without touching the menu card (§8.2)
+    EXPECT_FLOAT_EQ(row.measured_size().width, 40.0f + 4.0f);
+    EXPECT_FLOAT_EQ(row.measured_size().height, 18.0f);
+}
+
+TEST(MenuChecks, ARowHeightIsAMinimumNotAFixedHeight) {
+    // arrange a row whose themed minimum is shorter than its label (§8.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_menu_item_height(10.0f);
+    MenuItem row(&engine, &text_engine, "Copy");
+    row.set_theme(&theme);
+    Size measured{};
+    // act
+    row.measure(SizeConstraints::unconstrained(), measured);
+    // assert the label height wins over a smaller themed minimum (§8.2)
+    EXPECT_FLOAT_EQ(measured.height, StubTextEngine::HEIGHT);
+}
+
+TEST(MenuChecks, ALocalRowCarriesItsLabelIdentityAndHandler) {
+    // arrange a menu whose local row is added by label rather than by command (§8.3, §18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy", "copy_row");
+    int activations = 0;
+    row.set_on_activate([&activations] { activations++; });
+    // assert the label and the authored identity belong to the row the menu adopted (§18.2)
+    EXPECT_EQ(row.label(), "Copy");
+    EXPECT_EQ(row.identity().explicit_id, "copy_row");
+    // act the semantic action runs the local handler a press would run (§10.1, §18.3)
+    ASSERT_TRUE(row.semantic_node().invoke("activate"));
+    // assert the local row acted once, because it carries no command to own the action (§18.2)
+    EXPECT_EQ(activations, 1);
+}
+
+TEST(MenuChecks, AnActivationHookRunsBeforeTheRowAction) {
+    // arrange a menu whose popup owner closes the surface before the row runs its action (§18.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy", "copy_row");
+    std::vector<std::string> order;
+    bool surface_open = true;
+    menu.set_on_activating([&order, &surface_open, &menu] {
+        // the hook records its position and closes the surface without freeing the row (§18.3)
+        order.push_back("hook");
+        surface_open = false;
+        // the hook clears itself, which the copied callback must tolerate (§18.3)
+        menu.set_on_activating(nullptr);
+    });
+    row.set_on_activate([&order, &surface_open] { order.push_back(surface_open ? "open" : "closed"); });
+    // act the row is activated twice, after the hook has already removed itself (§18.3)
+    ASSERT_TRUE(row.semantic_node().invoke("activate"));
+    ASSERT_TRUE(row.semantic_node().invoke("activate"));
+    // assert the hook ran before the first action and the second activation ran the action alone (§18.3)
+    EXPECT_EQ(order, (std::vector<std::string>{"hook", "closed", "closed"}));
+}
+
+TEST(MenuChecks, AnAuthoredEmptyDropShadowRemovesTheThemeCast) {
+    // arrange a themed menu whose panel cast is visible before the author writes the generic property (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    EXPECT_TRUE(menu.shadow().casts());
+    // act the author writes an empty drop shadow, which is a deliberate "no cast" rather than an unwritten one (§6.2)
+    menu.set_drop_shadow(Shadow{});
+    // assert the authored empty cast suppresses the theme role instead of falling through to it (§6.2)
+    EXPECT_FALSE(menu.shadow().casts());
+    EXPECT_FLOAT_EQ(menu.shadow_reach(), 0.0f);
+}
+
+TEST(MenuChecks, ASeparatorTakesItsInsetAndWidthFromTheTheme) {
+    // arrange a themed separator whose inset and thickness differ from the literal fallbacks (§6.1)
+    BindingEngine engine;
+    Theme theme;
+    theme.set_menu_separator_inset(6.0f);
+    theme.set_menu_separator_width(3.0f);
+    MenuSeparator separator(&engine);
+    separator.set_theme(&theme);
+    Size measured{};
+    // act the separator measures its own thickness and is arranged as a full row (§8.2)
+    separator.measure(SizeConstraints::unconstrained(), measured);
+    separator.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, measured.height}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{160.0f, 80.0f}, 1.0f));
+    separator.render(recorder);
+    // assert the theme names both the inset and the thickness (§6.1)
+    EXPECT_FLOAT_EQ(separator.inset(), 6.0f);
+    EXPECT_FLOAT_EQ(separator.width(), 3.0f);
+    EXPECT_FLOAT_EQ(measured.height, 3.0f);
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_FALSE(scene->commands().empty());
+    EXPECT_EQ(scene->commands().front().kind(), DrawCommandKind::Rect);
+    const Rect& rule = scene->commands().front().rect_geometry().rect;
+    // assert the rule is inset at both ends and keeps the themed thickness (§6.1)
+    EXPECT_FLOAT_EQ(rule.x, 16.0f);
+    EXPECT_FLOAT_EQ(rule.y, 20.0f);
+    EXPECT_FLOAT_EQ(rule.width, 88.0f);
+    EXPECT_FLOAT_EQ(rule.height, 3.0f);
+    // act the author writes both values, which outrank the theme (§6.1)
+    separator.set_inset(2.0f);
+    separator.set_width(5.0f);
+    // assert the authored values win (§6.1)
+    EXPECT_FLOAT_EQ(separator.inset(), 2.0f);
+    EXPECT_FLOAT_EQ(separator.width(), 5.0f);
+}
+
+TEST(MenuChecks, AnAuthoredEmptyDropShadowDamagesTheThemeCast) {
+    // arrange a themed menu whose panel cast is painted before the author writes the generic property (§6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_panel_shadow(Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.3f), Point{.x = 0.0f, .y = 3.0f}, 7.0f});
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    menu.arrange(Rect::from_origin_size(Point{30.0f, 40.0f}, Size{80.0f, 40.0f}));
+    ASSERT_TRUE(menu.shadow().casts());
+    menu.clear_damage_region();
+    // act the first authored write is an empty cast, which removes the theme cast the frame already painted (§6.2)
+    menu.set_drop_shadow(Shadow{});
+    // assert the removed cast damages the card, because the next frame has to erase it (§6.1)
+    EXPECT_FALSE(menu.shadow().casts());
+    EXPECT_TRUE(menu.damage_region().has_value());
+}
+
+TEST(MenuChecks, AnActivationHookIsNotRunForARowWithNoAction) {
+    // arrange a visible row that carries neither a command nor a local handler (§10.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Empty", "empty_row");
+    bool hooked = false;
+    menu.set_on_activating([&hooked] { hooked = true; });
+    // act the row is asked to activate, which performs no work (§8.3)
+    ASSERT_TRUE(row.semantic_node().invoke("activate"));
+    // assert no surface closes for a row that runs no action (§18.3)
+    EXPECT_FALSE(hooked);
+}
+
+TEST(MenuChecks, AnActivationHookRunsBeforeACommandRowInvocation) {
+    // arrange a command row whose popup owner closes the surface before the command runs (§18.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    CommandRegistry registry;
+    std::unique_ptr<Command> command = registry.declare("edit.copy", "Copy");
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item(*command);
+    std::vector<std::string> order;
+    bool surface_open = true;
+    menu.set_on_activating([&order, &surface_open] {
+        // the hook records its position and closes the surface before the command (§18.3)
+        order.push_back("hook");
+        surface_open = false;
+    });
+    command->set_action([&order, &surface_open](const CommandInvocation&) { order.push_back(surface_open ? "open" : "closed"); });
+    // act the semantic action runs the command a press would run (§10.1, §18.3)
+    ASSERT_TRUE(row.semantic_node().invoke("activate"));
+    // assert the hook ran before the command and the command saw the closed surface (§18.3)
+    EXPECT_EQ(order, (std::vector<std::string>{"hook", "closed"}));
+}
+
+TEST(MenuChecks, AnActivationHookRunsOnThePointerRoute) {
+    // arrange a menu row whose hook and local handler both run from a press (§8.3, §18.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy", "copy_row");
+    bool hooked = false;
+    bool acted = false;
+    menu.set_on_activating([&hooked] { hooked = true; });
+    row.set_on_activate([&acted] { acted = true; });
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, measured));
+    const Point center{.x = row.bounds().x + row.bounds().width * 0.5f, .y = row.bounds().y + row.bounds().height * 0.5f};
+    Event press{.kind = EventKind::PointerDown, .position = center, .button = PointerButton::Left};
+    // act
+    row.dispatch_event(press);
+    // assert the press was claimed and both halves ran, which is the pointer route a menu uses (§8.3)
+    EXPECT_TRUE(press.handled);
+    EXPECT_TRUE(hooked);
+    EXPECT_TRUE(acted);
+}
+
+TEST(MenuChecks, AnActivationHookRunsOnTheKeyboardRoute) {
+    // arrange a focused menu row whose hook and local handler both run from the return key (§8.3, §18.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy", "copy_row");
+    std::vector<std::string> order;
+    bool surface_open = true;
+    menu.set_on_activating([&order, &surface_open] {
+        // the hook records its position and closes the surface before the row acts (§18.3)
+        order.push_back("hook");
+        surface_open = false;
+    });
+    row.set_on_activate([&order, &surface_open] { order.push_back(surface_open ? "open" : "closed"); });
+    row.set_focused(true);
+    Event key{.kind = EventKind::KeyDown, .key = Key::Return};
+    // act
+    row.dispatch_event(key);
+    // assert the return key ran the hook before the local handler (§8.3)
+    EXPECT_TRUE(key.handled);
+    EXPECT_EQ(order, (std::vector<std::string>{"hook", "closed"}));
+}
+
+TEST(MenuChecks, AnActionMayFreeTheDispatchingRow) {
+    // arrange a row whose local action removes the row from the menu while it is dispatching (§18.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    auto menu = std::make_unique<Menu>(&engine, &text_engine);
+    MenuItem& row = menu->add_item("Remove", "remove_row");
+    int activations = 0;
+    row.set_on_activate([&menu, &row, &activations] {
+        // the action runs once and frees the row, which the snapshot in activate has to survive (§18.3)
+        activations++;
+        (void)menu->remove_child(&row);
+    });
+    // act
+    ASSERT_TRUE(row.semantic_node().invoke("activate"));
+    // assert the action ran and the menu is still valid after the dispatching row left (§18.3)
+    EXPECT_EQ(activations, 1);
+    EXPECT_TRUE(menu->children().empty());
+}
+
+TEST(MenuChecks, AThemedSeparatorSitsInTheMenuStack) {
+    // arrange a themed menu with one row and one separator, which is the stack a popup presents (§8.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_menu_padding(5.0f);
+    theme.set_menu_gap(3.0f);
+    theme.set_menu_item_height(20.0f);
+    theme.set_menu_separator_width(2.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    menu.add_item("Copy");
+    menu.add_separator();
+    Size measured{};
+    // act
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    // assert the separator thickness joins the stack between the card insets and the row gap (§8.2)
+    EXPECT_FLOAT_EQ(measured.height, 20.0f + 3.0f + 2.0f + 10.0f);
+}
+
+TEST(MenuChecks, ASeparatorWithNoVisibleRuleDrawsNothing) {
+    // arrange a themed separator whose thickness is zero, which leaves no rule to paint (§6.1)
+    BindingEngine engine;
+    Theme theme;
+    theme.set_menu_separator_width(0.0f);
+    MenuSeparator thin(&engine);
+    thin.set_theme(&theme);
+    Size measured{};
+    // act
+    thin.measure(SizeConstraints::unconstrained(), measured);
+    thin.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, measured.height}));
+    SceneRecorder empty_rule(WindowMetrics::from_logical(Size{160.0f, 80.0f}, 1.0f));
+    thin.render(empty_rule);
+    // assert a zero thickness measures no row and records no draw (§6.1)
+    EXPECT_FLOAT_EQ(measured.height, 0.0f);
+    EXPECT_TRUE(empty_rule.scene()->commands().empty());
+    // act an inset wider than the arranged row consumes the rule, which must also paint nothing (§6.1)
+    theme.set_menu_separator_width(2.0f);
+    theme.set_menu_separator_inset(60.0f);
+    MenuSeparator inset(&engine);
+    inset.set_theme(&theme);
+    Size inset_measured{};
+    inset.measure(SizeConstraints::unconstrained(), inset_measured);
+    inset.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, inset_measured.height}));
+    SceneRecorder consumed_rule(WindowMetrics::from_logical(Size{160.0f, 80.0f}, 1.0f));
+    inset.render(consumed_rule);
+    // assert the consumed inner width records no rule rather than a reversed rectangle (§6.1)
+    EXPECT_FLOAT_EQ(inset_measured.height, 2.0f);
+    EXPECT_TRUE(consumed_rule.scene()->commands().empty());
+}
+
+TEST(MenuChecks, AnAuthoredMetricWriteRequestsALayoutPass) {
+    // arrange a themed menu measured and arranged once, with a handler standing in for the frame scheduler (§8.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_menu_padding(9.0f);
+    theme.set_menu_gap(5.0f);
+    theme.set_menu_item_padding(14.0f);
+    theme.set_menu_separator_width(3.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    MenuItem& row = menu.add_item("Copy");
+    MenuSeparator& separator = menu.add_separator();
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    int scheduled = 0;
+    menu.set_invalidation_handler([&scheduled] { scheduled++; });
+    menu.clear_dirty();
+    // act each authored metric changes the layout, which the root has to schedule (§8.2)
+    menu.set_padding(3.0f);
+    EXPECT_GT(scheduled, 0);
+    scheduled = 0;
+    menu.clear_dirty();
+    menu.set_spacing(1.0f);
+    EXPECT_GT(scheduled, 0);
+    scheduled = 0;
+    menu.clear_dirty();
+    row.set_padding(2.0f);
+    EXPECT_GT(scheduled, 0);
+    scheduled = 0;
+    menu.clear_dirty();
+    separator.set_width(1.0f);
+    EXPECT_GT(scheduled, 0);
+}
+
 TEST(MenuChecks, ACardTakesItsRadiusBorderAndCastFromTheTheme) {
     // arrange a themed menu whose panel tokens name a distinct card (§6.2, §8.4)
     BindingEngine engine;

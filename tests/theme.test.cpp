@@ -170,6 +170,45 @@ namespace albor
         EXPECT_FLOAT_EQ(theme.metrics().numeric_stepper_padding, 7.0f);
     }
 
+    TEST(Theme, TheMenuMetricsRoundTrip) {
+        // arrange a theme whose menu metrics are written one by one (§8.2)
+        Theme theme;
+        // act every menu token takes the value the control is measured by (§8.2)
+        theme.set_menu_padding(6.0f);
+        theme.set_menu_gap(3.0f);
+        theme.set_menu_item_height(26.0f);
+        theme.set_menu_item_padding(14.0f);
+        theme.set_menu_separator_inset(9.0f);
+        theme.set_menu_separator_width(2.0f);
+        theme.set_menu_maximum_height(360.0f);
+        // assert every token reads back, which is what makes one theme resize every menu (§8.2)
+        EXPECT_FLOAT_EQ(theme.metrics().menu_padding, 6.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_gap, 3.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_item_height, 26.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_item_padding, 14.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_separator_inset, 9.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_separator_width, 2.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_maximum_height, 360.0f);
+    }
+
+    TEST(Theme, APresetNamesItsMenuMetrics) {
+        // arrange the three presets, each of which sizes a menu for its platform (§8.4)
+        const Theme macos = Theme::macos(Accents{}, ColorScheme::Light);
+        const Theme fluent = Theme::fluent(Accents{}, ColorScheme::Light);
+        const Theme pro_dark = Theme::pro_dark(Accents{});
+        // assert every preset carries a complete menu metric set rather than the shared fallback (§8.4)
+        EXPECT_FLOAT_EQ(macos.metrics().menu_separator_inset, 8.0f);
+        EXPECT_FLOAT_EQ(macos.metrics().menu_maximum_height, 600.0f);
+        EXPECT_FLOAT_EQ(fluent.metrics().menu_gap, 0.0f);
+        EXPECT_FLOAT_EQ(fluent.metrics().menu_item_height, 32.0f);
+        EXPECT_FLOAT_EQ(fluent.metrics().menu_separator_inset, 12.0f);
+        EXPECT_FLOAT_EQ(fluent.metrics().menu_maximum_height, 640.0f);
+        EXPECT_FLOAT_EQ(pro_dark.metrics().menu_item_height, 24.0f);
+        EXPECT_FLOAT_EQ(pro_dark.metrics().menu_item_padding, 10.0f);
+        EXPECT_FLOAT_EQ(pro_dark.metrics().menu_separator_inset, 10.0f);
+        EXPECT_FLOAT_EQ(pro_dark.metrics().menu_maximum_height, 480.0f);
+    }
+
     TEST(Theme, ADefaultThemeIsUsableWithoutBeingTouched) {
         // arrange
         Theme theme;

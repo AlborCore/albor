@@ -223,6 +223,27 @@ namespace albor
 
         // the largest height a combo box popup draws before it scrolls (§8.2)
         float combo_box_popup_max_height = 240.0f;
+
+        // the inset a menu puts between its edge and its rows (§8.2)
+        float menu_padding = 4.0f;
+
+        // the gap between two menu rows (§8.2)
+        float menu_gap = 2.0f;
+
+        // the smallest height one menu row takes (§8.2)
+        float menu_item_height = 22.0f;
+
+        // the inset a menu row leaves beside its label and accelerator (§8.2)
+        float menu_item_padding = 12.0f;
+
+        // the horizontal inset a menu separator leaves at either end (§6.1)
+        float menu_separator_inset = 0.0f;
+
+        // the thickness of a menu separator rule (§6.1)
+        float menu_separator_width = 1.0f;
+
+        // the largest height a popup owner lets a menu reach before it scrolls, where zero is unbounded (§8.2)
+        float menu_maximum_height = 0.0f;
     };
 
     // the colours a theme resolves by role, which is what lets a widget ask instead of carry a literal (§6.1)
@@ -713,6 +734,27 @@ namespace albor
 
         // replace the largest height a combo box popup draws before it scrolls (§8.2)
         void set_combo_box_popup_max_height(float value);
+
+        // replace the inset a menu puts between its edge and its rows (§8.2)
+        void set_menu_padding(float value);
+
+        // replace the gap between two menu rows (§8.2)
+        void set_menu_gap(float value);
+
+        // replace the smallest height one menu row takes (§8.2)
+        void set_menu_item_height(float value);
+
+        // replace the inset a menu row leaves beside its label and accelerator (§8.2)
+        void set_menu_item_padding(float value);
+
+        // replace the horizontal inset a menu separator leaves at either end (§6.1)
+        void set_menu_separator_inset(float value);
+
+        // replace the thickness of a menu separator rule (§6.1)
+        void set_menu_separator_width(float value);
+
+        // replace the largest height a popup owner lets a menu reach, where zero is unbounded (§8.2)
+        void set_menu_maximum_height(float value);
 
         // replace how wide a focus ring strokes, which is what makes it readable (§6.1)
         void set_focus_ring_width(float value);

@@ -1,8 +1,8 @@
 # Menu, MenuItem, MenuSeparator, MenuBar and ToolBar
 
-The in-tree menu and strip widgets, which present shared `Command` objects rather than holding
-their own labels, enablement or handlers. A command is declared once in the component body and
-every consumer binds the same pointer:
+The in-tree menu and strip widgets. A command-bound row presents a shared `Command` rather than
+holding its own label, enablement or handler; a local row carries a label and a local action. A
+command is declared once in the component body and every consumer binds the same pointer:
 
 ```text
 component Editor {
@@ -28,12 +28,26 @@ component Editor {
 | `disabled` | `bool` | the state while no command is bound |
 
 A menu item invokes its command through `InvocationSource::Menu`, exposes an `activate` semantic
-action, and is a focus stop only while it is visible and enabled. With no command, `text` and
-`disabled` stand alone.
+action, and is a focus stop only while it is visible and enabled. With no command, `text`,
+`shortcut`, `disabled` and `on_activated` stand alone.
+
+`on_activated:` is the local action of a row that carries no command:
+
+```text
+Menu {
+    MenuItem { text: "Copy"; on_activated: { copy_selection(); } }
+}
+```
+
+A row that binds `command:` cannot also attach `on_activated:`, because the command already owns the
+action (E0437). The codegen maps `on_activated:` to `set_on_activate`, which stores the same local
+handler a C++ caller installs.
 
 ## MenuSeparator
 
-A rule between groups of items. It has no properties, no action and no focus stop.
+A rule between groups of items. It has no properties, no action and no focus stop. Its thickness
+is `menu_separator_width` and its horizontal inset is `menu_separator_inset`; a C++ caller can
+outrank both with `set_width` and `set_inset`.
 
 ## Menu
 
@@ -41,12 +55,13 @@ An ordered vertical set of `MenuItem` and `MenuSeparator` children.
 
 | property | type | notes |
 | --- | --- | --- |
-| `padding` | `float` | inset between the menu edge and its rows |
-| `spacing` | `float` | gap between two visible rows |
+| `padding` | `float` | inset between the menu edge and its rows; default from `menu_padding` |
+| `spacing` | `float` | gap between two visible rows; default from `menu_gap` |
 | `background` | `color` | the menu face |
 | `corner_radius` | `float` | the face radius; a negative value draws the hard edge |
 | `border_width` | `float` | the card hairline |
 | `border_color` | `color` | the card hairline colour |
+| `drop_shadow` | `Shadow` | the card cast; an authored empty shadow removes it |
 
 A hidden child takes no layout space. A disabled item stays in place and is skipped by the arrow
 traversal. Up and down arrows move between visible enabled rows; Escape drops the row focus.
@@ -59,7 +74,44 @@ not a clipped row.
 A `Menu` resolves the panel plate, radius, hairline and cast from the installed theme, like a
 `Panel` card. `set_shadow` replaces the cast with an authored one, an empty shadow removes it, and
 `shadow_reach()` reports how far the cast paints past the card. A popup whose window server draws
-the panel shadow suppresses the card's own cast, so the two never paint twice.
+the panel shadow suppresses the card's own cast, so the two never paint twice. An authored empty
+`drop_shadow` also removes the theme cast, because an explicit "no cast" is not an unwritten one.
+
+### Theme metrics
+
+An unthemed menu keeps the literals the widget always used. A themed menu resolves:
+
+| token | fallback | meaning |
+| --- | --- | --- |
+| `menu_padding` | 4 | inset between the card edge and its rows |
+| `menu_gap` | 2 | gap between two visible rows |
+| `menu_item_height` | 22 | smallest height one row takes |
+| `menu_item_padding` | 12 | row inset beside the label and accelerator |
+| `menu_separator_inset` | 0 | horizontal inset at either end of a separator |
+| `menu_separator_width` | 1 | separator rule thickness |
+| `menu_maximum_height` | 0 | ceiling a popup owner applies; zero is unbounded |
+
+The row tokens resolve on `MenuItem`, and the separator tokens on `MenuSeparator`; both inherit the
+theme of the menu that owns them. `Menu::set_padding`, `Menu::set_spacing`,
+`MenuItem::set_minimum_height`, `MenuItem::set_padding`, `MenuSeparator::set_width` and
+`MenuSeparator::set_inset` record an authored write, which wins over the theme. `maximum_height()`
+is the ceiling a popup owner uses when it sizes a scrolling surface; the in-tree menu still lays
+every row out in full.
+
+### Local rows and activation
+
+```cpp
+Menu menu(&engine, &text_engine);
+MenuItem& copy = menu.add_item("Copy", "copy_row");
+copy.set_on_activate([&field] { field.copy(); });
+menu.set_on_activating([&popup] { popup.close(); });
+```
+
+`add_item(label, id)` builds a row from a label, which is the local action path `MenuItem.activated`
+compiles to. `set_on_activating` runs before a row invokes its command or local handler, so a popup
+owner hides or closes its surface first. The hook must not destroy the menu, because the row that
+dispatched is still alive; `MenuItem::activate` snapshots the command id and the local handler
+before the hook, so closing the surface cannot invalidate the action.
 
 ## MenuBar and ToolBar
 

@@ -1553,6 +1553,25 @@ component C {
     EXPECT_TRUE(contains(cpp.content, "set_command(m_command_save.get());"));
 }
 
+TEST(Codegen, AMenuItemWiresItsLocalActivation) {
+    // arrange a local menu row, which carries its action rather than a command (§18.2)
+    const std::string_view source = R"(
+component C {
+    Menu {
+        MenuItem { id: copy_row; text: "Copy"; on_activated: { } }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the row installs the activation slot and the handler body (§11.3, §18.2)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "set_on_activate([this]() { handle_1_activated(this); });"));
+    EXPECT_TRUE(contains(cpp.content, "handle_1_activated(void* raw)"));
+}
+
 TEST(Codegen, ACanvasDrawBlockRecordsTheExtendedVocabulary) {
     // arrange a canvas that draws the line, circle, text and measured content a plot needs (§6.4)
     const std::string source = R"(component C {

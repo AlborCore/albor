@@ -218,6 +218,9 @@ namespace albor
         // hand out the shadow the node casts, which is empty while none is set (§6.1)
         [[nodiscard]] const Shadow& drop_shadow() const;
 
+        // report whether the author wrote the cast, because an explicit empty shadow suppresses a theme role (§6.2)
+        [[nodiscard]] bool drop_shadow_authored() const;
+
         // suppress the casts of this node and its subtree, because a window server draws them instead (§5.2)
         void set_shadow_suppressed(bool suppressed);
 
@@ -367,6 +370,9 @@ namespace albor
 
         // the shadow the node casts, which is empty while none is set (§6.1)
         Shadow m_drop_shadow;
+
+        // whether the author wrote the cast, because an explicit empty shadow wins over a theme role (§6.2)
+        bool m_drop_shadow_set = false;
 
         // whether the window server draws the cast instead, which a popup sets on its root (§5.2)
         bool m_shadow_suppressed = false;
