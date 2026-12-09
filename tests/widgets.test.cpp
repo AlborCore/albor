@@ -10060,6 +10060,34 @@ TEST(MenuChecks, AFocusedRowThatBecomesDisabledLosesTheFocus) {
     EXPECT_TRUE(down.handled);
 }
 
+TEST(MenuChecks, ADisabledOrHiddenFocusedRowDropsTheRingAtOnce) {
+    // arrange a menu with command and local rows, which can each leave the focus stops (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    CommandRegistry registry;
+    std::unique_ptr<Command> disabled_command = registry.declare("edit.disabled", "Disabled");
+    std::unique_ptr<Command> hidden_command = registry.declare("edit.hidden", "Hidden");
+    Menu menu(&engine, &text_engine);
+    MenuItem& disabled = menu.add_item(*disabled_command);
+    MenuItem& hidden = menu.add_item(*hidden_command);
+    MenuItem& local = menu.add_item("Local");
+    // act a focused command row becomes disabled, which drops its ring without a traversal (§18.2)
+    disabled.set_focused(true);
+    disabled_command->set_enabled(false);
+    // assert the row is no longer a focus stop (§18.2)
+    EXPECT_FALSE(disabled.focused());
+    // act a focused command row becomes hidden, which is the other non-focusable state (§18.2)
+    hidden.set_focused(true);
+    hidden_command->set_visible(false);
+    // assert a hidden row holds no ring either (§18.2)
+    EXPECT_FALSE(hidden.focused());
+    // act a focused local row is disabled directly, which is the imperative path (§18.2)
+    local.set_focused(true);
+    local.set_disabled(true);
+    // assert the local row drops its ring at once too (§18.2)
+    EXPECT_FALSE(local.focused());
+}
+
 TEST(MenuChecks, ASeparatorIsAbsentFromTheSemanticTree) {
     // arrange a menu with one row and a separator, which carries no meaning to a reader (§18.2, §10.1)
     BindingEngine engine;
@@ -10446,6 +10474,291 @@ TEST(MenuChecks, AnAuthoredMetricWriteRequestsALayoutPass) {
     menu.clear_dirty();
     separator.set_width(1.0f);
     EXPECT_GT(scheduled, 0);
+}
+
+TEST(MenuChecks, HomeAndEndFocusTheFirstAndLastEnabledRows) {
+    // arrange a menu whose middle row is disabled, which the edges must skip (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& first = menu.add_item("First");
+    MenuItem& middle = menu.add_item("Middle");
+    MenuItem& last = menu.add_item("Last");
+    middle.set_disabled(true);
+    // act the end key asks for the last stop (§8.3)
+    Event end{.kind = EventKind::KeyDown, .key = Key::End};
+    menu.dispatch_event(end);
+    // assert the last enabled row took the focus (§8.3)
+    EXPECT_TRUE(end.handled);
+    EXPECT_TRUE(last.focused());
+    EXPECT_FALSE(first.focused());
+    // act the up arrow asks for the previous stop, which skips the disabled middle (§8.3)
+    Event up{.kind = EventKind::KeyDown, .key = Key::ArrowUp};
+    menu.dispatch_event(up);
+    // assert the first enabled row took the focus and the disabled row stayed skipped (§18.2)
+    EXPECT_TRUE(up.handled);
+    EXPECT_TRUE(first.focused());
+    EXPECT_FALSE(middle.focused());
+    // act the home key asks for the first stop from the same edge (§8.3)
+    Event home{.kind = EventKind::KeyDown, .key = Key::Home};
+    menu.dispatch_event(home);
+    // assert the first enabled row keeps the focus and the disabled row stays skipped (§18.2)
+    EXPECT_TRUE(home.handled);
+    EXPECT_TRUE(first.focused());
+    EXPECT_FALSE(middle.focused());
+}
+
+TEST(MenuChecks, ATypedPrefixFocusesTheMatchingRow) {
+    // arrange a menu whose labels share prefixes, which a typed run has to extend (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& copy = menu.add_item("Copy");
+    MenuItem& cut = menu.add_item("Cut");
+    MenuItem& paste = menu.add_item("Paste");
+    // act one character focuses the first match (§8.3)
+    Event c{.kind = EventKind::KeyDown, .key = Key::C};
+    menu.dispatch_event(c);
+    // assert the first C row took the focus (§8.3)
+    EXPECT_TRUE(c.handled);
+    EXPECT_TRUE(copy.focused());
+    // act a second character extends the prefix, which reaches the other C row (§8.3)
+    Event u{.kind = EventKind::KeyDown, .key = Key::U};
+    menu.dispatch_event(u);
+    // assert the longer run moved to Cut rather than cycling Copy (§8.3)
+    EXPECT_TRUE(u.handled);
+    EXPECT_TRUE(cut.focused());
+    EXPECT_FALSE(copy.focused());
+    // act a fresh character starts a new search, because the run no longer matches (§8.3)
+    Event p{.kind = EventKind::KeyDown, .key = Key::P};
+    menu.dispatch_event(p);
+    // assert the fallback single character reached Paste (§8.3)
+    EXPECT_TRUE(p.handled);
+    EXPECT_TRUE(paste.focused());
+    // act a character no row matches clears the run and stays with the owner (§8.3)
+    Event z{.kind = EventKind::KeyDown, .key = Key::Z};
+    menu.dispatch_event(z);
+    // assert the unmatched key was not claimed and the focused row stayed put (§8.3)
+    EXPECT_FALSE(z.handled);
+    EXPECT_TRUE(paste.focused());
+}
+
+TEST(MenuChecks, ATypedPrefixIgnoresShorterLabels) {
+    // arrange a short label and a longer one sharing its first character (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& short_row = menu.add_item("C");
+    MenuItem& copy = menu.add_item("Copy");
+    // act the first character reaches the short exact match (§8.3)
+    Event c{.kind = EventKind::KeyDown, .key = Key::C};
+    menu.dispatch_event(c);
+    ASSERT_TRUE(c.handled);
+    ASSERT_TRUE(short_row.focused());
+    // act the second character extends the prefix past the short label (§8.3)
+    Event o{.kind = EventKind::KeyDown, .key = Key::O};
+    menu.dispatch_event(o);
+    // assert the shorter label was ignored and the longer match took the focus (§8.3)
+    EXPECT_TRUE(o.handled);
+    EXPECT_TRUE(copy.focused());
+    EXPECT_FALSE(short_row.focused());
+}
+
+TEST(MenuChecks, ANonKeyEventLeavesTheMenuAlone) {
+    // arrange a menu with one row and a key release (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy");
+    // act a release carries no traversal, because it names no press (§8.3)
+    Event release{.kind = EventKind::KeyUp, .key = Key::ArrowDown};
+    menu.dispatch_event(release);
+    // assert the release left the focus and the event unchanged (§8.3)
+    EXPECT_FALSE(release.handled);
+    EXPECT_FALSE(row.focused());
+}
+
+TEST(MenuChecks, AnEmptyMenuLeavesTraversalToTheApplication) {
+    // arrange a menu with no row, which has no traversal stop (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    // act home, end and a typed character ask for a stop that does not exist (§8.3)
+    Event home{.kind = EventKind::KeyDown, .key = Key::Home};
+    Event end{.kind = EventKind::KeyDown, .key = Key::End};
+    Event typed{.kind = EventKind::KeyDown, .key = Key::C};
+    menu.dispatch_event(home);
+    menu.dispatch_event(end);
+    menu.dispatch_event(typed);
+    // assert none of the keys is claimed by an empty menu (§8.3)
+    EXPECT_FALSE(home.handled);
+    EXPECT_FALSE(end.handled);
+    EXPECT_FALSE(typed.handled);
+}
+
+TEST(MenuChecks, ATypedCharacterSkipsDisabledRows) {
+    // arrange a menu whose disabled row sorts between two matches (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& copy = menu.add_item("Copy");
+    MenuItem& cut = menu.add_item("Cut");
+    MenuItem& clear = menu.add_item("Clear");
+    cut.set_disabled(true);
+    // act the first character focuses the first match (§8.3)
+    Event first_c{.kind = EventKind::KeyDown, .key = Key::C};
+    menu.dispatch_event(first_c);
+    ASSERT_TRUE(first_c.handled);
+    ASSERT_TRUE(copy.focused());
+    // act the same character again cycles to the next match (§8.3)
+    Event second_c{.kind = EventKind::KeyDown, .key = Key::C};
+    menu.dispatch_event(second_c);
+    // assert the disabled Cut row was skipped and Clear took the focus (§18.2)
+    EXPECT_TRUE(second_c.handled);
+    EXPECT_TRUE(clear.focused());
+    EXPECT_FALSE(cut.focused());
+}
+
+TEST(MenuChecks, ATypeAheadRunIsClearedByTraversal) {
+    // arrange a menu whose later match would be shadowed by a stale prefix (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& cut = menu.add_item("Cut");
+    MenuItem& up = menu.add_item("Up");
+    MenuItem& under = menu.add_item("Under");
+    Event c{.kind = EventKind::KeyDown, .key = Key::C};
+    menu.dispatch_event(c);
+    ASSERT_TRUE(c.handled);
+    ASSERT_TRUE(cut.focused());
+    // act a traversal key moves the focus and must discard the typed run (§8.3)
+    Event down{.kind = EventKind::KeyDown, .key = Key::ArrowDown};
+    menu.dispatch_event(down);
+    ASSERT_TRUE(down.handled);
+    ASSERT_TRUE(up.focused());
+    // act the next character starts a fresh run, which must reach Under rather than the stale Cut prefix (§8.3)
+    Event u{.kind = EventKind::KeyDown, .key = Key::U};
+    menu.dispatch_event(u);
+    // assert the traversal cleared Cut, so the fresh U reached Under (§8.3)
+    EXPECT_TRUE(u.handled);
+    EXPECT_TRUE(under.focused());
+    EXPECT_FALSE(cut.focused());
+}
+
+TEST(MenuChecks, AModifiedLetterIsNotTypeAhead) {
+    // arrange a focused menu row and a letter carrying the command modifier, which is an accelerator (§18.5)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy");
+    MenuItem& other = menu.add_item("Cut");
+    row.set_focused(true);
+    // act
+    Event command_c{.kind = EventKind::KeyDown, .key = Key::C, .modifiers = Modifiers{.command = true}};
+    menu.dispatch_event(command_c);
+    // assert the menu leaves the accelerator to the application and keeps its row focus unchanged (§18.5)
+    EXPECT_FALSE(command_c.handled);
+    EXPECT_TRUE(row.focused());
+    EXPECT_FALSE(other.focused());
+}
+
+TEST(MenuChecks, ReturnAndSpaceAreClaimedByAnOpenMenu) {
+    // arrange an open menu whose row is not focused yet (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy");
+    int activations = 0;
+    row.set_on_activate([&activations] { activations++; });
+    // act return is pressed before any traversal selected a row (§8.3)
+    Event ret{.kind = EventKind::KeyDown, .key = Key::Return};
+    menu.dispatch_event(ret);
+    // assert the open menu claims the key, so the control behind it cannot activate (§8.3)
+    EXPECT_TRUE(ret.handled);
+    EXPECT_EQ(activations, 0);
+    // act space is pressed in the same state (§8.3)
+    Event space{.kind = EventKind::KeyDown, .key = Key::Space};
+    menu.dispatch_event(space);
+    // assert space is claimed too and still runs nothing (§8.3)
+    EXPECT_TRUE(space.handled);
+    EXPECT_EQ(activations, 0);
+}
+
+TEST(MenuChecks, MenuReturnRunsTheActivationHook) {
+    // arrange a focused row and the menu hook a popup owner closes the surface with (§18.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy");
+    std::vector<std::string> order;
+    menu.set_on_activating([&order] { order.push_back("hook"); });
+    row.set_on_activate([&order] { order.push_back("action"); });
+    row.set_focused(true);
+    // act the menu-level return path activates the row (§8.3, §18.3)
+    Event ret{.kind = EventKind::KeyDown, .key = Key::Return};
+    menu.dispatch_event(ret);
+    // assert the hook closed the surface before the local action ran (§18.3)
+    EXPECT_TRUE(ret.handled);
+    EXPECT_EQ(order, (std::vector<std::string>{"hook", "action"}));
+}
+
+TEST(MenuChecks, ReturnAndSpaceActivateTheFocusedRow) {
+    // arrange a focused local row, which both activation keys run (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy");
+    int activations = 0;
+    row.set_on_activate([&activations] { activations++; });
+    row.set_focused(true);
+    // act return runs the row (§8.3)
+    Event ret{.kind = EventKind::KeyDown, .key = Key::Return};
+    menu.dispatch_event(ret);
+    // assert the return key ran the local action once (§8.3)
+    EXPECT_TRUE(ret.handled);
+    EXPECT_EQ(activations, 1);
+    // act space runs the same row (§8.3)
+    Event space{.kind = EventKind::KeyDown, .key = Key::Space};
+    menu.dispatch_event(space);
+    // assert the space key ran the action again, which is the same path (§8.3)
+    EXPECT_TRUE(space.handled);
+    EXPECT_EQ(activations, 2);
+}
+
+TEST(MenuChecks, HorizontalArrowsAreLeftToTheOwner) {
+    // arrange a focused row and the two arrows the submenu slice owns (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy");
+    row.set_focused(true);
+    // act the right arrow reaches the menu before any submenu exists (§18.2)
+    Event right{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    menu.dispatch_event(right);
+    // assert the menu leaves the key open, so the owner still sees it (§18.2)
+    EXPECT_FALSE(right.handled);
+    EXPECT_TRUE(row.focused());
+    // act the left arrow is the other half of the same handoff (§18.2)
+    Event left{.kind = EventKind::KeyDown, .key = Key::ArrowLeft};
+    menu.dispatch_event(left);
+    // assert the menu leaves the left arrow open too (§18.2)
+    EXPECT_FALSE(left.handled);
+    EXPECT_TRUE(row.focused());
+}
+
+TEST(MenuChecks, EscapeDropsTheFocusedRowInOneEvent) {
+    // arrange a focused row, which escape ends (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy");
+    row.set_focused(true);
+    // act
+    Event escape{.kind = EventKind::KeyDown, .key = Key::Escape};
+    menu.dispatch_event(escape);
+    // assert one event cleared the ring and was consumed (§8.3)
+    EXPECT_TRUE(escape.handled);
+    EXPECT_FALSE(row.focused());
 }
 
 TEST(MenuChecks, ACardTakesItsRadiusBorderAndCastFromTheTheme) {

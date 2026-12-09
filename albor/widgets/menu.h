@@ -4,6 +4,7 @@
 #include <string>
 
 #include "albor/commands/shortcut.h"
+#include "albor/ui/popup_key_target.h"
 #include "albor/widgets/widget.h"
 
 namespace albor
@@ -66,7 +67,7 @@ namespace albor
     };
 
     // the ordered set of menu items and separators, which is the in-tree menu the shell hosts (§18.2)
-    class Menu final : public Widget
+    class Menu final : public Widget, public PopupKeyTarget
     {
     public:
         // build an empty menu over the engines its rows and its text need (§8, §9.1)
@@ -98,6 +99,9 @@ namespace albor
 
         // override: arrow keys move between visible enabled rows, and escape drops the focus (§8.3)
         void dispatch_event(Event& event) override;
+
+        // override: accept the keys an owner window forwards into the popup it keeps active (§8.3)
+        bool dispatch_popup_key(Event& event) override;
 
         // replace the inset between the menu edge and its rows (§8.2)
         void set_padding(float padding);
@@ -154,6 +158,12 @@ namespace albor
         // move the focus one visible enabled row forward or backward, wrapping at the ends (§8.3)
         void focus_relative(int direction, Event& event);
 
+        // move the focus to the first or last visible enabled row, which Home and End name (§8.3)
+        void focus_edge(bool first, Event& event);
+
+        // move the focus to the next row whose label starts with the typed prefix (§8.3)
+        void focus_typed(char typed, Event& event);
+
         // notify the owner before a row acts, which closes the surface without freeing the row (§18.3)
         void notify_activating();
 
@@ -198,6 +208,9 @@ namespace albor
 
         // the work that runs before a row acts, which a popup owner closes its surface in (§18.3)
         std::function<void()> m_on_activating;
+
+        // the prefix a run of character keys has accumulated, which the next character extends (§8.3)
+        std::string m_type_ahead;
 
         // the row calls the hook, because a menu is the surface that closes before its action (§18.3)
         friend class MenuItem;

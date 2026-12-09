@@ -404,6 +404,9 @@ ceiling; a virtualising content keeps an unbounded ceiling. Standard containers 
 - Focus ownership, the keyboard focus cue and pointer capture are three independent facts. A pointer
   policy decides whether a control takes focus while preserving the cue. Losing key status hides the
   cue without dropping the owner.
+- An open popup never takes key status. The owner window forwards key presses to a popup key target,
+  which reports whether it consumed them. A menu consumes traversal, activation and type-ahead; one
+  Escape dismisses it, and horizontal submenu traversal belongs to the submenu capability.
 - Tooltips are node state with an optional rich builder. One controller per window arms, shows,
   warms and dismisses them; presentation is an inert in-tree overlay, never a native popup. The
   accessible name or description comes from the tooltip.

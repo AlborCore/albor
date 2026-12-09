@@ -1308,6 +1308,7 @@ TEST(WaylandPlatform, MapsXkbKeysAndModifiers) {
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_RETURN), Key::Return);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_KEYPAD_ENTER), Key::Return);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_ESCAPE), Key::Escape);
+    EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_MENU), Key::Menu);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_LEFT), Key::ArrowLeft);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_F1), Key::F1);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_A_LOWER), Key::A);
