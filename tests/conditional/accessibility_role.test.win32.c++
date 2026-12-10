@@ -982,8 +982,11 @@ TEST(Win32AccessibilityRole, APopupWindowPublishesTheMenuTreeThroughTheSession) 
     // assert the popup announces the menu and its row, which is what a reader reaches while it is open (§10.2)
     Microsoft::WRL::ComPtr<IRawElementProviderFragmentRoot> popup_root(accessibility::platform::fragment_root_for(*session.adapter()));
     ASSERT_NE(popup_root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> popup_fragment;
+    ASSERT_HRESULT_SUCCEEDED(popup_root.As(&popup_fragment));
+    ASSERT_NE(popup_fragment.Get(), nullptr);
     Microsoft::WRL::ComPtr<IRawElementProviderFragment> menu_fragment;
-    ASSERT_HRESULT_SUCCEEDED(popup_root->Navigate(NavigateDirection_FirstChild, menu_fragment.GetAddressOf()));
+    ASSERT_HRESULT_SUCCEEDED(popup_fragment->Navigate(NavigateDirection_FirstChild, menu_fragment.GetAddressOf()));
     ASSERT_NE(menu_fragment.Get(), nullptr);
     Microsoft::WRL::ComPtr<IRawElementProviderSimple> menu_simple = WindowFixture::simple_of(menu_fragment.Get());
     ASSERT_NE(menu_simple.Get(), nullptr);
@@ -1007,8 +1010,11 @@ TEST(Win32AccessibilityRole, APopupWindowPublishesTheMenuTreeThroughTheSession) 
     // assert the main window carries the main tree again, so the popup left no stale publication (§10.2)
     Microsoft::WRL::ComPtr<IRawElementProviderFragmentRoot> main_root(accessibility::platform::fragment_root_for(*session.adapter()));
     ASSERT_NE(main_root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> main_fragment_root;
+    ASSERT_HRESULT_SUCCEEDED(main_root.As(&main_fragment_root));
+    ASSERT_NE(main_fragment_root.Get(), nullptr);
     Microsoft::WRL::ComPtr<IRawElementProviderFragment> main_fragment;
-    ASSERT_HRESULT_SUCCEEDED(main_root->Navigate(NavigateDirection_FirstChild, main_fragment.GetAddressOf()));
+    ASSERT_HRESULT_SUCCEEDED(main_fragment_root->Navigate(NavigateDirection_FirstChild, main_fragment.GetAddressOf()));
     ASSERT_NE(main_fragment.Get(), nullptr);
     Microsoft::WRL::ComPtr<IRawElementProviderSimple> main_simple = WindowFixture::simple_of(main_fragment.Get());
     ASSERT_NE(main_simple.Get(), nullptr);
