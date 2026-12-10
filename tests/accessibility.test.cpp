@@ -272,6 +272,23 @@ TEST_F(AccessibilityBridge, ASessionIgnoresARepeatedPopupDetach) {
     EXPECT_EQ(session.published_node_count(), 0U);
 }
 
+TEST_F(AccessibilityBridge, ASessionWithoutABridgeIsInert) {
+    // arrange a session built without a platform bridge, which a headless build may have (§10.2)
+    accessibility::AccessibilitySession session(std::unique_ptr<accessibility::AccessibilityAdapter>{});
+    SemanticTree tree;
+    tree.add(SemanticNode{SemanticRole::Window});
+    // assert the session reports no bridge and hands out none (§10.2)
+    EXPECT_FALSE(session.available());
+    EXPECT_EQ(session.adapter(), nullptr);
+    // act every publication entry point is called without a bridge (§10.2)
+    session.attach_main(NativeWindowHandle{}, tree);
+    session.attach_popup(NativeWindowHandle{}, tree);
+    session.detach_popup(tree);
+    session.detach();
+    // assert the session published nothing, because there was no bridge to publish through (§10.2)
+    EXPECT_EQ(session.published_node_count(), 0U);
+}
+
 TEST_F(AccessibilityBridge, ADetachedBridgePublishesNothing) {
     // arrange
     const std::unique_ptr<accessibility::AccessibilityAdapter> adapter = accessibility::create_adapter();

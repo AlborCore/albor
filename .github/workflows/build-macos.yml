@@ -107,7 +107,10 @@ jobs:
       - name: unit tests
         if: matrix.enable
         working-directory: .build-${{ matrix.preset }}/tests
-        run: ./albor-tests && ./albor-generated-font-checks && ./albor-generated-icon-checks
+        run: |
+          ./albor-tests && ./albor-generated-font-checks && ./albor-generated-icon-checks
+          # the embedded host suite is built only where automation is linked, and its coverage belongs with the rest
+          if [ -x ./albor-automation-host-tests ]; then ./albor-automation-host-tests; fi
 
       - name: python automation compatibility
         if: matrix.enable && matrix.preset == 'debug'

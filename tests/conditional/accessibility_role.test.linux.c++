@@ -1637,6 +1637,20 @@ TEST_F(AtspiBridge, AMenuBarAnnouncesItsRole) {
     EXPECT_EQ(m_client.name(bus_name(), node_path(bar)), "Main bar");
 }
 
+TEST_F(AtspiBridge, AButtonAnnouncesNoKeyBinding) {
+    // arrange a button, which carries an action but no accelerator (§10.1, §18.5)
+    ASSERT_TRUE(attach());
+    SemanticTree tree;
+    const std::size_t button = tree.add(SemanticNode{SemanticRole::Button});
+    tree.mutable_at(button)->set_name("Save");
+    // act
+    m_adapter->publish(tree);
+    // assert the action interface answers an empty binding, because only a menu row carries one (§10.2, §18.5)
+    const std::optional<std::string> binding = m_client.key_binding(bus_name(), node_path(button));
+    ASSERT_TRUE(binding.has_value());
+    EXPECT_TRUE(binding->empty());
+}
+
 TEST_F(AtspiBridge, ASessionPublishesAPopupMenuOnTheApplicationBridge) {
     // arrange a session over the private bus and a main tree plus a popup menu (§10.2)
     accessibility::AccessibilitySession session;
