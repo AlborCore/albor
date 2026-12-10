@@ -1643,6 +1643,7 @@ TEST_F(AtspiBridge, AButtonAnnouncesNoKeyBinding) {
     SemanticTree tree;
     const std::size_t button = tree.add(SemanticNode{SemanticRole::Button});
     tree.mutable_at(button)->set_name("Save");
+    (void)tree.mutable_at(button)->add_action("activate", [] {});
     // act
     m_adapter->publish(tree);
     // assert the action interface answers an empty binding, because only a menu row carries one (§10.2, §18.5)
