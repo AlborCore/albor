@@ -18,6 +18,7 @@
 #include "albor/style/theme_builder.h"
 #include "albor/text/text_engine.h"
 #include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "albor/window/platform_window_factory.h"
 #include "todo/todo.h"
 #include "widget_form.h"
@@ -107,13 +108,17 @@ int main(int argc, char** argv) {
     const albor::Theme popup_theme = albor::ThemeBuilder::light(albor::Accents{});
     // the row gives the card a menu row, which is what the popup presents (§18.2)
     const std::unique_ptr<albor::Command> popup_item = application.commands().declare("test.popup.item", "Popup item");
+    // the invoked label is the observable effect a semantic activation produces (§18.3, §10.3)
+    popup_item->set_action([&popup_item](const albor::CommandInvocation&) { popup_item->set_label("Popup item invoked"); });
     // the popup handle is retained, because a later command reopens or repaints the same surface (§5.1)
     albor::WindowHandle popup;
     // the builder hands the host the card the visual suite reads (§5.1)
     const albor::PopupRootBuilder popup_builder = [&popup_theme, &popup_item](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
         auto menu = std::make_unique<albor::Menu>(&engine, &text);
         menu->set_theme(&popup_theme);
-        menu->add_item(*popup_item);
+        // the author id is the only selector automation offers, so the row carries one (AD-11)
+        albor::MenuItem& item = menu->add_item(*popup_item);
+        item.set_explicit_id("popup_item");
         return menu;
     };
     // opening the popup is the command the client invokes before it captures the card (§10.3)
@@ -124,6 +129,12 @@ int main(int argc, char** argv) {
             return;
         }
         popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{40.0f, 40.0f}, albor::Size{120.0f, 24.0f}), albor::Size{200.0f, 120.0f}, popup_builder, popup_theme.palette().panel_background[0], [] {});
+    });
+    // closing the popup is what returns the semantic tree to the sample form (§5.1, §10.3)
+    const std::unique_ptr<albor::Command> popup_close = application.commands().declare("test.popup.close", "Close popup");
+    popup_close->set_action([&application, &popup](const albor::CommandInvocation&) {
+        if (popup.valid())
+            application.close_popup(popup);
     });
     // rewriting the popup clear is the regression the visual suite proves stays transparent (§5.2)
     const std::unique_ptr<albor::Command> popup_background = application.commands().declare("test.popup.background", "Popup background");

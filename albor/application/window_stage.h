@@ -7,6 +7,7 @@
 
 #include "albor/animation/animation_engine.h"
 #include "albor/application/main_window_config.h"
+#include "albor/core/dev_hook.h"
 #include "albor/core/paint.h"
 #include "albor/focus/focus_manager.h"
 #include "albor/runtime/binding_engine.h"
@@ -77,6 +78,9 @@ namespace albor
         // report whether the window brought a tree, which a hand drawn scene source does not (§6.1, §8.1)
         [[nodiscard]] bool has_tree() const;
 
+        // tell automation whether the surface is on screen, which the host follows (§5.1, §10.3)
+        void set_automation_visible(bool visible);
+
         // replace the colour the scene is cleared with, which a themed surface drives (§6.1, §8.4)
         void set_background(Color background);
 
@@ -131,6 +135,9 @@ namespace albor
 
         // focus the first control of a dialog once its tree is arranged (§8.3)
         void apply_initial_focus();
+
+        // build the binding the dev observers read, which carries the current handles and visibility (§10.3)
+        [[nodiscard]] dev::WindowBinding automation_binding(bool visible);
 
         // the renderer that owns the surface, which the resize needs (§6.3)
         RendererBackend* m_renderer = nullptr;

@@ -28,6 +28,7 @@
 
 #include "albor/accessibility/accessibility_adapter.h"
 #include "albor/accessibility/accessibility_platform.linux.h"
+#include "albor/accessibility/accessibility_session.h"
 #include "albor/runtime/binding_engine.h"
 #include "albor/semantics/semantic_node.h"
 #include "albor/semantics/semantic_provider.h"
@@ -305,6 +306,14 @@ namespace
 
         // read the description a node announces, which a reader speaks beside the name (§10.1, §10.2)
         std::optional<std::string> description(const std::string& destination, const std::string& path) const { return property_string(destination, path, ACCESSIBLE, "Description"); }
+
+        // read the accelerator a menu row announces, which the action interface spells (§10.2, §18.5)
+        std::optional<std::string> key_binding(const std::string& destination, const std::string& path) const {
+            DBusMessage* reply = call(destination, path, ACTION, "GetKeyBinding");
+            const std::optional<std::string> value = read_string(reply);
+            release(reply);
+            return value;
+        }
 
         // read one typed property, which the properties interface carries (§10.2)
         std::optional<std::string> property_string(const std::string& destination, const std::string& path, const std::string& interface, const std::string& name) const {
@@ -1568,6 +1577,92 @@ TEST_F(AtspiBridge, AMenuItemAnnouncesItsRoleAndName) {
     EXPECT_EQ(m_client.name(bus_name(), node_path(item)), "Save");
 }
 
+TEST_F(AtspiBridge, AMenuAnnouncesItsRoleAndRowAccelerator) {
+    // arrange a menu with one row, which is the hierarchy a reader enters (§10.1, §18.2)
+    ASSERT_TRUE(attach());
+    SemanticTree tree;
+    const std::size_t menu = tree.add(SemanticNode{SemanticRole::Menu});
+    tree.mutable_at(menu)->set_name("File");
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem}, menu);
+    tree.mutable_at(row)->set_name("Save");
+    tree.mutable_at(row)->set_value("Ctrl+S");
+    bool activated = false;
+    (void)tree.mutable_at(row)->add_action("activate", [&activated] { activated = true; });
+    // act
+    m_adapter->publish(tree);
+    // assert the menu announces the menu role, which is what a reader opens (§10.2)
+    EXPECT_EQ(m_client.role(bus_name(), node_path(menu)), 34U);
+    EXPECT_EQ(m_client.role_name(bus_name(), node_path(menu)), "menu");
+    // assert the row is reachable under it and its accelerator is the key binding (§10.2, §18.5)
+    EXPECT_EQ(m_client.role(bus_name(), node_path(row)), 35U);
+    EXPECT_EQ(m_client.name(bus_name(), node_path(row)), "Save");
+    const std::optional<std::string> binding = m_client.key_binding(bus_name(), node_path(row));
+    ASSERT_TRUE(binding.has_value());
+    EXPECT_EQ(*binding, "Ctrl+S");
+    // act the row is invoked through the action interface, which is the activation a reader performs (§10.2)
+    ASSERT_TRUE(m_client.do_action(bus_name(), node_path(row), 0).value_or(false));
+    // the action runs on the next publication, which is where the ui thread marshals it (§10.2)
+    m_adapter->publish(tree);
+    // assert the semantic action ran, which is the command a pointer would run (§10.1, §18.3)
+    EXPECT_TRUE(activated);
+}
+
+TEST_F(AtspiBridge, ADisabledMenuRowAnnouncesItsDisabledState) {
+    // arrange a disabled menu row, which a reader must announce as unavailable (§10.1, §18.2)
+    ASSERT_TRUE(attach());
+    SemanticTree tree;
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(row)->set_name("Save");
+    tree.mutable_at(row)->set_disabled(true);
+    // act
+    m_adapter->publish(tree);
+    // assert the row is reachable but does not carry the enabled state bit (§10.2)
+    EXPECT_EQ(m_client.role(bus_name(), node_path(row)), 35U);
+    const std::optional<std::vector<std::uint32_t>> state = m_client.state(bus_name(), node_path(row));
+    ASSERT_TRUE(state.has_value());
+    EXPECT_FALSE(AtspiClient::has_state(*state, 8U));
+}
+
+TEST_F(AtspiBridge, AMenuBarAnnouncesItsRole) {
+    // arrange a menu bar, which is the strip a shell puts across the top (§10.1)
+    ASSERT_TRUE(attach());
+    SemanticTree tree;
+    const std::size_t bar = tree.add(SemanticNode{SemanticRole::MenuBar});
+    tree.mutable_at(bar)->set_name("Main bar");
+    // act
+    m_adapter->publish(tree);
+    // assert the strip announces the menu bar role and its name (§10.2)
+    EXPECT_EQ(m_client.role(bus_name(), node_path(bar)), 33U);
+    EXPECT_EQ(m_client.role_name(bus_name(), node_path(bar)), "menu bar");
+    EXPECT_EQ(m_client.name(bus_name(), node_path(bar)), "Main bar");
+}
+
+TEST_F(AtspiBridge, ASessionPublishesAPopupMenuOnTheApplicationBridge) {
+    // arrange a session over the private bus and a main tree plus a popup menu (§10.2)
+    accessibility::AccessibilitySession session;
+    ASSERT_TRUE(session.available());
+    SemanticTree main;
+    main.add(SemanticNode{SemanticRole::Window});
+    SemanticTree popup;
+    const std::size_t menu = popup.add(SemanticNode{SemanticRole::Menu});
+    popup.mutable_at(menu)->set_name("File");
+    const std::size_t row = popup.add(SemanticNode{SemanticRole::MenuItem}, menu);
+    popup.mutable_at(row)->set_name("Save");
+    // act the main tree is published, then the popup tree replaces it while the menu is open (§10.2)
+    session.attach_main(NativeWindowHandle{}, main);
+    session.attach_popup(NativeWindowHandle{}, popup);
+    const std::string session_bus = accessibility::platform::atspi_bus_name_for(*session.adapter());
+    ASSERT_FALSE(session_bus.empty());
+    // assert the popup rows are reachable on the one application bridge, which is the Linux contract (§10.2)
+    EXPECT_EQ(m_client.role(session_bus, node_path(menu)), 34U);
+    EXPECT_EQ(m_client.role(session_bus, node_path(row)), 35U);
+    EXPECT_EQ(m_client.name(session_bus, node_path(row)), "Save");
+    // act the popup closes, which republishes the main tree on the same bridge (§10.2)
+    session.detach_popup(main);
+    // assert the application root carries the main window again, so the popup left no stale rows (§10.2)
+    EXPECT_EQ(m_client.role(session_bus, node_path(0)), 69U);
+}
+
 TEST_F(AtspiBridge, AnImageAnnouncesItsRoleNameAndDescription) {
     // arrange an image carrying a name and the description a tooltip supplied (§10.1)
     ASSERT_TRUE(attach());
@@ -1751,6 +1846,10 @@ TEST_F(AtspiBridge, TheWidgetCorpusAnnouncesEveryRoleEveryAdapterCarries) {
             return 32U;
         case SemanticRole::MenuItem:
             return 35U;
+        case SemanticRole::Menu:
+            return 34U;
+        case SemanticRole::MenuBar:
+            return 33U;
         case SemanticRole::List:
             return 31U;
         case SemanticRole::ComboBox:
@@ -1826,6 +1925,47 @@ TEST_F(AtspiBridge, AnUnchangedRepublishAnnouncesNoStructureChange) {
     if (repeated != nullptr)
         dbus_message_unref(repeated);
     EXPECT_EQ(repeated, nullptr);
+}
+
+TEST_F(AtspiBridge, AReplacedRootAnnouncesAStructureChange) {
+    // arrange a published main tree on a bridge a client listens to (§10.2)
+    ASSERT_TRUE(attach());
+    m_client.listen_for_events();
+    SemanticTree main;
+    main.add(SemanticNode{SemanticRole::Window});
+    m_adapter->publish(main);
+    // the first publish announces the root, which the client drains before the replacement (§10.2)
+    DBusMessage* announced = m_client.next_signal(2000);
+    ASSERT_NE(announced, nullptr);
+    dbus_message_unref(announced);
+    // act a popup menu replaces the main tree while the root index stays the same (§10.2)
+    SemanticTree popup;
+    popup.add(SemanticNode{SemanticRole::Menu});
+    m_adapter->publish(popup);
+    // assert the same root index still announces a children change, so a client re-reads the popup (§10.2)
+    DBusMessage* replaced = m_client.next_signal(2000);
+    ASSERT_NE(replaced, nullptr);
+    EXPECT_STREQ(dbus_message_get_member(replaced), "ChildrenChanged");
+    DBusMessageIter iterator;
+    ASSERT_TRUE(dbus_message_iter_init(replaced, &iterator));
+    const char* operation = nullptr;
+    dbus_message_iter_get_basic(&iterator, &operation);
+    EXPECT_STREQ(operation, "remove");
+    dbus_message_iter_next(&iterator);
+    dbus_int32_t at = -1;
+    dbus_message_iter_get_basic(&iterator, &at);
+    EXPECT_EQ(at, 0);
+    dbus_message_unref(replaced);
+    // assert the replacement is announced back at the same root index, which completes the swap (§10.2)
+    DBusMessage* added = m_client.next_signal(2000);
+    ASSERT_NE(added, nullptr);
+    ASSERT_TRUE(dbus_message_iter_init(added, &iterator));
+    dbus_message_iter_get_basic(&iterator, &operation);
+    EXPECT_STREQ(operation, "add");
+    dbus_message_iter_next(&iterator);
+    dbus_message_iter_get_basic(&iterator, &at);
+    EXPECT_EQ(at, 0);
+    dbus_message_unref(added);
 }
 
 TEST_F(AtspiBridge, ADroppedRootAnnouncesItsRemovalWithItsOldIndex) {

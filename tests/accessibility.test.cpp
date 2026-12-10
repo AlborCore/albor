@@ -1,8 +1,11 @@
 #include <cstddef>
+#include <memory>
+#include <utility>
 
 #include <gtest/gtest.h>
 
 #include "albor/accessibility/accessibility_adapter.h"
+#include "albor/accessibility/accessibility_session.h"
 #include "albor/semantics/semantic_node.h"
 #include "albor/semantics/semantic_provider.h"
 
@@ -61,6 +64,45 @@ namespace
 
         // how many times assistive technology pressed the control, which the tree copy cannot observe (§10.2)
         mutable std::size_t m_presses = 0;
+    };
+
+    // the bridge double the session checks drive, which records what the session asked it to publish (§10.2)
+    class RecordingAdapter final : public accessibility::AccessibilityAdapter
+    {
+    public:
+        // whether the double models a window scoped bridge, which is what macOS and Windows build (§10.2)
+        bool window_scoped = true;
+
+        // the window the bridge was last attached to, which a switch assertion reads (§10.2)
+        const void* attached = nullptr;
+
+        // how many nodes the last publication held (§10.2)
+        std::size_t published = 0;
+
+        // how many times a publication arrived, which proves a repeated detach did not republish (§10.2)
+        std::size_t publishes = 0;
+
+        void attach_window(NativeWindowHandle window) override {
+            // the attached window is recorded, because a session switch is what the test observes (§10.2)
+            attached = window.object();
+        }
+
+        void publish(const SemanticTree& tree) override {
+            // the publication size is recorded, because the session must republish the right tree (§10.2)
+            published = tree.size();
+            // the count proves a repeated detach did not publish the main tree again (§10.2)
+            publishes++;
+        }
+
+        void detach_window() override {
+            // a detached bridge names no window and holds no publication (§10.2)
+            attached = nullptr;
+            published = 0;
+        }
+
+        [[nodiscard]] std::size_t published_node_count() const override { return published; }
+
+        [[nodiscard]] bool application_scoped() const override { return !window_scoped; }
     };
 
 } // namespace
@@ -127,6 +169,107 @@ TEST_F(AccessibilityBridge, PublishingWithoutAWindowIsStillAccepted) {
     // act, assert a headless publication is held, because automation publishes with no screen reader (§10.2)
     adapter->publish(tree);
     EXPECT_EQ(adapter->published_node_count(), 3U);
+}
+
+TEST_F(AccessibilityBridge, ASessionSwitchesAWindowScopedPublicationToAPopupAndBack) {
+    // arrange a window scoped bridge double and a main tree plus a popup menu (§10.2)
+    auto adapter = std::make_unique<RecordingAdapter>();
+    RecordingAdapter* record = adapter.get();
+    accessibility::AccessibilitySession session(std::move(adapter));
+    ASSERT_TRUE(session.available());
+    int main_window = 1;
+    int popup_window = 2;
+    SemanticTree main;
+    main.add(SemanticNode{SemanticRole::Window});
+    SemanticTree popup;
+    const std::size_t menu = popup.add(SemanticNode{SemanticRole::Menu});
+    popup.add(SemanticNode{SemanticRole::MenuItem}, menu);
+    // act the main window is attached and published (§10.2)
+    session.attach_main(NativeWindowHandle::from_object(&main_window), main);
+    // assert the main window and tree are the first publication (§10.2)
+    EXPECT_EQ(record->attached, &main_window);
+    EXPECT_EQ(session.published_node_count(), main.size());
+    // act the popup becomes the active surface, which is what opening a menu does (§10.2, §18.2)
+    session.attach_popup(NativeWindowHandle::from_object(&popup_window), popup);
+    // assert a window scoped bridge moved to the popup and published its tree (§10.2)
+    EXPECT_EQ(record->attached, &popup_window);
+    EXPECT_EQ(session.published_node_count(), popup.size());
+    // act the popup closes, which returns the publication to the main window (§10.2)
+    session.detach_popup(main);
+    // assert the bridge moved back and republished the main tree (§10.2)
+    EXPECT_EQ(record->attached, &main_window);
+    EXPECT_EQ(session.published_node_count(), main.size());
+}
+
+TEST_F(AccessibilityBridge, ASessionKeepsAnApplicationScopedBridgeOnItsBus) {
+    // arrange an application scoped bridge double, which is what the Linux adapter builds (§10.2)
+    auto adapter = std::make_unique<RecordingAdapter>();
+    RecordingAdapter* record = adapter.get();
+    record->window_scoped = false;
+    accessibility::AccessibilitySession session(std::move(adapter));
+    int main_window = 1;
+    int popup_window = 2;
+    SemanticTree main;
+    main.add(SemanticNode{SemanticRole::Window});
+    SemanticTree popup;
+    popup.add(SemanticNode{SemanticRole::Menu});
+    // act the main tree is attached, then the popup tree is published (§10.2)
+    session.attach_main(NativeWindowHandle::from_object(&main_window), main);
+    session.attach_popup(NativeWindowHandle::from_object(&popup_window), popup);
+    // assert the one application bridge stayed attached and only its publication changed (§10.2)
+    EXPECT_EQ(record->attached, &main_window);
+    EXPECT_EQ(session.published_node_count(), popup.size());
+    // act the popup closes, which republishes the main tree on the same bridge (§10.2)
+    session.detach_popup(main);
+    // assert the application scoped bridge never moved windows and returned to the main tree (§10.2)
+    EXPECT_EQ(record->attached, &main_window);
+    EXPECT_EQ(session.published_node_count(), main.size());
+}
+
+TEST_F(AccessibilityBridge, ASessionDetachesWhenAPopupHasNoMainWindow) {
+    // arrange a session whose popup is attached before any main window is named (§10.2)
+    auto adapter = std::make_unique<RecordingAdapter>();
+    RecordingAdapter* record = adapter.get();
+    accessibility::AccessibilitySession session(std::move(adapter));
+    SemanticTree main;
+    main.add(SemanticNode{SemanticRole::Window});
+    SemanticTree popup;
+    popup.add(SemanticNode{SemanticRole::Menu});
+    // act
+    session.attach_popup(NativeWindowHandle::from_object(record), popup);
+    // assert the popup is published while no main window exists (§10.2)
+    EXPECT_EQ(session.published_node_count(), popup.size());
+    // act the popup closes with no main window to return to (§10.2)
+    session.detach_popup(main);
+    // assert the session detaches instead of publishing a tree it never attached (§10.2)
+    EXPECT_EQ(session.published_node_count(), 0U);
+    EXPECT_EQ(record->attached, nullptr);
+}
+
+TEST_F(AccessibilityBridge, ASessionIgnoresARepeatedPopupDetach) {
+    // arrange a session with a main window and a published popup (§10.2)
+    auto adapter = std::make_unique<RecordingAdapter>();
+    RecordingAdapter* record = adapter.get();
+    accessibility::AccessibilitySession session(std::move(adapter));
+    int main_window = 1;
+    SemanticTree main;
+    main.add(SemanticNode{SemanticRole::Window});
+    SemanticTree popup;
+    popup.add(SemanticNode{SemanticRole::Menu});
+    session.attach_main(NativeWindowHandle::from_object(&main_window), main);
+    session.attach_popup(NativeWindowHandle::from_object(record), popup);
+    // act the popup is detached twice, which a close callback may do (§5.2)
+    session.detach_popup(main);
+    const std::size_t publishes = record->publishes;
+    session.detach_popup(main);
+    // assert the second detach leaves the main publication untouched and publishes nothing again (§10.2)
+    EXPECT_EQ(record->attached, &main_window);
+    EXPECT_EQ(record->publishes, publishes);
+    EXPECT_EQ(session.published_node_count(), main.size());
+    // act the session detaches after the popup was already closed (§10.2)
+    session.detach();
+    // assert no publication survives the detach (§10.2)
+    EXPECT_EQ(session.published_node_count(), 0U);
 }
 
 TEST_F(AccessibilityBridge, ADetachedBridgePublishesNothing) {

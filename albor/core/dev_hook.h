@@ -30,6 +30,12 @@ namespace albor::dev
 
         // whether the surface is a popup, which the automation host captures separately (§5.2, §10.3)
         bool popup = false;
+
+        // whether the window carries a semantic tree automation may read, which a popup does too (§10.3)
+        bool semantic_tree = false;
+
+        // whether the window is on screen, which a popup's semantic tree follows (§5.1, §10.3)
+        bool visible = false;
     };
 
     // what an extension does with the tree a window drives, which is opaque because the core names no ui type (§12.1)

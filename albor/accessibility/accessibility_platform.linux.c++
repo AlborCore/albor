@@ -138,6 +138,12 @@ namespace albor::accessibility::platform
         // the role of a row of a list (§10.2)
         constexpr std::uint32_t ROLE_LIST_ITEM = 32;
 
+        // the role of a menu bar (§10.2)
+        constexpr std::uint32_t ROLE_MENU_BAR = 33;
+
+        // the role of a menu (§10.2)
+        constexpr std::uint32_t ROLE_MENU = 34;
+
         // the role of one row of a menu (§10.2)
         constexpr std::uint32_t ROLE_MENU_ITEM = 35;
 
@@ -291,6 +297,10 @@ namespace albor::accessibility::platform
                 return ROLE_LIST_ITEM;
             case SemanticRole::MenuItem:
                 return ROLE_MENU_ITEM;
+            case SemanticRole::Menu:
+                return ROLE_MENU;
+            case SemanticRole::MenuBar:
+                return ROLE_MENU_BAR;
             case SemanticRole::List:
                 return ROLE_LIST;
             case SemanticRole::ComboBox:
@@ -304,6 +314,26 @@ namespace albor::accessibility::platform
             }
             // a role outside the enumeration announces nothing, which the quiet default states (§10.2)
             return ROLE_UNKNOWN;
+        }
+
+        // report whether two publications describe the same structure, which a root-only comparison misses (§10.2)
+        bool same_structure(const SemanticTree& lhs, const SemanticTree& rhs) {
+            // a different node count is a different structure, because one node arrived or left (§10.2)
+            if (lhs.size() != rhs.size())
+                return false;
+            // every node is compared by the fields a structure walk reads, while state changes stay quiet (§10.2)
+            for (std::size_t index = 0; index < lhs.size(); index++) {
+                const SemanticNode* left = lhs.at(index);
+                const SemanticNode* right = rhs.at(index);
+                // a missing node on either side is a structure change, which the publish cannot hide (§10.2)
+                if (left == nullptr || right == nullptr)
+                    return false;
+                // the role, name and parent decide the announced shape, which is what a children change means (§10.2)
+                if (left->role() != right->role() || left->name() != right->name() || lhs.parent_of(index) != rhs.parent_of(index))
+                    return false;
+            }
+            // every structural field agrees, so the publication is unchanged (§10.2)
+            return true;
         }
 
         // the at-spi role name a semantic role announces, which a client reads when it wants words (§10.2)
@@ -344,6 +374,10 @@ namespace albor::accessibility::platform
                 return "list item";
             case SemanticRole::MenuItem:
                 return "menu item";
+            case SemanticRole::Menu:
+                return "menu";
+            case SemanticRole::MenuBar:
+                return "menu bar";
             case SemanticRole::List:
                 return "list";
             case SemanticRole::ComboBox:
@@ -1192,6 +1226,9 @@ namespace albor::accessibility::platform
             // publish a rebuilt tree, which the cache is replaced with and the registry is told about (§10.2)
             void publish(const SemanticTree& tree) override;
 
+            // override: at-spi publishes one application tree, because the bus names the application (§10.2)
+            [[nodiscard]] bool application_scoped() const override { return true; }
+
             // detach from the window, which unregisters the application and releases the bus (§5.2, §10.2)
             void detach_window() override;
 
@@ -1269,7 +1306,7 @@ namespace albor::accessibility::platform
             void serve(DBusConnection* connection);
 
             // announce that the children of the root changed, which tells a client to re-read the tree (§10.2)
-            void announce_children(DBusConnection* connection, const std::string& bus_name, const std::vector<std::size_t>& previous, const std::vector<std::size_t>& current);
+            void announce_children(DBusConnection* connection, const std::string& bus_name, const std::vector<std::size_t>& previous, const std::vector<std::size_t>& current, bool structure_changed);
 
             // send one children changed signal, which carries the operation and the child (§10.2)
             void send_children_signal(DBusConnection* connection, const std::string& bus_name, const char* operation, std::int32_t index, std::size_t child);
@@ -1397,13 +1434,15 @@ namespace albor::accessibility::platform
         // the requests a client made run on this publication here, which is where the ui thread marshals them (§10.2)
         run_invocations(publication);
         std::vector<std::size_t> previous;
+        std::shared_ptr<const Publication> previous_publication;
         DBusConnection* connection = nullptr;
         std::string bus_name;
         {
             const std::lock_guard<std::mutex> guard(m_mutex);
             // the previous roots are copied, because a client is told what went away before what arrived (§10.2)
-            if (m_publication != nullptr)
-                previous = m_publication->roots;
+            previous_publication = m_publication;
+            if (previous_publication != nullptr)
+                previous = previous_publication->roots;
             m_publication = publication;
             m_count.store(publication->tree.size());
             connection = m_accessibility;
@@ -1412,7 +1451,9 @@ namespace albor::accessibility::platform
         // a detached or disconnected bridge announces nothing, which a rebuild before an attach expects (§10.2)
         if (connection == nullptr || !dbus_connection_get_is_connected(connection))
             return;
-        announce_children(connection, bus_name, previous, publication->roots);
+        // a replacement that keeps the same root indices still changes the structure when its nodes change (§10.2)
+        const bool structure_changed = previous_publication == nullptr || !same_structure(previous_publication->tree, publication->tree);
+        announce_children(connection, bus_name, previous, publication->roots, structure_changed);
     }
 
     Invocation LinuxAccessibilityAdapter::action_request(std::size_t index, SemanticActionId action) const {
@@ -1858,9 +1899,12 @@ namespace albor::accessibility::platform
         // the description query answers an empty word, because an action carries no description (§10.2)
         if (member == "GetDescription")
             return reply_with_string(message, {});
-        // the key binding query answers an empty word, because the semantic tree carries no binding (§10.2)
-        if (member == "GetKeyBinding")
+        // the key binding query answers a menu row's accelerator, which the node carries as its value (§10.2, §18.5)
+        if (member == "GetKeyBinding") {
+            if (node->role() == SemanticRole::MenuItem)
+                return reply_with_string(message, node->value());
             return reply_with_string(message, {});
+        }
         // the invocation queues the action the index names, which is one based in the node (§10.1, §10.2)
         if (member == "DoAction") {
             dbus_int32_t index = 0;
@@ -2180,10 +2224,19 @@ namespace albor::accessibility::platform
         return DBUS_HANDLER_RESULT_HANDLED;
     }
 
-    void LinuxAccessibilityAdapter::announce_children(DBusConnection* connection, const std::string& bus_name, const std::vector<std::size_t>& previous, const std::vector<std::size_t>& current) {
-        // a publication that kept the same roots announces nothing, because the tree did not change (§10.2)
-        if (previous == current)
+    void LinuxAccessibilityAdapter::announce_children(DBusConnection* connection, const std::string& bus_name, const std::vector<std::size_t>& previous, const std::vector<std::size_t>& current, bool structure_changed) {
+        // a publication that kept the same roots and structure announces nothing, because the tree did not change (§10.2)
+        if (previous == current && !structure_changed)
             return;
+        // a same-root replacement still changes the announced node, so the root is removed and added again (§10.2)
+        if (previous == current) {
+            // every root is re-announced at its own index, which makes a client re-read the replaced tree (§10.2)
+            for (std::size_t index = 0; index < current.size(); index++) {
+                send_children_signal(connection, bus_name, "remove", static_cast<std::int32_t>(index), current[index]);
+                send_children_signal(connection, bus_name, "add", static_cast<std::int32_t>(index), current[index]);
+            }
+            return;
+        }
         // only a child that went away is removed, because the others did not move (§10.2)
         for (std::size_t index = 0; index < previous.size(); index++) {
             const std::size_t child = previous[index];

@@ -364,6 +364,12 @@ namespace
         // whether the offered window carried a tree a reload could patch (§6.1, §12.1)
         bool bound_has_tree = false;
 
+        // whether the offered window carried a semantic tree, which automation reads (§10.3)
+        bool bound_semantic_tree = false;
+
+        // whether the offered window was on screen when it was bound (§5.1, §10.3)
+        bool bound_visible = false;
+
         // how many releases arrived, because that is what proves the binding was withdrawn (§5.2)
         int releases = 0;
 
@@ -383,6 +389,8 @@ namespace
         g_recorder->bound_surface = binding.surface;
         g_recorder->bound_executor = binding.executor;
         g_recorder->bound_has_tree = binding.has_tree;
+        g_recorder->bound_semantic_tree = binding.semantic_tree;
+        g_recorder->bound_visible = binding.visible;
     }
 
     // the entry point the runtime calls when a stage dies, which records the withdrawal (§5.2)
@@ -668,6 +676,40 @@ TEST(MainWindow, AMainWindowOffersItsTreeToTheLinkedExtension) {
     // assert the release arrived and named that tree, because the binding belonged to this window alone (§5.2)
     EXPECT_EQ(recorder.releases, 1);
     EXPECT_EQ(recorder.released_root, recorder.bound_root);
+}
+
+TEST(MainWindow, AStageRebindsItsAutomationVisibilityWhenShownOrHidden) {
+    // arrange a recorder and an owner window, which is the visible tree automation reads first (§10.3)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    BinderRecorder recorder;
+    InstalledRecorder installed(recorder);
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(owner.valid());
+    // assert the main window offered a visible semantic tree (§10.3)
+    EXPECT_TRUE(recorder.bound_semantic_tree);
+    EXPECT_TRUE(recorder.bound_visible);
+    // act a popup opens, which becomes the newest visible semantic tree (§5.1, §10.3)
+    const albor::WindowHandle popup = application.open_popup(*application.root(owner), albor::Rect::from_origin_size(albor::Point{10.0f, 10.0f}, albor::Size{120.0f, 30.0f}), albor::Size{160.0f, 80.0f}, empty_form(), albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    ASSERT_NE(application.stage(popup), nullptr);
+    // assert the popup's binding carries its semantic tree and the visible flag (§10.3)
+    EXPECT_EQ(recorder.bound_root, &application.stage(popup)->root());
+    EXPECT_TRUE(recorder.bound_semantic_tree);
+    EXPECT_TRUE(recorder.bound_visible);
+    // act the popup is dismissed, which rebinds it invisible while its tree is retained (§5.1, §10.3)
+    application.close_popup(popup);
+    // assert the hidden popup no longer claims the active semantic tree (§10.3)
+    EXPECT_EQ(recorder.bound_root, &application.stage(popup)->root());
+    EXPECT_TRUE(recorder.bound_semantic_tree);
+    EXPECT_FALSE(recorder.bound_visible);
+    // act the retained surface is shown again, which rebinds it visible (§5.1, §10.3)
+    application.show_popup(popup);
+    // assert the shown popup is the active semantic tree again (§10.3)
+    EXPECT_TRUE(recorder.bound_visible);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
 }
 
 TEST(MainWindow, AStageHandsOutTheEnginesItsTreeWasBuiltOver) {
@@ -1981,6 +2023,10 @@ TEST(MainWindow, AStageThatNeverWiredPresentsNoAlpha) {
     // assert a stage with no surface presents nothing, so it carries no alpha and draws no frame (§6.2)
     EXPECT_FALSE(stage.wired());
     EXPECT_FALSE(stage.translucent());
+    // act an automation visibility update reaches an unwired stage, which has no surface to publish (§10.3)
+    stage.set_automation_visible(true);
+    // assert the stage stays unwired, because a refused surface never became a publication target (§6.2)
+    EXPECT_FALSE(stage.wired());
 }
 
 TEST(MainWindow, ASurfaceThatRefusesTheRepairEndsTheTick) {
