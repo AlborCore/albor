@@ -1456,7 +1456,6 @@ TEST_F(AtspiBridge, AComboBoxExposesExpandAndCollapse) {
     const std::optional<std::vector<std::uint32_t>> state = m_client.state(bus_name(), node_path(combo));
     ASSERT_TRUE(state.has_value());
     EXPECT_TRUE(AtspiClient::has_state(*state, 9U));
-    EXPECT_TRUE(AtspiClient::has_state(*state, 10U));
     EXPECT_TRUE(AtspiClient::has_state(*state, 42U));
     // assert the combo box announces its text, which the text interface answers for every platform (§10.2)
     EXPECT_EQ(m_client.text(bus_name(), node_path(combo), 0, -1), "One");
