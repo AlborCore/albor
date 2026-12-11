@@ -10103,6 +10103,66 @@ TEST(MenuChecks, ASeparatorIsAbsentFromTheSemanticTree) {
     EXPECT_EQ(tree.count_role(SemanticRole::None), 0U);
 }
 
+TEST(MenuChecks, AMenuAnnouncesTheMenuRole) {
+    // arrange a menu with one row, which is the container a reader enters (§10.1, §18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.add_item("Copy");
+    // act
+    const SemanticNode node = menu.semantic_node();
+    // assert the menu announces the menu role rather than a generic group (§10.1)
+    EXPECT_EQ(node.role(), SemanticRole::Menu);
+}
+
+TEST(MenuChecks, AMenuBarAnnouncesTheMenuBarRole) {
+    // arrange a strip that hosts menu rows, which is the shell's top bar (§8, §10.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    MenuBar bar(&engine);
+    bar.add_child(std::make_unique<MenuItem>(&engine, &text_engine, "Save"));
+    // act
+    const SemanticNode node = bar.semantic_node();
+    // assert the strip announces the menu bar role rather than a generic group (§10.1)
+    EXPECT_EQ(node.role(), SemanticRole::MenuBar);
+}
+
+TEST(MenuChecks, AMenuRowAnnouncesItsStatesAndAction) {
+    // arrange a disabled command row carrying an accelerator, which is the state a reader announces (§10.1, §18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    CommandRegistry registry;
+    std::unique_ptr<Command> command = registry.declare("edit.copy", "Copy");
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item(*command);
+    row.set_shortcut_text("Cmd+C");
+    command->set_enabled(false);
+    // act
+    const SemanticNode node = row.semantic_node();
+    // assert the role, name, disabled state, collapsed check and accelerator reach the reader (§10.1, §18.5)
+    EXPECT_EQ(node.role(), SemanticRole::MenuItem);
+    EXPECT_EQ(node.name(), "Copy");
+    EXPECT_TRUE(node.disabled());
+    EXPECT_EQ(node.check(), CheckState::NotCheckable);
+    EXPECT_FALSE(node.expanded());
+    EXPECT_EQ(node.value(), "Cmd+C");
+    EXPECT_TRUE(node.has_action("activate"));
+    // assert the disabled row refuses the action the reader can see (§10.1, §18.2)
+    EXPECT_FALSE(node.invoke("activate"));
+}
+
+TEST(MenuChecks, AMenuRowWithoutALabelUsesItsId) {
+    // arrange a local row whose label is empty, which a reader still has to announce (§10.1, AD-11)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item(std::string{}, "copy_row");
+    // act
+    const SemanticNode node = row.semantic_node();
+    // assert the author id stands in for the missing caption (§10.1, AD-11)
+    EXPECT_EQ(node.name(), "copy_row");
+}
+
 TEST(MenuChecks, AMenuTakesItsInsetGapAndCeilingFromTheTheme) {
     // arrange a themed menu whose menu metrics differ from the widget fallbacks (§8.2)
     BindingEngine engine;

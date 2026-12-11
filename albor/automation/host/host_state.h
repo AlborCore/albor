@@ -35,7 +35,7 @@ namespace albor::automation
         // hand out the newest popup binding, or null when no popup is bound (§5.2, §10.3)
         [[nodiscard]] const HostBinding* newest_popup() const;
 
-        // hand out the newest binding that carries a reloadable tree, or null when none does (§6.1, §10.3)
+        // hand out the newest visible binding that carries a semantic tree, or null when none does (§6.1, §10.3)
         [[nodiscard]] const HostBinding* active_tree() const;
 
     private:

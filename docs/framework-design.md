@@ -438,12 +438,17 @@ ceiling; a virtualising content keeps an unbounded ceiling. Standard containers 
 Every widget publishes a `SemanticNode` with role, name, states, actions and an explicit id.
 Custom views publish virtualised semantics through `SemanticProvider`. A value action and range
 action write through the control's own edit path so undo and `on_change` observe one real edit.
+A menu announces `Menu`, a menu bar announces `MenuBar`, and a row announces `MenuItem` with its
+label, accelerator as the value, disabled/check/collapsed states and `activate` action.
 
 ### 10.2 Accessibility
 
 All three platforms ship a bridge from the same semantic tree with mirrored tests:
 NSAccessibility on macOS, UI Automation on Windows, and AT-SPI over D-Bus on Linux. A new
 semantic role or state must reach every bridge and its conformance suite in the same change.
+An application that enables accessibility drives an `AccessibilitySession` for a popup that carries
+a menu: a window-scoped bridge moves to the popup surface, while an application-scoped bridge
+republishes its tree, and both return to the main publication when the popup closes.
 
 ### 10.3 Automation and MCP
 
@@ -460,6 +465,8 @@ semantic role or state must reach every bridge and its conformance suite in the 
 - The host discovers through a per-process `host.json`, token and socket or named pipe, with
   local-only transport and a per-session token. Session state ends when the last bound tree goes
   away.
+- A shown popup that carries a semantic tree becomes the active tree; hiding it falls back to the
+  newest remaining visible tree, which is the owner when it is the only main window.
 - MCP is a thin adapter: every tool call becomes one automation command, and no tool reaches a
   control, command object or runtime state directly (BDG-04).
 

@@ -88,6 +88,10 @@ namespace albor::accessibility::platform
                 return UIA_ListControlTypeId;
             case SemanticRole::MenuItem:
                 return UIA_MenuItemControlTypeId;
+            case SemanticRole::Menu:
+                return UIA_MenuControlTypeId;
+            case SemanticRole::MenuBar:
+                return UIA_MenuBarControlTypeId;
             case SemanticRole::ComboBox:
                 return UIA_ComboBoxControlTypeId;
             case SemanticRole::Group:
@@ -830,6 +834,11 @@ namespace albor::accessibility::platform
                     return S_OK;
                 case UIA_FrameworkIdPropertyId:
                     set_variant_bstr(result, SysAllocString(L"Albor"));
+                    return S_OK;
+                case UIA_AcceleratorKeyPropertyId:
+                    // a menu row announces its accelerator, the value a reader speaks beside the name (§10.1, §18.5)
+                    if (published->role() == SemanticRole::MenuItem)
+                        set_variant_bstr(result, bstr_from_utf8(published->value()));
                     return S_OK;
                 case UIA_ValueValuePropertyId:
                     // a text field and a stepper carry a value, which the role branch enforces (§10.1)

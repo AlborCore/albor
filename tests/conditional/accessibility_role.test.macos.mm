@@ -10,6 +10,7 @@
 #include "accessibility_corpus.h"
 
 #include "albor/accessibility/accessibility_adapter.h"
+#include "albor/accessibility/accessibility_session.h"
 #include "albor/core/native_window_handle.h"
 #include "albor/runtime/binding_engine.h"
 #include "albor/semantics/semantic_provider.h"
@@ -156,6 +157,10 @@ namespace
             return NSAccessibilityListRole;
         case SemanticRole::MenuItem:
             return NSAccessibilityMenuItemRole;
+        case SemanticRole::Menu:
+            return NSAccessibilityMenuRole;
+        case SemanticRole::MenuBar:
+            return NSAccessibilityMenuBarRole;
         case SemanticRole::ComboBox:
             return NSAccessibilityComboBoxRole;
         case SemanticRole::Canvas:
@@ -572,6 +577,102 @@ TEST(AccessibilityRole, AMenuItemAnnouncesItsRoleAndName) {
     NSView* element = (NSView*)children.firstObject;
     EXPECT_EQ(element.accessibilityRole, NSAccessibilityMenuItemRole);
     EXPECT_STREQ(element.accessibilityLabel.UTF8String, "Save");
+}
+
+TEST(AccessibilityRole, AMenuAnnouncesItsRoleAndRows) {
+    // arrange a menu with one row, which is the hierarchy a reader enters (§10.1, §18.2)
+    WindowFixture fixture;
+    SemanticTree tree;
+    const std::size_t menu = tree.add(SemanticNode{SemanticRole::Menu});
+    tree.mutable_at(menu)->set_explicit_id("file_menu");
+    tree.mutable_at(menu)->set_name("File");
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem}, menu);
+    tree.mutable_at(row)->set_explicit_id("menu_save");
+    tree.mutable_at(row)->set_name("Save");
+    tree.mutable_at(row)->set_value("Cmd+S");
+    bool activated = false;
+    (void)tree.mutable_at(row)->add_action("activate", [&activated] { activated = true; });
+    // act
+    fixture.adapter->publish(tree);
+    // assert the menu announces the menu role, which is what a reader opens (§10.2)
+    NSArray* roots = announced_children(fixture.window);
+    ASSERT_EQ(roots.count, 1U);
+    NSView* element = (NSView*)roots.firstObject;
+    EXPECT_EQ(element.accessibilityRole, NSAccessibilityMenuRole);
+    // assert the row is reachable under the menu with its label and accelerator (§10.1, §18.5)
+    NSArray* rows = element.accessibilityChildren;
+    ASSERT_EQ(rows.count, 1U);
+    NSView* row_element = (NSView*)rows.firstObject;
+    EXPECT_EQ(row_element.accessibilityRole, NSAccessibilityMenuItemRole);
+    EXPECT_STREQ(row_element.accessibilityLabel.UTF8String, "Save");
+    EXPECT_STREQ(((NSString*)row_element.accessibilityValue).UTF8String, "Cmd+S");
+    // act the row is pressed through the bridge, which is the activation a reader performs (§10.2)
+    EXPECT_TRUE([(id)row_element accessibilityPerformPress]);
+    // assert the semantic action ran, which is the command a pointer would run (§10.1, §18.3)
+    EXPECT_TRUE(activated);
+}
+
+TEST(AccessibilityRole, ADisabledMenuRowAnnouncesItsDisabledState) {
+    // arrange a disabled menu row, which a reader must announce as unavailable (§10.1, §18.2)
+    WindowFixture fixture;
+    SemanticTree tree;
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(row)->set_name("Save");
+    tree.mutable_at(row)->set_disabled(true);
+    // act
+    fixture.adapter->publish(tree);
+    // assert the row is reachable but reports the disabled state (§10.2)
+    NSArray* roots = announced_children(fixture.window);
+    ASSERT_EQ(roots.count, 1U);
+    NSView* element = (NSView*)roots.firstObject;
+    EXPECT_EQ(element.accessibilityRole, NSAccessibilityMenuItemRole);
+    EXPECT_FALSE([(id)element isAccessibilityEnabled]);
+}
+
+TEST(AccessibilityRole, AMenuBarAnnouncesItsRole) {
+    // arrange a menu bar, which is the strip a shell puts across the top (§10.1)
+    WindowFixture fixture;
+    SemanticTree tree;
+    tree.add(SemanticNode{SemanticRole::MenuBar});
+    tree.mutable_at(0)->set_explicit_id("main_bar");
+    // act
+    fixture.adapter->publish(tree);
+    // assert the strip announces the menu bar role rather than a generic group (§10.2)
+    NSArray* roots = announced_children(fixture.window);
+    ASSERT_EQ(roots.count, 1U);
+    EXPECT_EQ(((NSView*)roots.firstObject).accessibilityRole, NSAccessibilityMenuBarRole);
+}
+
+TEST(AccessibilityRole, APopupWindowPublishesTheMenuTreeThroughTheSession) {
+    // arrange a main window and a non activating popup, which is the pair a menu floats over (§5.1, §10.2)
+    NSWindow* main_window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 240) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    NSPanel* popup_window = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 160, 80) styleMask:(NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel) backing:NSBackingStoreBuffered defer:NO];
+    accessibility::AccessibilitySession session;
+    ASSERT_TRUE(session.available());
+    SemanticTree main_tree;
+    main_tree.add(SemanticNode{SemanticRole::Window});
+    SemanticTree popup_tree;
+    const std::size_t menu = popup_tree.add(SemanticNode{SemanticRole::Menu});
+    popup_tree.mutable_at(menu)->set_name("File");
+    const std::size_t row = popup_tree.add(SemanticNode{SemanticRole::MenuItem}, menu);
+    popup_tree.mutable_at(row)->set_name("Save");
+    // act the main window is published, then the popup becomes the active surface (§10.2)
+    session.attach_main(NativeWindowHandle::from_object((__bridge const void*)main_window), main_tree);
+    session.attach_popup(NativeWindowHandle::from_object((__bridge const void*)popup_window), popup_tree);
+    // assert the popup announces the menu and its row, which is what a reader reaches while it is open (§10.2)
+    NSArray* popup_roots = popup_window.contentView.accessibilityChildren;
+    ASSERT_EQ(popup_roots.count, 1U);
+    NSView* popup_menu = (NSView*)popup_roots.firstObject;
+    EXPECT_EQ(popup_menu.accessibilityRole, NSAccessibilityMenuRole);
+    NSArray* rows = popup_menu.accessibilityChildren;
+    ASSERT_EQ(rows.count, 1U);
+    EXPECT_STREQ(((NSView*)rows.firstObject).accessibilityLabel.UTF8String, "Save");
+    // act the popup closes, which returns the publication to the main window (§10.2)
+    session.detach_popup(main_tree);
+    // assert the main window carries the main tree again, so the popup left no stale publication (§10.2)
+    NSArray* main_roots = main_window.contentView.accessibilityChildren;
+    ASSERT_EQ(main_roots.count, 1U);
+    EXPECT_EQ(((NSView*)main_roots.firstObject).accessibilityRole, NSAccessibilityWindowRole);
 }
 
 TEST(AccessibilityRole, AnImageAnnouncesItsRoleNameAndDisabledState) {

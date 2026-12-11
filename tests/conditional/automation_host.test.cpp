@@ -140,7 +140,7 @@ TEST(HostBindingsChecks, APopupIsCapturedSeparatelyFromTheMainWindow) {
     int main_surface = 2;
     int popup_root = 3;
     int popup_surface = 4;
-    bindings.bind(albor::dev::WindowBinding{.root = &main_root, .surface = &main_surface, .has_tree = true});
+    bindings.bind(albor::dev::WindowBinding{.root = &main_root, .surface = &main_surface, .has_tree = true, .semantic_tree = true, .visible = true});
     bindings.bind(albor::dev::WindowBinding{.root = &popup_root, .surface = &popup_surface, .popup = true});
     // act assert the main capture still reads the ordinary window, while the popup capture reads the transient (§10.3)
     ASSERT_NE(bindings.active_main(), nullptr);
@@ -155,6 +155,46 @@ TEST(HostBindingsChecks, APopupIsCapturedSeparatelyFromTheMainWindow) {
     EXPECT_EQ(bindings.newest_popup(), nullptr);
     ASSERT_NE(bindings.active_main(), nullptr);
     EXPECT_EQ(bindings.active_main()->root, &main_root);
+}
+
+TEST(HostBindingsChecks, AVisiblePopupBecomesTheActiveSemanticTree) {
+    // arrange a main tree and a popup that carries its own semantic tree (§10.3)
+    albor::automation::HostBindings bindings;
+    int main_root = 1;
+    int popup_root = 2;
+    bindings.bind(albor::dev::WindowBinding{.root = &main_root, .semantic_tree = true, .visible = true});
+    bindings.bind(albor::dev::WindowBinding{.root = &popup_root, .popup = true, .semantic_tree = true, .visible = true});
+    // act assert the shown popup is the tree a client drives while the menu is open (§10.3)
+    ASSERT_NE(bindings.active_tree(), nullptr);
+    EXPECT_EQ(bindings.active_tree()->root, &popup_root);
+    // act the popup hides, which the stage rebinds without destroying the retained tree (§5.1, §10.3)
+    bindings.bind(albor::dev::WindowBinding{.root = &popup_root, .popup = true, .semantic_tree = true, .visible = false});
+    // assert the main tree is active again, because a hidden popup is not on screen (§10.3)
+    ASSERT_NE(bindings.active_tree(), nullptr);
+    EXPECT_EQ(bindings.active_tree()->root, &main_root);
+    // act a popup without a semantic tree is bound, which a hand drawn transient may be (§10.3)
+    bindings.bind(albor::dev::WindowBinding{.root = &popup_root, .popup = true, .visible = true});
+    // assert it never displaces the main semantic tree (§10.3)
+    ASSERT_NE(bindings.active_tree(), nullptr);
+    EXPECT_EQ(bindings.active_tree()->root, &main_root);
+}
+
+TEST(HostBindingsChecks, AHiddenMainWindowFallsBackToTheNewestVisibleTree) {
+    // arrange two visible main trees, where the older one is the first bound (§10.3)
+    albor::automation::HostBindings bindings;
+    int first_root = 1;
+    int second_root = 2;
+    bindings.bind(albor::dev::WindowBinding{.root = &first_root, .semantic_tree = true, .visible = true});
+    bindings.bind(albor::dev::WindowBinding{.root = &second_root, .semantic_tree = true, .visible = true});
+    // act the older window hides, which the stage reports by rebinding it invisible (§5.1, §10.3)
+    bindings.bind(albor::dev::WindowBinding{.root = &first_root, .semantic_tree = true, .visible = false});
+    // assert the hidden window does not become active merely because it was rebound last (§10.3)
+    ASSERT_NE(bindings.active_tree(), nullptr);
+    EXPECT_EQ(bindings.active_tree()->root, &second_root);
+    // act the remaining window hides too, which leaves no visible tree (§5.1)
+    bindings.bind(albor::dev::WindowBinding{.root = &second_root, .semantic_tree = true, .visible = false});
+    // assert no hidden tree answers a semantic command (§10.3)
+    EXPECT_EQ(bindings.active_tree(), nullptr);
 }
 
 TEST(HostBindingsChecks, AHandDrawnBindingOffersNoCaptureHandles) {
@@ -191,7 +231,7 @@ TEST(HostBindingsChecks, AHandDrawnWindowDoesNotShadowTheTree) {
     int tree_root = 1;
     int hand_drawn_root = 2;
     int hand_drawn_surface = 3;
-    bindings.bind(albor::dev::WindowBinding{.root = &tree_root, .has_tree = true});
+    bindings.bind(albor::dev::WindowBinding{.root = &tree_root, .has_tree = true, .semantic_tree = true, .visible = true});
     bindings.bind(albor::dev::WindowBinding{.root = &hand_drawn_root, .surface = &hand_drawn_surface});
     // act and assert the capture still reads the newest window, because it carries a surface (§6.3)
     ASSERT_NE(bindings.active(), nullptr);

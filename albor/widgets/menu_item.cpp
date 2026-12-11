@@ -171,6 +171,8 @@ namespace albor
         node.set_value(m_shortcut);
         // a menu item is not checkable, so the check stays not checkable (§10.1)
         node.set_check(CheckState::NotCheckable);
+        // a flat row carries no submenu, so its expanded state is collapsed (§10.1, §18.2)
+        node.set_expanded(false);
         // the activate action runs the same command a press runs, while the node refuses it when disabled (§10.1, §18.3)
         (void)node.add_action("activate", [this] { mutable_owner(this)->activate(InvocationSource::Accessibility); });
         return node;

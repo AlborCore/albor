@@ -65,6 +65,12 @@ namespace albor
         // one row of a menu, which invokes the command it presents (§10.1, §18.2)
         MenuItem,
 
+        // a menu, which groups the rows it presents (§10.1, §18.2)
+        Menu,
+
+        // a menu bar, which hosts the menus a shell puts across the top (§10.1)
+        MenuBar,
+
         // a container of list items that share one selection, which assistive technology groups (§10.1)
         List,
 
@@ -112,7 +118,7 @@ namespace albor
         // the check state of the node, which a non checkable node reports as not checkable
         CheckState check = CheckState::NotCheckable;
 
-        // the text the node carries, which an editable node reports and every other role leaves empty (§10.1)
+        // the text the node carries, which an editable node or a menu row reports (§10.1)
         std::string value;
 
         // the byte the node's text selection begins at, which is equal to the end when nothing is selected (§10.1)
@@ -248,10 +254,10 @@ namespace albor
         // report whether the node is currently checked (§10.1)
         [[nodiscard]] bool checked() const;
 
-        // hand out the text the node carries, which an editable node fills and every other role leaves empty (§10.1)
+        // hand out the text the node carries, which an editable node or a menu row fills (§10.1)
         [[nodiscard]] const std::string& value() const;
 
-        // replace the text the node carries, which is what an editable control publishes (§10.1)
+        // replace the text the node carries, which is what an editable control or a menu row publishes (§10.1)
         void set_value(std::string value);
 
         // hand out the byte the text selection begins at, which a client reads beside the value (§10.1)

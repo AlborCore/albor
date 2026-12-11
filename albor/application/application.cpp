@@ -960,6 +960,9 @@ namespace albor
             cancel_stage_capture(handle, PointerCancelReason::WindowHidden);
             // a hidden window cannot be under the pointer, so the hover it kept ends with it (§8.3)
             clear_stage_hover(handle);
+            // a hidden window leaves the active automation tree, which falls back to the newest visible one (§10.3)
+            if (WindowStage* owner_stage = stage(handle); owner_stage != nullptr)
+                owner_stage->set_automation_visible(false);
         });
         // a window that returns to screen repaints whole, because its surface retained nothing while hidden (§6.1)
         window.set_shown_handler([this, handle] {
@@ -968,6 +971,8 @@ namespace albor
                 owner_stage->request_full_frame();
                 // a popup that returns to screen is shadowed from the frame it presents again (§5.2)
                 owner_stage->rearm_popup_shadow();
+                // a shown window becomes the newest active automation tree, which is what a client drives (§10.3)
+                owner_stage->set_automation_visible(true);
             }
         });
         // a pointer that leaves the window ends its hover, because no move can arrive from outside it (§5.3, §8.3)
@@ -1034,6 +1039,9 @@ namespace albor
                 cancel_stage_capture(handle, PointerCancelReason::WindowHidden);
                 // the reopened surface starts with no hover, because the stage it kept kept the old one (§5.1, §8.3)
                 clear_stage_hover(handle);
+                // a dismissed popup leaves the active automation tree, which falls back to its owner (§10.3)
+                if (WindowStage* owner_stage = stage(handle); owner_stage != nullptr)
+                    owner_stage->set_automation_visible(false);
                 if (on_native_closed)
                     on_native_closed();
                 return;

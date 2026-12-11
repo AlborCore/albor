@@ -91,7 +91,7 @@ namespace albor
         // override: place the visible rows top to bottom at their measured heights (§8.2)
         void arrange(const Rect& bounds) override;
 
-        // override: a menu announces itself as a group, because it frames its rows (§10.1)
+        // override: a menu announces itself as a menu, because it presents its rows (§10.1)
         [[nodiscard]] SemanticNode semantic_node() const override;
 
         // override: the focus belongs to a row, because a menu is a container (§8.3)

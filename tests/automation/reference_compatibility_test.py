@@ -256,6 +256,33 @@ class AutomationCompatibilityChecks(unittest.TestCase):
             centre = ((height // 2) * width + width // 2) * 4
             self.assertEqual(pixels[centre + 3], 255, "the card should stay opaque after the rewrite")
 
+    def test_an_open_menu_becomes_the_active_semantic_tree(self) -> None:
+        # arrange: launch the fixture and open the menu popup the host exposes (§5.1, §10.3)
+        with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:
+            client = app.client()
+            client.call_tool("command.invoke", {"id": "test.popup"})
+            # assert: the popup menu becomes the active tree while it is open (§10.3)
+            app.wait_for_condition(
+                lambda: "menu_item popup_item Popup item" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the open menu to become the active semantic tree",
+            )
+            tree = client.call_tool("semantic.tree")
+            self.assertIn("menu - ", tree)
+            self.assertIn("menu_item popup_item Popup item", tree)
+            # assert: the row is addressable by its author id and exposes activation (§10.1, AD-11)
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_item"}), "menu_item Popup item")
+            client.call_tool("semantic.invoke", {"id": "popup_item", "action": "activate"})
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_item"}), "menu_item Popup item invoked")
+            # act: close the popup, which returns the active tree to the sample form (§5.1, §10.3)
+            client.call_tool("command.invoke", {"id": "test.popup.close"})
+            # assert: the main form is the active tree again, so the menu did not strand automation (§10.3)
+            app.wait_for_condition(
+                lambda: "button form_press" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the sample form after the popup closed",
+            )
+
     def test_a_command_that_closes_the_last_window_answers_before_the_host_stops(self) -> None:
         # arrange: launch the fixture, whose shell declares the command that closes its only window
         with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:

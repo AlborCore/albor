@@ -26,6 +26,9 @@ namespace albor::accessibility
         // report how many nodes the last published tree held, which a coverage test asserts on (§10.2)
         [[nodiscard]] virtual std::size_t published_node_count() const = 0;
 
+        // report whether the bridge publishes one application tree rather than one window tree (§10.2)
+        [[nodiscard]] virtual bool application_scoped() const { return false; }
+
         // report whether this build has a platform bridge at all, which is false where none is implemented (§10.2)
         [[nodiscard]] static bool available();
     };

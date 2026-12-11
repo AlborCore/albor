@@ -86,6 +86,20 @@ forwards its key presses to the target before its own tree sees them, so the own
 owner and the menu receives traversal without stealing activation. `Left` and `Right` are deliberately
 left unhandled here: horizontal submenu traversal belongs to #333.
 
+### Semantics
+
+A `Menu` announces `SemanticRole::Menu`, a `MenuBar` announces `SemanticRole::MenuBar`, and each row
+announces `SemanticRole::MenuItem`. A row publishes its label as the name, its accelerator as the
+value, its disabled and focused states, `NotCheckable` and collapsed until #333 adds check and submenu
+states, and an `activate` action. A disabled row exposes the action but refuses it.
+
+A popup that carries a menu publishes through `accessibility::AccessibilitySession` when the
+application enables accessibility: the session attaches the bridge to the popup while it is open and
+returns to the main window when it closes. On Linux the bridge is application scoped, so the session
+republishes the application tree instead of moving a window. The automation host follows the same
+rule: a shown popup with a semantic tree becomes the active tree, and hiding it falls back to the
+newest visible tree.
+
 A row measures its label on one line, and the menu sizes to its widest row. A `Menu` never wraps a
 label or shortens a row below the height it measured, so a popup that rounds its native card by a
 fraction of a pixel still paints every row in full; a menu taller than its card is a scrolling case,
@@ -136,8 +150,9 @@ before the hook, so closing the surface cannot invalidate the action.
 ## MenuBar and ToolBar
 
 Horizontal strips that host controls. Both expose `padding`, `spacing`, `background` and
-`corner_radius`, place visible children left to right, and announce a semantic group. `MenuBar`
-is the shell's top strip; `ToolBar` is the same container for ordinary controls.
+`corner_radius`, and place visible children left to right. `MenuBar` announces `SemanticRole::MenuBar`
+and is the shell's top strip; `ToolBar` announces a semantic group and is the same container for
+ordinary controls.
 
 A `Menu` is a floating card, so it resolves the panel plate and the panel cast. A `MenuBar` and a
 `ToolBar` are strips of window chrome, so they resolve the canvas plate; a preset that paints a

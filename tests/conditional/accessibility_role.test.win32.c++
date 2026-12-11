@@ -23,6 +23,7 @@
 
 #include "albor/accessibility/accessibility_adapter.h"
 #include "albor/accessibility/accessibility_platform.win32.h"
+#include "albor/accessibility/accessibility_session.h"
 #include "albor/runtime/binding_engine.h"
 #include "albor/semantics/semantic_provider.h"
 #include "albor/ui/semantic_tree_builder.h"
@@ -843,6 +844,189 @@ TEST(Win32AccessibilityRole, AMenuItemAnnouncesItsControlType) {
     ASSERT_EQ(name.vt, VT_BSTR);
     EXPECT_STREQ(name.bstrVal, L"Save");
     VariantClear(&name);
+}
+
+TEST(Win32AccessibilityRole, AMenuAnnouncesItsControlTypeAndRows) {
+    // arrange a menu with one row, which is the hierarchy a reader enters (§10.1, §18.2)
+    WindowFixture fixture;
+    ASSERT_NE(fixture.window(), nullptr);
+    SemanticTree tree;
+    const std::size_t menu = tree.add(SemanticNode{SemanticRole::Menu});
+    tree.mutable_at(menu)->set_name("File");
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem}, menu);
+    tree.mutable_at(row)->set_name("Save");
+    tree.mutable_at(row)->set_value("Ctrl+S");
+    bool activated = false;
+    (void)tree.mutable_at(row)->add_action("activate", [&activated] { activated = true; });
+    // act
+    fixture.adapter().publish(tree);
+    // assert the menu announces the menu control type, which is what a reader opens (§10.2)
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> root = fixture.announced_fragment();
+    ASSERT_NE(root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> announced_menu;
+    ASSERT_HRESULT_SUCCEEDED(root->Navigate(NavigateDirection_FirstChild, announced_menu.GetAddressOf()));
+    ASSERT_NE(announced_menu.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> menu_simple = WindowFixture::simple_of(announced_menu.Get());
+    ASSERT_NE(menu_simple.Get(), nullptr);
+    VARIANT menu_type{};
+    ASSERT_HRESULT_SUCCEEDED(menu_simple->GetPropertyValue(UIA_ControlTypePropertyId, &menu_type));
+    ASSERT_EQ(menu_type.vt, VT_I4);
+    EXPECT_EQ(menu_type.lVal, UIA_MenuControlTypeId);
+    VariantClear(&menu_type);
+    // assert the row is reachable under the menu with its accelerator (§10.2, §18.5)
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> announced_row;
+    ASSERT_HRESULT_SUCCEEDED(announced_menu->Navigate(NavigateDirection_FirstChild, announced_row.GetAddressOf()));
+    ASSERT_NE(announced_row.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> row_simple = WindowFixture::simple_of(announced_row.Get());
+    ASSERT_NE(row_simple.Get(), nullptr);
+    VARIANT row_type{};
+    ASSERT_HRESULT_SUCCEEDED(row_simple->GetPropertyValue(UIA_ControlTypePropertyId, &row_type));
+    ASSERT_EQ(row_type.vt, VT_I4);
+    EXPECT_EQ(row_type.lVal, UIA_MenuItemControlTypeId);
+    VariantClear(&row_type);
+    VARIANT name{};
+    ASSERT_HRESULT_SUCCEEDED(row_simple->GetPropertyValue(UIA_NamePropertyId, &name));
+    ASSERT_EQ(name.vt, VT_BSTR);
+    EXPECT_STREQ(name.bstrVal, L"Save");
+    VariantClear(&name);
+    VARIANT accelerator{};
+    ASSERT_HRESULT_SUCCEEDED(row_simple->GetPropertyValue(UIA_AcceleratorKeyPropertyId, &accelerator));
+    ASSERT_EQ(accelerator.vt, VT_BSTR);
+    EXPECT_STREQ(accelerator.bstrVal, L"Ctrl+S");
+    VariantClear(&accelerator);
+    // act the row is invoked through the bridge, which is the activation a reader performs (§10.2)
+    Microsoft::WRL::ComPtr<IUnknown> pattern;
+    ASSERT_HRESULT_SUCCEEDED(row_simple->GetPatternProvider(UIA_InvokePatternId, pattern.GetAddressOf()));
+    ASSERT_NE(pattern.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IInvokeProvider> invoke;
+    ASSERT_HRESULT_SUCCEEDED(pattern.As(&invoke));
+    ASSERT_HRESULT_SUCCEEDED(invoke->Invoke());
+    // assert the semantic action ran, which is the command a pointer would run (§10.1, §18.3)
+    EXPECT_TRUE(activated);
+}
+
+TEST(Win32AccessibilityRole, ADisabledMenuRowAnnouncesItsDisabledState) {
+    // arrange a disabled menu row, which a reader must announce as unavailable (§10.1, §18.2)
+    WindowFixture fixture;
+    ASSERT_NE(fixture.window(), nullptr);
+    SemanticTree tree;
+    tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(0)->set_name("Save");
+    tree.mutable_at(0)->set_disabled(true);
+    // act
+    fixture.adapter().publish(tree);
+    // assert the row is reachable but reports the disabled state (§10.2)
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> root = fixture.announced_fragment();
+    ASSERT_NE(root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> announced;
+    ASSERT_HRESULT_SUCCEEDED(root->Navigate(NavigateDirection_FirstChild, announced.GetAddressOf()));
+    ASSERT_NE(announced.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> simple = WindowFixture::simple_of(announced.Get());
+    ASSERT_NE(simple.Get(), nullptr);
+    VARIANT enabled{};
+    ASSERT_HRESULT_SUCCEEDED(simple->GetPropertyValue(UIA_IsEnabledPropertyId, &enabled));
+    ASSERT_EQ(enabled.vt, VT_BOOL);
+    EXPECT_EQ(enabled.boolVal, VARIANT_FALSE);
+    VariantClear(&enabled);
+}
+
+TEST(Win32AccessibilityRole, AMenuBarAnnouncesItsControlType) {
+    // arrange a menu bar, which is the strip a shell puts across the top (§10.1)
+    WindowFixture fixture;
+    ASSERT_NE(fixture.window(), nullptr);
+    SemanticTree tree;
+    tree.add(SemanticNode{SemanticRole::MenuBar});
+    tree.mutable_at(0)->set_name("Main bar");
+    // act
+    fixture.adapter().publish(tree);
+    // assert the strip announces the menu bar control type (§10.2)
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> root = fixture.announced_fragment();
+    ASSERT_NE(root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> announced;
+    ASSERT_HRESULT_SUCCEEDED(root->Navigate(NavigateDirection_FirstChild, announced.GetAddressOf()));
+    ASSERT_NE(announced.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> simple = WindowFixture::simple_of(announced.Get());
+    ASSERT_NE(simple.Get(), nullptr);
+    VARIANT control_type{};
+    ASSERT_HRESULT_SUCCEEDED(simple->GetPropertyValue(UIA_ControlTypePropertyId, &control_type));
+    ASSERT_EQ(control_type.vt, VT_I4);
+    EXPECT_EQ(control_type.lVal, UIA_MenuBarControlTypeId);
+    VariantClear(&control_type);
+}
+
+TEST(Win32AccessibilityRole, APopupWindowPublishesTheMenuTreeThroughTheSession) {
+    // arrange a main window and a non activating popup, which is the pair a menu floats over (§5.1, §10.2)
+    WNDCLASSEXW window_class{};
+    window_class.cbSize = sizeof(window_class);
+    window_class.lpfnWndProc = DefWindowProcW;
+    window_class.hInstance = GetModuleHandleW(nullptr);
+    window_class.lpszClassName = L"AlborAccessibilityPopupWindow";
+    RegisterClassExW(&window_class);
+    HWND main_window = CreateWindowExW(0, L"AlborAccessibilityPopupWindow", L"Main", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, nullptr, nullptr, window_class.hInstance, nullptr);
+    HWND popup_window = CreateWindowExW(WS_EX_NOACTIVATE, L"AlborAccessibilityPopupWindow", L"Popup", WS_POPUP, 0, 0, 160, 80, nullptr, nullptr, window_class.hInstance, nullptr);
+    ASSERT_NE(main_window, nullptr);
+    ASSERT_NE(popup_window, nullptr);
+    accessibility::AccessibilitySession session;
+    ASSERT_TRUE(session.available());
+    SemanticTree main_tree;
+    main_tree.add(SemanticNode{SemanticRole::Window});
+    SemanticTree popup_tree;
+    const std::size_t menu = popup_tree.add(SemanticNode{SemanticRole::Menu});
+    popup_tree.mutable_at(menu)->set_name("File");
+    const std::size_t row = popup_tree.add(SemanticNode{SemanticRole::MenuItem}, menu);
+    popup_tree.mutable_at(row)->set_name("Save");
+    popup_tree.mutable_at(row)->set_value("Ctrl+S");
+    // act the main window is published, then the popup becomes the active surface (§10.2)
+    session.attach_main(NativeWindowHandle::from_object(reinterpret_cast<const void*>(main_window)), main_tree);
+    session.attach_popup(NativeWindowHandle::from_object(reinterpret_cast<const void*>(popup_window)), popup_tree);
+    // assert the popup announces the menu and its row, which is what a reader reaches while it is open (§10.2)
+    Microsoft::WRL::ComPtr<IRawElementProviderFragmentRoot> popup_root(accessibility::platform::fragment_root_for(*session.adapter()));
+    ASSERT_NE(popup_root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> popup_fragment;
+    ASSERT_HRESULT_SUCCEEDED(popup_root.As(&popup_fragment));
+    ASSERT_NE(popup_fragment.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> menu_fragment;
+    ASSERT_HRESULT_SUCCEEDED(popup_fragment->Navigate(NavigateDirection_FirstChild, menu_fragment.GetAddressOf()));
+    ASSERT_NE(menu_fragment.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> menu_simple = WindowFixture::simple_of(menu_fragment.Get());
+    ASSERT_NE(menu_simple.Get(), nullptr);
+    VARIANT menu_type{};
+    ASSERT_HRESULT_SUCCEEDED(menu_simple->GetPropertyValue(UIA_ControlTypePropertyId, &menu_type));
+    ASSERT_EQ(menu_type.vt, VT_I4);
+    EXPECT_EQ(menu_type.lVal, UIA_MenuControlTypeId);
+    VariantClear(&menu_type);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> row_fragment;
+    ASSERT_HRESULT_SUCCEEDED(menu_fragment->Navigate(NavigateDirection_FirstChild, row_fragment.GetAddressOf()));
+    ASSERT_NE(row_fragment.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> row_simple = WindowFixture::simple_of(row_fragment.Get());
+    ASSERT_NE(row_simple.Get(), nullptr);
+    VARIANT row_name{};
+    ASSERT_HRESULT_SUCCEEDED(row_simple->GetPropertyValue(UIA_NamePropertyId, &row_name));
+    ASSERT_EQ(row_name.vt, VT_BSTR);
+    EXPECT_STREQ(row_name.bstrVal, L"Save");
+    VariantClear(&row_name);
+    // act the popup closes, which returns the publication to the main window (§10.2)
+    session.detach_popup(main_tree);
+    // assert the main window carries the main tree again, so the popup left no stale publication (§10.2)
+    Microsoft::WRL::ComPtr<IRawElementProviderFragmentRoot> main_root(accessibility::platform::fragment_root_for(*session.adapter()));
+    ASSERT_NE(main_root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> main_fragment_root;
+    ASSERT_HRESULT_SUCCEEDED(main_root.As(&main_fragment_root));
+    ASSERT_NE(main_fragment_root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> main_fragment;
+    ASSERT_HRESULT_SUCCEEDED(main_fragment_root->Navigate(NavigateDirection_FirstChild, main_fragment.GetAddressOf()));
+    ASSERT_NE(main_fragment.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> main_simple = WindowFixture::simple_of(main_fragment.Get());
+    ASSERT_NE(main_simple.Get(), nullptr);
+    VARIANT main_type{};
+    ASSERT_HRESULT_SUCCEEDED(main_simple->GetPropertyValue(UIA_ControlTypePropertyId, &main_type));
+    ASSERT_EQ(main_type.vt, VT_I4);
+    EXPECT_EQ(main_type.lVal, UIA_WindowControlTypeId);
+    VariantClear(&main_type);
+    // cleanup the bridge lets go before the windows it published into die (§5.2, §10.2)
+    session.detach();
+    DestroyWindow(popup_window);
+    DestroyWindow(main_window);
 }
 
 TEST(Win32AccessibilityRole, AnImageAnnouncesItsControlTypeNameAndEnabledState) {

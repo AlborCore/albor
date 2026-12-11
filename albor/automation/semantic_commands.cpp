@@ -54,6 +54,10 @@ namespace albor::automation
                 return "list";
             case SemanticRole::MenuItem:
                 return "menu_item";
+            case SemanticRole::Menu:
+                return "menu";
+            case SemanticRole::MenuBar:
+                return "menu_bar";
             case SemanticRole::ComboBox:
                 return "combo_box";
             case SemanticRole::Group:

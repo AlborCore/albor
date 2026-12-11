@@ -65,9 +65,14 @@ namespace albor::automation
     const HostBinding* HostBindings::active_tree() const {
         // the stack is walked back, because a hand drawn window observes automation without carrying a tree (§6.1)
         for (auto binding = m_bindings.rbegin(); binding != m_bindings.rend(); ++binding) {
-            // the newest window that carries a tree is the one a reload and a semantic walk read (§10.3)
-            if (binding->has_tree)
-                return &*binding;
+            // the newest window that carries a semantic tree is the one a semantic walk reads (§10.3)
+            if (!binding->semantic_tree)
+                continue;
+            // a hidden window has left the screen, so a client drives the newest visible tree again (§5.1, §10.3)
+            if (!binding->visible)
+                continue;
+            // the first visible semantic tree is the one a client drives (§10.3)
+            return &*binding;
         }
         // no window carries a tree, which the caller reports as an empty one (§10.3)
         return nullptr;

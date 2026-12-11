@@ -83,17 +83,20 @@ file, and connect to `socket`. The host removes the directory on a clean stop.
 
 ### Which window is addressed
 
-The host observes every main window. The **active** window is the most recently
-bound one: a newly opened window becomes active, and closing it falls back to the
-previous window.
+The host observes every main window and every popup that carries a semantic tree.
+The **active** tree is the newest visible one: a newly opened window or popup becomes
+active, and hiding it falls back to the previous tree.
 
-- `semantic.*` and `input.*` read the active tree.
+- `semantic.*` and `input.*` read the active tree, which is the open menu while a
+  menu popup is shown.
 - `command.*` reads the application's command registry, which is shared by the
   windows.
 - `capture.screenshot` reads the active window's last presented frame, or the
   newest popup's when the request names it, which can
   be a hand-drawn window without a semantic tree.
-- A popup belongs to its owner and does not replace the active main window.
+- A popup belongs to its owner; hiding it restores the newest remaining visible
+  tree, which is the owner when it is the only main window. A popup without a
+  semantic tree never replaces the main tree.
 
 ## MCP transport
 
@@ -309,7 +312,7 @@ order.
 - **Roles:** `none`, `button`, `checkbox`, `heading`, `label`, `slider`,
   `progress_bar`, `tab_view`, `tab_item`, `radio_group`, `radio_button`,
   `numeric_stepper`, `canvas`, `textfield`, `image`, `listitem`, `list`, `menu_item`,
-  `combo_box`, `group`, `scroll_view`, `window`.
+  `menu`, `menu_bar`, `combo_box`, `group`, `scroll_view`, `window`.
 - **Refused when:** the host supplied no semantic snapshot.
 
 Request:

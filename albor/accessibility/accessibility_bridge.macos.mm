@@ -48,6 +48,10 @@ namespace
             return NSAccessibilityListRole;
         case albor::SemanticRole::MenuItem:
             return NSAccessibilityMenuItemRole;
+        case albor::SemanticRole::Menu:
+            return NSAccessibilityMenuRole;
+        case albor::SemanticRole::MenuBar:
+            return NSAccessibilityMenuBarRole;
         case albor::SemanticRole::ComboBox:
             return NSAccessibilityComboBoxRole;
         case albor::SemanticRole::Canvas:
@@ -264,6 +268,9 @@ typedef NSArray* (^AlborAccessibilitySelectedChildren)(std::size_t);
     // an element with no publication carries no value, which is the quiet default (§10.2)
     if (published == nullptr)
         return nil;
+    // a menu row announces its accelerator as the value, which is the text a reader speaks beside the name (§10.1, §18.5)
+    if (published->node.role() == albor::SemanticRole::MenuItem)
+        return [NSString stringWithUTF8String:published->node.value().c_str()];
     // an editable node or a combo box announces its text, because that is the value assistive technology reads (§10.1)
     if (published->node.role() == albor::SemanticRole::TextField || published->node.role() == albor::SemanticRole::ComboBox)
         return [NSString stringWithUTF8String:published->node.value().c_str()];

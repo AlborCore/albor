@@ -238,8 +238,8 @@ namespace albor
     }
 
     SemanticNode Menu::semantic_node() const {
-        // the role is a group, because a menu frames the rows it owns (§10.1)
-        SemanticNode node{SemanticRole::Group};
+        // the role is a menu, because a reader announces the rows it presents (§10.1, §18.2)
+        SemanticNode node{SemanticRole::Menu};
         // the author id travels with the node, because automation selects by it (AD-11)
         node.set_explicit_id(identity().explicit_id);
         // the id is the name, because a menu carries no caption of its own (§10.1, AD-11)
