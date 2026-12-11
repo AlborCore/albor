@@ -579,6 +579,47 @@ TEST(AccessibilityRole, AMenuItemAnnouncesItsRoleAndName) {
     EXPECT_STREQ(element.accessibilityLabel.UTF8String, "Save");
 }
 
+TEST(AccessibilityRole, AMarkedMenuRowKeepsItsAcceleratorAndMark) {
+    // arrange a checked menu row carrying a shortcut, which both facts have to reach the reader (§10.1, §8.4)
+    WindowFixture fixture;
+    SemanticTree tree;
+    tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(0)->set_name("Grid");
+    tree.mutable_at(0)->set_value("Cmd+G");
+    tree.mutable_at(0)->set_check(CheckState::Checked);
+    (void)tree.mutable_at(0)->add_action("toggle", [] {});
+    // act
+    fixture.adapter->publish(tree);
+    // assert the accelerator stays the value while the mark answers the AppKit menu attribute (§10.2)
+    NSArray* roots = announced_children(fixture.window);
+    ASSERT_EQ(roots.count, 1U);
+    NSView* element = (NSView*)roots.firstObject;
+    NSString* value = (NSString*)[(id)element accessibilityValue];
+    EXPECT_STREQ(value.UTF8String, "Cmd+G");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    // the legacy attribute is the AppKit channel a checked menu item exposes (§10.2)
+    NSString* mark = (NSString*)[(id)element accessibilityAttributeValue:@"AXMenuItemMarkChar"];
+#pragma clang diagnostic pop
+    EXPECT_STREQ(mark.UTF8String, "\u2713");
+}
+
+TEST(AccessibilityRole, APlainMenuRowCarriesNoExpandedState) {
+    // arrange a leaf menu row without an expand action (§10.1, §18.2)
+    WindowFixture fixture;
+    SemanticTree tree;
+    tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(0)->set_name("Copy");
+    // act
+    fixture.adapter->publish(tree);
+    // assert the leaf answers no expanded state, which the pattern gate also promises (§10.2)
+    NSArray* roots = announced_children(fixture.window);
+    ASSERT_EQ(roots.count, 1U);
+    NSView* element = (NSView*)roots.firstObject;
+    id expanded = [(id)element valueForKey:@"accessibilityExpanded"];
+    EXPECT_TRUE(expanded == nil);
+}
+
 TEST(AccessibilityRole, AMenuAnnouncesItsRoleAndRows) {
     // arrange a menu with one row, which is the hierarchy a reader enters (§10.1, §18.2)
     WindowFixture fixture;
@@ -610,6 +651,29 @@ TEST(AccessibilityRole, AMenuAnnouncesItsRoleAndRows) {
     EXPECT_TRUE([(id)row_element accessibilityPerformPress]);
     // assert the semantic action ran, which is the command a pointer would run (§10.1, §18.3)
     EXPECT_TRUE(activated);
+}
+
+TEST(AccessibilityRole, ASubmenuRowAnnouncesItsExpandedState) {
+    // arrange an expanded submenu row, which a reader opens and closes without a pointer (§10.1, §18.2)
+    WindowFixture fixture;
+    SemanticTree tree;
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(row)->set_name("More");
+    tree.mutable_at(row)->set_expanded(true);
+    bool collapsed = false;
+    (void)tree.mutable_at(row)->add_action("expand", [] {});
+    (void)tree.mutable_at(row)->add_action("collapse", [&collapsed] { collapsed = true; });
+    // act
+    fixture.adapter->publish(tree);
+    // assert the row announces the expanded state and a press collapses the open branch (§10.2)
+    NSArray* roots = announced_children(fixture.window);
+    ASSERT_EQ(roots.count, 1U);
+    NSView* element = (NSView*)roots.firstObject;
+    EXPECT_EQ(element.accessibilityRole, NSAccessibilityMenuItemRole);
+    id expanded = [(id)element valueForKey:@"accessibilityExpanded"];
+    EXPECT_TRUE([expanded boolValue]);
+    EXPECT_TRUE([(id)element accessibilityPerformPress]);
+    EXPECT_TRUE(collapsed);
 }
 
 TEST(AccessibilityRole, ADisabledMenuRowAnnouncesItsDisabledState) {

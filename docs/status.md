@@ -108,6 +108,7 @@ native pasteboard.
 | abstraction | level | notes |
 | --- | --- | --- |
 | Clipboard | Full | `NSPasteboard` general pasteboard; an empty copy clears the surface, a string that cannot be encoded leaves it empty, and 12 platform tests prove the contract against the real pasteboard. The shared 8-test `PlatformClipboardContract` suite runs here too |
+| Menu | Full | the shared in-tree card: check, radio, icon, default and accelerator rows; nested submenus with Right/Left/Escape traversal and hover delay; scrolling with `maximum_height`; outside press, trigger toggle and wheel dismissal; same widget suite and popup placement tests on all three platforms (§8, §18.2) |
 
 ## Linux support
 
@@ -127,7 +128,8 @@ native pasteboard.
 | Native file dialogs | Partial | XDG portal `FileChooser` over the session bus: open, save, title, filters, initial folder, proposed name and the exported parent window; a single selection, and a host without a portal refuses the panel |
 | Platform font resolution | Full | fontconfig resolves a family and weight and hands over its sfnt; embedded text never reaches it and a host without fontconfig degrades to embedded-only |
 | Renderer | Full | `render-albor` on Vulkan through Wayland and XCB WSI, with host-visible readback; Blend2D CPU through `wl_shm` remains the portable fallback |
-| Accessibility | Full with gaps | AT-SPI over the D-Bus accessibility bus: application root and published nodes answer role, role name, name, description, interfaces, bounds and state; action, range, text, editable text and radio-group selection are exposed; a publish that changed the structure broadcasts `children-changed` on the root, and an unchanged one stays quiet. A client request is queued and run by the next publish, so application code never runs on the dispatch thread. The launcher is asked for the accessibility bus and a host without one keeps the session bus. Gaps shared with the other two adapters: only structure is announced, so state, name, selection and focus changes raise no event; a list and a tab view do not expose container selection yet; index-based object paths can go stale after a republish. On Linux alone the extents are the published logical bounds rather than screen coordinates; menu and menu bar roles and popup publication are exposed (private bus suite) |
+| Accessibility | Full with gaps | AT-SPI over the D-Bus accessibility bus: application root and published nodes answer role, role name, name, description, interfaces, bounds and state; action, range, text, editable text and radio-group selection are exposed; a publish that changed the structure broadcasts `children-changed` on the root, and an unchanged one stays quiet. A client request is queued and run by the next publish, so application code never runs on the dispatch thread. The launcher is asked for the accessibility bus and a host without one keeps the session bus. Gaps shared with the other two adapters: only structure is announced, so state, name, selection and focus changes raise no event; a list and a tab view do not expose container selection yet; index-based object paths can go stale after a republish. On Linux alone the extents are the published logical bounds rather than screen coordinates; menu and menu bar roles, menu row check/expanded states and popup publication are exposed (private bus suite) |
+| Menu | Full | the shared in-tree card: check, radio, icon, default and accelerator rows; nested submenus with Right/Left/Escape traversal and hover delay; scrolling with `maximum_height`; outside press, trigger toggle and wheel dismissal; the popup placement is the `xdg_popup`/X11 anchor the platform already proves (§8, §18.2) |
 
 The adapter builds only where the Wayland, xkbcommon and Pango/Cairo/D-Bus development
 packages exist. The libdecor frame and the Wayland protocol XMLs are vendored, so no
@@ -183,6 +185,7 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | UI tree, components, event routing | Full | shared UI module |
 | Semantic tree and semantic provider | Full | shared semantics module |
 | Standard widgets | Full | twenty-nine elements, including Panel, ComboBox, Image, TextField, ListBox, ScrollView, TabView, RadioGroup, NumericStepper, Menu, MenuItem, MenuBar and ToolBar; ComboBox prefers a native `WindowRole::Popup` list and falls back to the in-tree overlay for detached trees |
+| Menu | Full | the shared in-tree card: check, radio, icon, default and accelerator rows; nested submenus with Right/Left/Escape traversal and hover delay; scrolling with `maximum_height`; outside press, trigger toggle and wheel dismissal; the D3D popup surface and its work-area placement stay the ones the platform suite proves (§8, §18.2) |
 | Text measurement and shaping | Full | HarfBuzz with DirectWrite resolution; 8 font tests and 4 shaped-run parity tests |
 | `.ui` compiler, parser and typed IR | Full | platform-neutral compiler, built and tested on Windows |
 | Manifest, glue generator and C++ codegen | Full | generated facades build on Windows |

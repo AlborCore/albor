@@ -4390,3 +4390,164 @@ TEST(MainWindow, ADragDoesNotArmTooltipsUnderThePointer) {
     // cleanup
     EXPECT_TRUE(application.destroy_window(handle));
 }
+
+TEST(MainWindow, AWheelOutsideThePopupDismissesItOnce) {
+    // arrange a shown popup anchored to a trigger, which a wheel away from it dismisses (§5.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    std::size_t dismissals = 0;
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [&dismissals] { dismissals++; });
+    ASSERT_TRUE(popup.valid());
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act a wheel turns outside the trigger, which dismisses the floating surface (§5.2)
+    application.window(handle)->on_platform_event(albor::Event{.kind = albor::EventKind::Wheel, .position = albor::Point{400.0f, 300.0f}, .scroll = -1.0f});
+    // assert the surface closed once and its control was told (§5.2)
+    EXPECT_FALSE(application.window(popup)->visible());
+    EXPECT_EQ(dismissals, 1U);
+    // cleanup
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, AWheelOverTheTriggerKeepsThePopupOpen) {
+    // arrange a shown popup anchored to a trigger, which owns the wheel in its own rectangle (§5.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(handle.valid());
+    std::size_t dismissals = 0;
+    const albor::WindowHandle popup = application.open_popup(*application.root(handle), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{200.0f, 120.0f}, empty_form(), albor::Color::rgb(0.1f, 0.1f, 0.1f), [&dismissals] { dismissals++; });
+    ASSERT_TRUE(popup.valid());
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act a wheel turns on the trigger, which is not an outside dismissal (§5.2)
+    application.window(handle)->on_platform_event(albor::Event{.kind = albor::EventKind::Wheel, .position = albor::Point{40.0f, 30.0f}, .scroll = -1.0f});
+    // assert the popup stayed and its control was not told (§5.2)
+    EXPECT_TRUE(application.window(popup)->visible());
+    EXPECT_EQ(dismissals, 0U);
+    // act a wheel turns on the popup surface itself, which belongs to the menu (§5.1)
+    application.window(popup)->on_platform_event(albor::Event{.kind = albor::EventKind::Wheel, .position = albor::Point{5.0f, 5.0f}, .scroll = -1.0f});
+    // assert the popup still stayed, because the wheel did not leave its anchor (§5.2)
+    EXPECT_TRUE(application.window(popup)->visible());
+    EXPECT_EQ(dismissals, 0U);
+    // cleanup
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(MainWindow, AForwardedRightOpensASubmenuAndEscapeClosesItFirst) {
+    // arrange an open menu whose first row opens a submenu (§18.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(owner.valid());
+    albor::MenuItem* row = nullptr;
+    albor::Menu* submenu = nullptr;
+    const albor::WindowHandle popup = application.open_popup(
+        *application.root(owner), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{300.0f, 200.0f},
+        [&row, &submenu](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+            auto menu = std::make_unique<albor::Menu>(&engine, &text);
+            submenu = &menu->add_submenu("More", "more_row");
+            submenu->add_item("Zoom In", "zoom_row");
+            row = dynamic_cast<albor::MenuItem*>(menu->child_at(0));
+            return menu;
+        },
+        albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    ASSERT_TRUE(application.window(popup)->visible());
+    // act the first row takes the focus and the right arrow opens its branch (§8.3, §18.2)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_NE(row, nullptr);
+    ASSERT_TRUE(row->focused());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowRight});
+    // assert the child opened while the popup stayed on screen (§18.2)
+    ASSERT_NE(submenu, nullptr);
+    EXPECT_TRUE(submenu->visible());
+    EXPECT_TRUE(application.window(popup)->visible());
+    // act the first escape closes only the child (§18.2)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Escape});
+    // assert the parent menu stayed open with the row focus restored (§18.2)
+    EXPECT_FALSE(submenu->visible());
+    EXPECT_TRUE(application.window(popup)->visible());
+    EXPECT_TRUE(row->focused());
+    // act the second escape reaches the root menu and dismisses it (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Escape});
+    // assert the whole surface left, because the cascade was already closed (§8.3)
+    EXPECT_FALSE(application.window(popup)->visible());
+    // cleanup
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
+}
+
+TEST(MainWindow, ReturnOnASubmenuRowKeepsThePopupOpen) {
+    // arrange a menu whose submenu row carries a child with one action (§18.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(owner.valid());
+    albor::Menu* submenu = nullptr;
+    int activations = 0;
+    const albor::WindowHandle popup = application.open_popup(
+        *application.root(owner), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{300.0f, 200.0f},
+        [&submenu, &activations](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+            auto menu = std::make_unique<albor::Menu>(&engine, &text);
+            submenu = &menu->add_submenu("More", "more_row");
+            albor::MenuItem& zoom = submenu->add_item("Zoom In", "zoom_row");
+            zoom.set_on_activate([&activations] { activations++; });
+            return menu;
+        },
+        albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    // act the submenu row is focused and return opens its child (§8.3, §18.2)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the branch opened without the popup closing, and the first child row took the focus (§18.2)
+    ASSERT_NE(submenu, nullptr);
+    EXPECT_TRUE(submenu->visible());
+    EXPECT_TRUE(application.window(popup)->visible());
+    EXPECT_EQ(activations, 0);
+    // act return on the focused child row runs the leaf and closes the whole surface (§18.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the leaf ran once and the popup left, because the cascade was spent (§18.3)
+    EXPECT_EQ(activations, 1);
+    EXPECT_FALSE(application.window(popup)->visible());
+    // cleanup
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
+}
+
+TEST(MainWindow, AClosingPopupResetsAnOpenSubmenu) {
+    // arrange an open menu with its submenu branch shown (§18.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(owner.valid());
+    albor::Menu* submenu = nullptr;
+    albor::MenuItem* row = nullptr;
+    const albor::WindowHandle popup = application.open_popup(
+        *application.root(owner), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{300.0f, 200.0f},
+        [&submenu, &row](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+            auto menu = std::make_unique<albor::Menu>(&engine, &text);
+            submenu = &menu->add_submenu("More", "more_row");
+            submenu->add_item("Zoom In", "zoom_row");
+            row = dynamic_cast<albor::MenuItem*>(menu->child_at(0));
+            return menu;
+        },
+        albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowRight});
+    ASSERT_NE(submenu, nullptr);
+    ASSERT_TRUE(submenu->visible());
+    // act the popup is dismissed and shown again, which is the retained surface path (§5.1)
+    application.close_popup(popup);
+    application.show_popup(popup);
+    // assert the tree reopened with no stale branch or focus (§18.2)
+    EXPECT_FALSE(submenu->visible());
+    ASSERT_NE(row, nullptr);
+    EXPECT_FALSE(row->focused());
+    // cleanup
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
+}

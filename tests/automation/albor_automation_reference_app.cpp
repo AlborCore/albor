@@ -119,6 +119,14 @@ int main(int argc, char** argv) {
         // the author id is the only selector automation offers, so the row carries one (AD-11)
         albor::MenuItem& item = menu->add_item(*popup_item);
         item.set_explicit_id("popup_item");
+        // the branch gives the active tree an expanded row, which the client can drive (AD-11, §18.2)
+        albor::Menu& more = menu->add_submenu("More", "popup_more");
+        albor::MenuItem& zoom = more.add_item("Zoom In", "popup_zoom");
+        zoom.set_on_activate([] {});
+        // the marked row gives the active tree a check state, which the client reads as a value (§8.4, §10.1)
+        albor::MenuItem& grid = menu->add_item("Grid", "popup_grid");
+        grid.set_checkable(true);
+        grid.set_checked(true);
         return menu;
     };
     // opening the popup is the command the client invokes before it captures the card (§10.3)

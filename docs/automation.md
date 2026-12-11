@@ -313,6 +313,11 @@ order.
   `progress_bar`, `tab_view`, `tab_item`, `radio_group`, `radio_button`,
   `numeric_stepper`, `canvas`, `textfield`, `image`, `listitem`, `list`, `menu_item`,
   `menu`, `menu_bar`, `combo_box`, `group`, `scroll_view`, `window`.
+- **Menu rows:** a marked row answers `semantic.value` with `yes`/`no` while the
+  semantic node still publishes its accelerator as the value, and carries a `toggle`
+  action; a submenu row carries `expanded` while its child is open and
+  `expand`/`collapse` actions. The submenu's own `menu` and rows appear in the tree
+  while open.
 - **Refused when:** the host supplied no semantic snapshot.
 
 Request:

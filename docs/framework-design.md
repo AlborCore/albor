@@ -405,8 +405,13 @@ ceiling; a virtualising content keeps an unbounded ceiling. Standard containers 
   policy decides whether a control takes focus while preserving the cue. Losing key status hides the
   cue without dropping the owner.
 - An open popup never takes key status. The owner window forwards key presses to a popup key target,
-  which reports whether it consumed them. A menu consumes traversal, activation and type-ahead; one
-  Escape dismisses it, and horizontal submenu traversal belongs to the submenu capability.
+  which reports whether it consumed them. A menu consumes traversal, activation and type-ahead; its
+  horizontal arrows enter and leave a submenu; each Escape closes one submenu level, and the Escape
+  at the root dismisses the popup. A menu claims the wheel while its rows scroll.
+- A menu with a `maximum_height` scrolls its rows through a clipped viewport with edge chevrons; a
+  card arranged shorter than its content scrolls for the same reason. A submenu is an in-tree child
+  cascade owned by the parent menu, placed beside its row, flipped and clamped inside the popup root,
+  and dismissed deepest first with the parent surface.
 - Tooltips are node state with an optional rich builder. One controller per window arms, shows,
   warms and dismisses them; presentation is an inert in-tree overlay, never a native popup. The
   accessible name or description comes from the tooltip.
@@ -439,7 +444,10 @@ Every widget publishes a `SemanticNode` with role, name, states, actions and an 
 Custom views publish virtualised semantics through `SemanticProvider`. A value action and range
 action write through the control's own edit path so undo and `on_change` observe one real edit.
 A menu announces `Menu`, a menu bar announces `MenuBar`, and a row announces `MenuItem` with its
-label, accelerator as the value, disabled/check/collapsed states and `activate` action.
+label, accelerator as the value, disabled/check/focused/expanded states, and `activate`, `toggle`,
+`expand` and `collapse` actions where the row carries them. macOS reads the check mark through the
+`AXMenuItemMarkChar` attribute, so the accelerator stays the value on every bridge. The platform
+adapters expose the UIA toggle and expand/collapse patterns only for the actions the row registered.
 
 ### 10.2 Accessibility
 

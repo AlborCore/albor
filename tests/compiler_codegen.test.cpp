@@ -1572,6 +1572,29 @@ component C {
     EXPECT_TRUE(contains(cpp.content, "handle_1_activated(void* raw)"));
 }
 
+TEST(Codegen, AMenuItemWiresItsItemModel) {
+    // arrange a menu whose row carries the advanced item model and a scroll ceiling (§8.4, §18.2)
+    const std::string_view source = R"(
+component C {
+    Menu {
+        maximum_height: 100.0;
+        MenuItem { id: grid_row; text: "Grid"; checked: true; checkable: true; radio_group: "view"; default: true; }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert every authored item property reaches its widget setter (§8.4, §18.2)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "set_maximum_height("));
+    EXPECT_TRUE(contains(cpp.content, "set_checked(true)"));
+    EXPECT_TRUE(contains(cpp.content, "set_checkable(true)"));
+    EXPECT_TRUE(contains(cpp.content, "set_radio_group("));
+    EXPECT_TRUE(contains(cpp.content, "set_default(true)"));
+}
+
 TEST(Codegen, ACanvasDrawBlockRecordsTheExtendedVocabulary) {
     // arrange a canvas that draws the line, circle, text and measured content a plot needs (§6.4)
     const std::string source = R"(component C {
@@ -4689,6 +4712,27 @@ component C {
     EXPECT_TRUE(contains(cpp.content, "->set_tooltip(albor::i18n::translate("));
     EXPECT_TRUE(contains(cpp.content, "->set_icon(image_panel_assets::image_0())"));
     EXPECT_TRUE(contains(cpp.content, "->set_icon_size("));
+}
+
+TEST(Codegen, MenuItemIconReachesTheRow) {
+    // arrange a menu row whose icon is an embedded asset (§6.4, §18.2)
+    const std::string_view source = R"(
+component C {
+    Menu {
+        MenuItem {
+            text: "Copy";
+            icon: @image("icon.png");
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const AssetGeneration generation = generate_assets(source, diagnostics, vector_path("image_panel.ui"));
+    // assert the row receives the embedded accessor through its icon setter (§11.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(generation.files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "->set_icon(image_panel_assets::image_0())"));
 }
 
 TEST(Codegen, TextFieldDecorationsReachTheStyledRangeSetter) {

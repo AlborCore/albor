@@ -297,15 +297,42 @@ typedef NSArray* (^AlborAccessibilitySelectedChildren)(std::size_t);
     return published->node.checked() ? @"1" : @"0";
 }
 
-// override: the expanded flag is the open popup state a combo box announces (§10.1)
+// override: the expanded flag is the open popup state a combo box or a submenu row announces (§10.1)
 - (NSNumber*)accessibilityExpanded {
     // the publication this element names is the one the bridge assigned (§10.2)
     const Published* published = static_cast<const Published*>(self.publication);
-    // only a combo box carries an expanded state, because no other node opens a popup (§10.1)
-    if (published == nullptr || published->node.role() != albor::SemanticRole::ComboBox)
+    // only a combo box or a submenu row carries an expanded state, because those are the nodes that open a popup (§10.1)
+    if (published == nullptr || (published->node.role() != albor::SemanticRole::ComboBox && (published->node.role() != albor::SemanticRole::MenuItem || !published->node.has_action(albor::action_name(albor::SemanticActionKind::Expand)))))
         return nil;
     // the state is the same one the portable semantic node carries (§10.1)
     return @(published->node.expanded());
+}
+
+// override: the legacy attribute surface carries the menu mark, which AppKit still asks for (§10.2)
+- (NSArray<NSAccessibilityAttributeName>*)accessibilityAttributeNames {
+    // the base names are the ones the element already answers, which the added mark must not replace (§10.2)
+    NSArray<NSAccessibilityAttributeName>* base = [super accessibilityAttributeNames];
+    NSMutableArray<NSAccessibilityAttributeName>* names = base != nil ? [NSMutableArray arrayWithArray:base] : [NSMutableArray array];
+    // a menu row adds the mark character, which is where AppKit reads a checked item (§10.2, §8.4)
+    const Published* published = static_cast<const Published*>(self.publication);
+    if (published != nullptr && published->node.role() == albor::SemanticRole::MenuItem)
+        [names addObject:@"AXMenuItemMarkChar"];
+    return names;
+}
+
+// override: report the mark the legacy menu item attribute names, while the value stays the accelerator (§10.2)
+- (id)accessibilityAttributeValue:(NSAccessibilityAttributeName)attribute {
+    // the menu mark is the one attribute this element adds to the base publication (§10.2)
+    if ([attribute isEqualToString:@"AXMenuItemMarkChar"]) {
+        const Published* published = static_cast<const Published*>(self.publication);
+        // a non menu node has no mark to report (§10.2)
+        if (published == nullptr || published->node.role() != albor::SemanticRole::MenuItem)
+            return nil;
+        // a checked row carries the check mark, while an unchecked one carries the empty mark (§8.4)
+        return published->node.checked() ? @"\u2713" : @"";
+    }
+    // every other attribute keeps the base answer, which is the modern protocol bridge (§10.2)
+    return [super accessibilityAttributeValue:attribute];
 }
 
 // override: press is the action assistive technology sends to a push control (§10.1)
@@ -315,8 +342,8 @@ typedef NSArray* (^AlborAccessibilitySelectedChildren)(std::size_t);
     // a node with no publication cannot be pressed, which the protocol reports as a refusal (§10.1)
     if (published == nullptr)
         return NO;
-    // an open combo box closes on a second press, which is the toggle a trigger offers (§8.3, §10.2)
-    if (published->node.role() == albor::SemanticRole::ComboBox && published->node.expanded() && published->node.has_action(albor::action_name(albor::SemanticActionKind::Collapse)))
+    // an open combo box or submenu closes on a second press, which is the toggle a trigger offers (§8.3, §10.2)
+    if ((published->node.role() == albor::SemanticRole::ComboBox || published->node.role() == albor::SemanticRole::MenuItem) && published->node.expanded() && published->node.has_action(albor::action_name(albor::SemanticActionKind::Collapse)))
         return published->node.invoke(albor::action_name(albor::SemanticActionKind::Collapse));
     // the portable table names the press action for the role, which both platform bridges read (§10.2, AD-16)
     const std::optional<albor::SemanticActionKind> primary = albor::primary_action(published->node.role());

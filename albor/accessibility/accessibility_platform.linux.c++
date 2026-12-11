@@ -1681,8 +1681,8 @@ namespace albor::accessibility::platform
         // a field without a write path is read only, which still takes focus and permits a copy (§10.1, §10.2)
         if (node->role() == SemanticRole::TextField && (!node->has_value_action() || node->read_only()))
             set(STATE_READ_ONLY);
-        // a combo box is the one role that opens a popup, which the expandable state announces (§10.1, §10.2)
-        if (node->role() == SemanticRole::ComboBox) {
+        // a combo box and a submenu row open a popup, which the expandable state announces (§10.1, §10.2)
+        if (node->role() == SemanticRole::ComboBox || (node->role() == SemanticRole::MenuItem && node->has_action(action_name(SemanticActionKind::Expand)))) {
             set(STATE_EXPANDABLE);
             set(STATE_HAS_POPUP);
         }

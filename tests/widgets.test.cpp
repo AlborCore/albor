@@ -10785,8 +10785,8 @@ TEST(MenuChecks, ReturnAndSpaceActivateTheFocusedRow) {
     EXPECT_EQ(activations, 2);
 }
 
-TEST(MenuChecks, HorizontalArrowsAreLeftToTheOwner) {
-    // arrange a focused row and the two arrows the submenu slice owns (§18.2)
+TEST(MenuChecks, HorizontalArrowsAreConsumedByTheOpenMenu) {
+    // arrange a focused leaf row and the two arrows the submenu slice owns (§18.2)
     BindingEngine engine;
     StubTextEngine text_engine;
     Menu menu(&engine, &text_engine);
@@ -10795,14 +10795,14 @@ TEST(MenuChecks, HorizontalArrowsAreLeftToTheOwner) {
     // act the right arrow reaches the menu before any submenu exists (§18.2)
     Event right{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
     menu.dispatch_event(right);
-    // assert the menu leaves the key open, so the owner still sees it (§18.2)
-    EXPECT_FALSE(right.handled);
+    // assert the open menu claims the arrow, so the owner cannot move behind it (§8.3)
+    EXPECT_TRUE(right.handled);
     EXPECT_TRUE(row.focused());
-    // act the left arrow is the other half of the same handoff (§18.2)
+    // act the left arrow is the other half of the same traversal (§18.2)
     Event left{.kind = EventKind::KeyDown, .key = Key::ArrowLeft};
     menu.dispatch_event(left);
-    // assert the menu leaves the left arrow open too (§18.2)
-    EXPECT_FALSE(left.handled);
+    // assert the root menu claims the left arrow too, because the popup owns the traversal (§8.3)
+    EXPECT_TRUE(left.handled);
     EXPECT_TRUE(row.focused());
 }
 
@@ -11327,4 +11327,824 @@ TEST(ContextMenuChecks, AHostOpenedMenuRunsTheChosenItem) {
     // assert the chosen row ran the command the menu presented (§18.1, §8.3)
     EXPECT_TRUE(row_press.handled);
     EXPECT_TRUE(invoked);
+}
+
+TEST(MenuChecks, AMenuRowTakesItsAcceleratorFromTheShortcutTable) {
+    // arrange a command whose accelerator the table owns, which a row presents without a caller spelling (§18.5)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    CommandRegistry registry;
+    std::unique_ptr<Command> command = registry.declare("edit.save", "Save");
+    const Shortcut shortcut{.key = Key::S, .modifiers = Modifiers{.command = true}};
+    ASSERT_TRUE(registry.bind_shortcut(shortcut, "edit.save"));
+    Menu menu(&engine, &text_engine);
+    // act the row is adopted from the command and the table, with no explicit shortcut argument (§18.5)
+    MenuItem& row = menu.add_item(*command, &registry.shortcuts());
+    // assert the table spelled the accelerator the row presents (§18.5)
+    EXPECT_EQ(row.shortcut_text(), "Cmd+S");
+}
+
+TEST(MenuChecks, ACheckRowAnnouncesAndTogglesItsMark) {
+    // arrange a check row whose marked state a reader announces and a toggle action flips (§8.4, §10.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Grid", "grid_row");
+    row.set_checkable(true);
+    row.set_checked(true);
+    // act assert the semantic node carries the check state and the toggle action (§10.1)
+    SemanticNode node = row.semantic_node();
+    EXPECT_EQ(node.check(), CheckState::Checked);
+    EXPECT_TRUE(node.has_action("toggle"));
+    ASSERT_TRUE(node.invoke("toggle"));
+    // assert the toggle ran the row and cleared the mark, which is the one activation path (§8.4)
+    EXPECT_FALSE(row.checked());
+    EXPECT_EQ(row.semantic_node().check(), CheckState::Unchecked);
+}
+
+TEST(MenuChecks, ARadioRowClearsItsGroup) {
+    // arrange three radio rows sharing one group, with the first choice marked (§8.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    MenuItem& first = menu.add_item("Day", "radio_day");
+    MenuItem& second = menu.add_item("Week", "radio_week");
+    MenuItem& third = menu.add_item("Month", "radio_month");
+    first.set_radio_group("range");
+    second.set_radio_group("range");
+    third.set_radio_group("range");
+    first.set_checked(true);
+    // act the second choice is activated through the same path a pointer and a reader use (§8.4, §10.1)
+    ASSERT_TRUE(second.semantic_node().invoke("toggle"));
+    // assert the chosen row is marked and the other two choices are not (§8.4)
+    EXPECT_TRUE(second.checked());
+    EXPECT_FALSE(first.checked());
+    EXPECT_FALSE(third.checked());
+    EXPECT_EQ(second.semantic_node().check(), CheckState::Checked);
+}
+
+TEST(MenuChecks, AnIconRowAlignsWithACheckRow) {
+    // arrange a check row and an icon row sharing one label, which must start at the same column (§8.2, §6.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    ResourceFactory factory;
+    std::uint8_t pixels[16 * 16 * 4]{};
+    Menu menu(&engine, &text_engine);
+    MenuItem& check = menu.add_item("Copy", "check_row");
+    MenuItem& icon = menu.add_item("Copy", "icon_row");
+    check.set_checkable(true);
+    icon.set_icon(factory.create_image(16, 16, ImageFormat::RGBA8, pixels));
+    Size measured{};
+    // act
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    // assert both rows reserve the same leading column, so their labels align (§8.2)
+    EXPECT_FLOAT_EQ(check.measured_size().width, icon.measured_size().width);
+}
+
+TEST(MenuChecks, ADefaultRowMeasuresWithABoldFace) {
+    // arrange a default row, which Return runs while the menu owns the key (§8.3, §9.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.add_item("Ordinary", "ordinary_row");
+    MenuItem& preferred = menu.add_item("Preferred", "preferred_row");
+    preferred.set_default(true);
+    Size measured{};
+    // act
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    // assert the default row measured with the bold selection, which is what marks the primary action (§8.3)
+    EXPECT_EQ(text_engine.last_font_spec.weight, FontWeight::Bold);
+}
+
+TEST(MenuChecks, ReturnRunsTheDefaultRowWhenNothingIsFocused) {
+    // arrange a menu with one default row and no focused row (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.add_item("Ordinary", "ordinary_row");
+    MenuItem& preferred = menu.add_item("Preferred", "preferred_row");
+    preferred.set_default(true);
+    int runs = 0;
+    preferred.set_on_activate([&runs] { runs++; });
+    // act
+    Event ret{.kind = EventKind::KeyDown, .key = Key::Return};
+    menu.dispatch_event(ret);
+    // assert the default row ran and the open menu claimed the key (§8.3)
+    EXPECT_TRUE(ret.handled);
+    EXPECT_EQ(runs, 1);
+}
+
+TEST(MenuChecks, ASubmenuCascadesBesideItsRow) {
+    // arrange a menu inside a wider root, which is the space the cascade may use (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    ColumnLayout root;
+    auto owned = std::make_unique<Menu>(&engine, &text_engine);
+    Menu* const menu = owned.get();
+    root.add_child(std::move(owned));
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{300.0f, 200.0f}));
+    Menu& submenu = menu->add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu->child_at(0));
+    ASSERT_NE(row, nullptr);
+    Size menu_size{};
+    menu->measure(SizeConstraints::unconstrained(), menu_size);
+    menu->arrange(Rect::from_origin_size(Point{10.0f, 10.0f}, Size{120.0f, 100.0f}));
+    // act
+    row->open_submenu();
+    // assert the child sits to the right of the parent card and announces the expanded state (§18.2, §10.1)
+    ASSERT_TRUE(submenu.visible());
+    EXPECT_TRUE(row->expanded());
+    EXPECT_TRUE(row->semantic_node().expanded());
+    EXPECT_GE(submenu.bounds().x, menu->bounds().x + menu->bounds().width);
+}
+
+TEST(MenuChecks, ASubmenuFlipsLeftAtTheRootEdge) {
+    // arrange a menu whose right edge leaves no room for the child card (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    ColumnLayout root;
+    auto owned = std::make_unique<Menu>(&engine, &text_engine);
+    Menu* const menu = owned.get();
+    root.add_child(std::move(owned));
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{300.0f, 200.0f}));
+    Menu& submenu = menu->add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu->child_at(0));
+    ASSERT_NE(row, nullptr);
+    Size menu_size{};
+    menu->measure(SizeConstraints::unconstrained(), menu_size);
+    menu->arrange(Rect::from_origin_size(Point{230.0f, 10.0f}, Size{120.0f, 100.0f}));
+    // act
+    row->open_submenu();
+    // assert the child flipped to the left of the parent card and still sits inside the root (§18.2)
+    ASSERT_TRUE(submenu.visible());
+    EXPECT_LT(submenu.bounds().x, menu->bounds().x);
+    EXPECT_GE(submenu.bounds().x, root.bounds().x);
+    EXPECT_LE(submenu.bounds().x + submenu.bounds().width, root.bounds().x + root.bounds().width);
+}
+
+TEST(MenuChecks, ASubmenuClampsInsideTheRootVertically) {
+    // arrange a menu whose row sits near the root bottom, which leaves no room for the child card (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    ColumnLayout root;
+    auto owned = std::make_unique<Menu>(&engine, &text_engine);
+    Menu* const menu = owned.get();
+    root.add_child(std::move(owned));
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{300.0f, 100.0f}));
+    Menu& submenu = menu->add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    submenu.add_item("Zoom Out", "zoom_out_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu->child_at(0));
+    ASSERT_NE(row, nullptr);
+    Size menu_size{};
+    menu->measure(SizeConstraints::unconstrained(), menu_size);
+    menu->arrange(Rect::from_origin_size(Point{10.0f, 50.0f}, Size{120.0f, 40.0f}));
+    // act
+    row->open_submenu();
+    // assert the child card stays inside the root bottom rather than leaving the surface (§18.2)
+    ASSERT_TRUE(submenu.visible());
+    EXPECT_GE(submenu.bounds().y, root.bounds().y);
+    EXPECT_LE(submenu.bounds().y + submenu.bounds().height, root.bounds().y + root.bounds().height);
+}
+
+TEST(MenuChecks, RightEntersASubmenuAndLeftReturns) {
+    // arrange a focused submenu row, which is the branch the horizontal arrows traverse (§8.3, §18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    MenuItem& zoom = submenu.add_item("Zoom In", "zoom_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(row, nullptr);
+    row->set_focused(true);
+    // act the right arrow opens the child and lands on its first row (§18.2)
+    Event right{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    menu.dispatch_event(right);
+    // assert the child is open and its first row took the focus (§8.3, §18.2)
+    EXPECT_TRUE(right.handled);
+    ASSERT_TRUE(submenu.visible());
+    EXPECT_TRUE(zoom.focused());
+    EXPECT_FALSE(row->focused());
+    // act the left arrow returns to the row that opened the branch (§18.2)
+    Event left{.kind = EventKind::KeyDown, .key = Key::ArrowLeft};
+    menu.dispatch_event(left);
+    // assert the child closed and its parent row took the focus back (§18.2)
+    EXPECT_TRUE(left.handled);
+    EXPECT_FALSE(submenu.visible());
+    EXPECT_TRUE(row->focused());
+}
+
+TEST(MenuChecks, EscapeClosesTheDeepestSubmenuFirst) {
+    // arrange an open submenu whose row owns the focus, which is the deepest level (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(row, nullptr);
+    row->open_submenu();
+    ASSERT_TRUE(submenu.visible());
+    // act the first forwarded escape closes only the child and keeps the popup (§5.1, §18.2)
+    Event first{.kind = EventKind::KeyDown, .key = Key::Escape};
+    menu.dispatch_popup_key(first);
+    // assert the deepest level closed and the surface stayed open (§18.2)
+    EXPECT_TRUE(first.handled);
+    EXPECT_FALSE(submenu.visible());
+    EXPECT_FALSE(menu.popup_escape_dismisses());
+    EXPECT_TRUE(row->focused());
+    // act the second forwarded escape reaches the root and dismisses it (§8.3)
+    Event second{.kind = EventKind::KeyDown, .key = Key::Escape};
+    menu.dispatch_popup_key(second);
+    // assert the row focus cleared and the root now dismisses the popup (§8.3)
+    EXPECT_TRUE(second.handled);
+    EXPECT_FALSE(row->focused());
+    EXPECT_TRUE(menu.popup_escape_dismisses());
+}
+
+TEST(MenuChecks, AHoverDelayOpensTheSubmenuAfterTheDeadline) {
+    // arrange a submenu row with a deadline the frame engine advances (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    AnimationEngine animations;
+    Menu menu(&engine, &text_engine);
+    menu.set_animation_engine(&animations);
+    menu.set_submenu_hover_delay(std::chrono::milliseconds(100));
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(row, nullptr);
+    // act the pointer rests on the row before the deadline (§18.2)
+    Event enter{.kind = EventKind::PointerEnter, .position = Point{1.0f, 1.0f}};
+    row->dispatch_event(enter);
+    animations.advance(0.09f);
+    // assert the child is still closed, because the delay has not elapsed (§18.2)
+    EXPECT_FALSE(submenu.visible());
+    // act the frame crosses the deadline (§18.2)
+    animations.advance(0.02f);
+    // assert the waiting row opened its child without another pointer event (§18.2)
+    EXPECT_TRUE(submenu.visible());
+}
+
+TEST(MenuChecks, HoveringALeafClosesTheOpenSubmenu) {
+    // arrange an open submenu and a leaf row the pointer may choose instead (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    MenuItem& leaf = menu.add_item("Close File", "close_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(row, nullptr);
+    row->open_submenu();
+    ASSERT_TRUE(submenu.visible());
+    // act the pointer enters the leaf row (§8.3)
+    Event enter{.kind = EventKind::PointerEnter, .position = Point{1.0f, 1.0f}};
+    leaf.dispatch_event(enter);
+    // assert the branch closed, because the pointer named a leaf (§18.2)
+    EXPECT_FALSE(submenu.visible());
+}
+
+TEST(MenuChecks, AMaximumHeightMakesTheRowsScroll) {
+    // arrange a five row menu whose ceiling keeps only two rows visible (§8.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    for (int index = 0; index < 5; index++)
+        menu.add_item("Row " + std::to_string(index));
+    menu.set_maximum_height(50.0f);
+    Size measured{};
+    // act
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{.width = measured.width, .height = measured.height}));
+    // assert the ceiling clamped the card and the rows can move (§8.2)
+    EXPECT_LE(measured.height, 50.0f);
+    EXPECT_TRUE(menu.scrollable());
+    EXPECT_GT(menu.maximum_scroll_offset(), 0.0f);
+    // act the rows move to the end (§8.2)
+    ASSERT_TRUE(menu.scroll_to(menu.maximum_scroll_offset()));
+    // assert the offset is the range the content leaves (§8.2)
+    EXPECT_FLOAT_EQ(menu.scroll_offset(), menu.maximum_scroll_offset());
+    // act a press lands on the bottom chevron, which moves the rows one step (§6.1, §8.3)
+    menu.scroll_to(0.0f);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    Event chevron{.kind = EventKind::PointerDown, .position = Point{.x = menu.bounds().x + menu.padding() + 1.0f, .y = menu.bounds().y + menu.bounds().height - menu.padding() - 1.0f}};
+    menu.dispatch_event(chevron);
+    // assert the affordance moved the viewport once (§8.3)
+    EXPECT_TRUE(chevron.handled);
+    EXPECT_GT(menu.scroll_offset(), 0.0f);
+    // act the popup leaves the screen, which is the retained surface reset (§5.1)
+    menu.popup_did_close();
+    // assert the rows return to the top, because the next opening starts there (§8.2)
+    EXPECT_FLOAT_EQ(menu.scroll_offset(), 0.0f);
+}
+
+TEST(MenuChecks, TheWheelScrollsTheMenu) {
+    // arrange a scrolling menu arranged at its ceiling (§8.2, §8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    for (int index = 0; index < 5; index++)
+        menu.add_item("Row " + std::to_string(index));
+    menu.set_maximum_height(50.0f);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    // act a wheel notch turns toward the end (§8.3)
+    Event wheel{.kind = EventKind::Wheel, .scroll = -1.0f};
+    menu.dispatch_event(wheel);
+    // assert the rows moved and the menu claimed the wheel (§8.3)
+    EXPECT_TRUE(wheel.handled);
+    EXPECT_GT(menu.scroll_offset(), 0.0f);
+}
+
+TEST(MenuChecks, FocusTraversalKeepsTheRowInTheViewport) {
+    // arrange a scrolling menu whose last row starts outside the viewport (§8.2, §8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    for (int index = 0; index < 6; index++)
+        menu.add_item("Row " + std::to_string(index));
+    menu.set_maximum_height(50.0f);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    const Rect card = Rect::from_origin_size(Point{0.0f, 0.0f}, measured);
+    menu.arrange(card);
+    MenuItem* last = dynamic_cast<MenuItem*>(menu.child_at(5));
+    ASSERT_NE(last, nullptr);
+    // act the end key focuses the last row (§8.3)
+    Event end{.kind = EventKind::KeyDown, .key = Key::End};
+    menu.dispatch_event(end);
+    // assert the rows moved, because the focused row has to be visible (§8.3)
+    EXPECT_TRUE(end.handled);
+    EXPECT_GT(menu.scroll_offset(), 0.0f);
+    // act the arranged card follows the new offset (§8.2)
+    menu.arrange(card);
+    // assert the focused row now sits inside the card (§8.3)
+    EXPECT_LE(last->bounds().y + last->bounds().height, card.y + card.height);
+}
+
+TEST(MenuChecks, ScrollChevronsDrawOnlyWhileTheRowsOverflow) {
+    // arrange a menu whose rows fit, which needs no scrolling affordance (§6.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu fitting(&engine, &text_engine);
+    fitting.add_item("One");
+    fitting.add_item("Two");
+    Size fitting_size{};
+    fitting.measure(SizeConstraints::unconstrained(), fitting_size);
+    fitting.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, fitting_size));
+    SceneRecorder fit_recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    fitting.render(fit_recorder);
+    // act count the chevrons a fitting menu records (§6.1)
+    const std::shared_ptr<const FrameScene> fit_scene = fit_recorder.scene();
+    std::size_t fit_chevrons = 0;
+    for (const DrawCommand& command : fit_scene->commands())
+        if (command.kind() == DrawCommandKind::Polyline)
+            fit_chevrons++;
+    // assert a fitting menu draws none (§8.2)
+    EXPECT_EQ(fit_chevrons, 0U);
+    // arrange a menu whose rows overflow, which draws the affordance (§8.2)
+    Menu scrolling(&engine, &text_engine);
+    for (int index = 0; index < 5; index++)
+        scrolling.add_item("Row " + std::to_string(index));
+    scrolling.set_maximum_height(50.0f);
+    Size scrolling_size{};
+    scrolling.measure(SizeConstraints::unconstrained(), scrolling_size);
+    scrolling.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, scrolling_size));
+    SceneRecorder scroll_recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    scrolling.render(scroll_recorder);
+    // act count the chevrons an overflowing menu records (§6.1)
+    const std::shared_ptr<const FrameScene> scroll_scene = scroll_recorder.scene();
+    std::size_t scroll_chevrons = 0;
+    for (const DrawCommand& command : scroll_scene->commands())
+        if (command.kind() == DrawCommandKind::Polyline)
+            scroll_chevrons++;
+    // assert the overflow draws its affordance (§8.2)
+    EXPECT_GT(scroll_chevrons, 0U);
+    // act the rows move into the middle, where both edges have hidden content (§8.2)
+    ASSERT_TRUE(scrolling.scroll_to(scrolling.maximum_scroll_offset() * 0.5f));
+    scrolling.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, scrolling_size));
+    SceneRecorder middle_recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    scrolling.render(middle_recorder);
+    // assert both chevrons draw while the viewport sits between the two ends (§6.1)
+    const std::shared_ptr<const FrameScene> middle_scene = middle_recorder.scene();
+    std::size_t middle_chevrons = 0;
+    for (const DrawCommand& command : middle_scene->commands())
+        if (command.kind() == DrawCommandKind::Polyline)
+            middle_chevrons++;
+    EXPECT_EQ(middle_chevrons, 2U);
+}
+
+TEST(MenuChecks, ARowClippedByTheViewportIsNotAHitInTheBand) {
+    // arrange a scrolling menu whose first row is partly hidden under the top band (§8.2, §8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    for (int index = 0; index < 5; index++)
+        menu.add_item("Row " + std::to_string(index));
+    menu.set_maximum_height(50.0f);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    const Rect card = Rect::from_origin_size(Point{0.0f, 0.0f}, measured);
+    menu.arrange(card);
+    ASSERT_TRUE(menu.scroll_by(10.0f));
+    menu.arrange(card);
+    MenuItem* first = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(first, nullptr);
+    // act the point lands in the top band, which the first row paints behind but does not own (§8.3)
+    const Point band{.x = first->bounds().x + 2.0f, .y = menu.bounds().y + menu.padding() + 1.0f};
+    // assert the clipped row refuses the hit while the visible part still takes it (§8.3)
+    EXPECT_FALSE(first->hit_test(band));
+    EXPECT_TRUE(first->hit_test(Point{.x = first->bounds().x + 2.0f, .y = menu.bounds().y + menu.padding() + 12.0f}));
+}
+
+TEST(MenuChecks, ACheckedRowDrawsItsThemedMark) {
+    // arrange a themed check row whose mark colour and stroke the palette names (§8.4, §6.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    const Color mark = Color::rgb(0.2f, 0.8f, 0.4f);
+    theme.set_label_foreground(mark);
+    theme.set_menu_check_stroke(2.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    MenuItem& row = menu.add_item("Grid", "grid_row");
+    row.set_checkable(true);
+    row.set_checked(true);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    row.render(recorder);
+    // assert the check mark records with the themed colour and stroke (§8.4)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    const DrawCommand* glyph = nullptr;
+    for (const DrawCommand& command : scene->commands())
+        if (command.kind() == DrawCommandKind::Polyline)
+            glyph = &command;
+    ASSERT_NE(glyph, nullptr);
+    EXPECT_EQ(glyph->polyline_geometry().stroke.color, mark);
+    EXPECT_FLOAT_EQ(glyph->polyline_geometry().stroke.width, 2.0f);
+}
+
+TEST(MenuChecks, AnIconRowDrawsItsPicture) {
+    // arrange an icon row whose picture the leading column draws (§6.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    ResourceFactory factory;
+    std::uint8_t pixels[2 * 2 * 4]{};
+    Menu menu(&engine, &text_engine);
+    MenuItem& row = menu.add_item("Copy", "icon_row");
+    row.set_icon(factory.create_image(2, 2, ImageFormat::RGBA8, pixels));
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    row.render(recorder);
+    // assert the picture records in the themed square, which is what the gutter draws (§6.4)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    const DrawCommand* picture = nullptr;
+    for (const DrawCommand& command : scene->commands())
+        if (command.kind() == DrawCommandKind::Image)
+            picture = &command;
+    ASSERT_NE(picture, nullptr);
+    EXPECT_FLOAT_EQ(picture->image_geometry().destination.width, 16.0f);
+    EXPECT_FLOAT_EQ(picture->image_geometry().destination.height, 16.0f);
+}
+
+TEST(MenuChecks, AnOpenSubmenuOwnsThePointOverALaterRow) {
+    // arrange a parent menu with a row added after the branch, which the child card covers (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    ColumnLayout root;
+    auto owned = std::make_unique<Menu>(&engine, &text_engine);
+    Menu* const menu = owned.get();
+    root.add_child(std::move(owned));
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 120.0f}));
+    Menu& submenu = menu->add_submenu("More", "more_row");
+    submenu.add_item("A Very Long Submenu Command Number One", "submenu_one");
+    int activations = 0;
+    MenuItem& second = submenu.add_item("A Very Long Submenu Command Number Two", "submenu_two");
+    second.set_on_activate([&activations] { activations++; });
+    MenuItem& leaf = menu->add_item("Parent Leaf", "parent_leaf");
+    auto* const row = dynamic_cast<MenuItem*>(menu->child_at(0));
+    ASSERT_NE(row, nullptr);
+    Size measured{};
+    menu->measure(SizeConstraints::unconstrained(), measured);
+    menu->arrange(Rect::from_origin_size(Point{10.0f, 10.0f}, Size{100.0f, 80.0f}));
+    row->open_submenu();
+    ASSERT_TRUE(submenu.visible());
+    // act the point is inside both the later leaf and the child card, which the child owns (§18.2)
+    const Point point{.x = leaf.bounds().x + 2.0f, .y = leaf.bounds().y + leaf.bounds().height * 0.5f};
+    EXPECT_FALSE(leaf.hit_test(point));
+    ASSERT_NE(submenu.child_at(1), nullptr);
+    EXPECT_TRUE(submenu.child_at(1)->hit_test(point));
+    Event press{.kind = EventKind::PointerDown, .position = point, .button = PointerButton::Left};
+    InputDispatcher::dispatch(*menu, press);
+    // assert the child row ran and the parent leaf did not, because the cascade is the top hit layer (§18.2)
+    EXPECT_TRUE(press.handled);
+    EXPECT_EQ(activations, 1);
+    // act the hover chain is walked at the same point, which is the pointer path beside the press (§8.3)
+    std::vector<UiNode*> chain;
+    InputDispatcher::hover_chain(*menu, point, chain);
+    // assert the child row is on the chain and the covered leaf is not (§18.2)
+    EXPECT_NE(std::find(chain.begin(), chain.end(), submenu.child_at(1)), chain.end());
+    EXPECT_EQ(std::find(chain.begin(), chain.end(), &leaf), chain.end());
+}
+
+TEST(MenuChecks, TwoLevelsOfSubmenusUnwindOneAtATime) {
+    // arrange a grandchild cascade, which the horizontal arrows and Escape traverse (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    Menu& child = menu.add_submenu("More", "child_row");
+    Menu& grandchild = child.add_submenu("Detail", "grandchild_row");
+    MenuItem& leaf = grandchild.add_item("Leaf", "leaf_row");
+    auto* const child_row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    auto* const grandchild_row = dynamic_cast<MenuItem*>(child.child_at(0));
+    ASSERT_NE(child_row, nullptr);
+    ASSERT_NE(grandchild_row, nullptr);
+    child_row->set_focused(true);
+    // act the first right opens the child and focuses its row (§18.2)
+    Event first_right{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    menu.dispatch_event(first_right);
+    // assert the first level is open and its row is the focus (§8.3)
+    EXPECT_TRUE(child.visible());
+    EXPECT_TRUE(grandchild_row->focused());
+    // act the second right opens the grandchild and focuses its leaf (§18.2)
+    Event second_right{.kind = EventKind::KeyDown, .key = Key::ArrowRight};
+    menu.dispatch_event(second_right);
+    // assert the deepest level is open and its leaf took the focus (§18.2)
+    EXPECT_TRUE(grandchild.visible());
+    EXPECT_TRUE(leaf.focused());
+    // act the first left closes only the grandchild (§18.2)
+    Event first_left{.kind = EventKind::KeyDown, .key = Key::ArrowLeft};
+    menu.dispatch_event(first_left);
+    // assert the child branch stays open and its row takes the focus back (§18.2)
+    EXPECT_FALSE(grandchild.visible());
+    EXPECT_TRUE(child.visible());
+    // act the second left closes the child (§18.2)
+    Event second_left{.kind = EventKind::KeyDown, .key = Key::ArrowLeft};
+    menu.dispatch_event(second_left);
+    // assert the root menu is alone again with its row focused (§18.2)
+    EXPECT_FALSE(child.visible());
+    EXPECT_TRUE(child_row->focused());
+}
+
+TEST(MenuChecks, ThePageKeysScrollWithoutMovingTheRing) {
+    // arrange a scrolling menu focused on its last row (§8.2, §8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    for (int index = 0; index < 10; index++)
+        menu.add_item("Row " + std::to_string(index));
+    menu.set_maximum_height(50.0f);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    const Rect card = Rect::from_origin_size(Point{0.0f, 0.0f}, measured);
+    menu.arrange(card);
+    Event end{.kind = EventKind::KeyDown, .key = Key::End};
+    menu.dispatch_event(end);
+    MenuItem* last = dynamic_cast<MenuItem*>(menu.child_at(9));
+    ASSERT_NE(last, nullptr);
+    ASSERT_TRUE(last->focused());
+    const float bottom = menu.scroll_offset();
+    // act the page up key moves one viewport and leaves the ring where it was (§8.3)
+    Event page_up{.kind = EventKind::KeyDown, .key = Key::PageUp};
+    menu.dispatch_event(page_up);
+    // assert the viewport moved up and the same row kept the focus (§8.3)
+    EXPECT_TRUE(page_up.handled);
+    EXPECT_LT(menu.scroll_offset(), bottom);
+    EXPECT_TRUE(last->focused());
+    // act the page down key moves back toward the end (§8.3)
+    Event page_down{.kind = EventKind::KeyDown, .key = Key::PageDown};
+    menu.dispatch_event(page_down);
+    // assert the viewport returned to the end, because one page was its whole travel (§8.3)
+    EXPECT_TRUE(page_down.handled);
+    EXPECT_GT(menu.scroll_offset(), 0.0f);
+    EXPECT_TRUE(last->focused());
+}
+
+TEST(MenuChecks, HoveringAnotherRowCancelsAPendingOpen) {
+    // arrange a delayed submenu and a leaf row the pointer moves to before the deadline (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    AnimationEngine animations;
+    Menu menu(&engine, &text_engine);
+    menu.set_animation_engine(&animations);
+    menu.set_submenu_hover_delay(std::chrono::milliseconds(100));
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    MenuItem& leaf = menu.add_item("Close File", "close_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(row, nullptr);
+    // act the pointer rests on the branch and then leaves for the leaf before the deadline (§18.2)
+    Event branch_enter{.kind = EventKind::PointerEnter, .position = Point{1.0f, 1.0f}};
+    row->dispatch_event(branch_enter);
+    animations.advance(0.05f);
+    Event leaf_enter{.kind = EventKind::PointerEnter, .position = Point{1.0f, 1.0f}};
+    leaf.dispatch_event(leaf_enter);
+    animations.advance(0.20f);
+    // assert the cancelled branch never opened (§18.2)
+    EXPECT_FALSE(submenu.visible());
+}
+
+TEST(MenuChecks, AChartCommandMenuActivatesItsNestedLeaf) {
+    // arrange the command, accelerator, disabled and nested rows the chart consumer presents (§18.1, §18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    CommandRegistry registry;
+    std::unique_ptr<Command> zoom_in = registry.declare("chart.zoom_in", "Zoom In");
+    std::unique_ptr<Command> zoom_out = registry.declare("chart.zoom_out", "Zoom Out");
+    std::unique_ptr<Command> reset = registry.declare("chart.reset_view", "Reset View");
+    const Shortcut shortcut{.key = Key::One, .modifiers = Modifiers{.command = true}};
+    ASSERT_TRUE(registry.bind_shortcut(shortcut, "chart.zoom_in"));
+    zoom_out->set_enabled(false);
+    Menu menu(&engine, &text_engine);
+    MenuItem& zoom = menu.add_item(*zoom_in, &registry.shortcuts());
+    MenuItem& out = menu.add_item(*zoom_out, &registry.shortcuts());
+    Menu& more = menu.add_submenu("More", "more_row");
+    int resets = 0;
+    reset->set_action([&resets](const CommandInvocation&) { resets++; });
+    MenuItem& reset_row = more.add_item(*reset, &registry.shortcuts());
+    MenuItem& grid = menu.add_item("Show Grid", "grid_row");
+    grid.set_checkable(true);
+    grid.set_checked(true);
+    // assert the accel, the disabled row and the marked row are the ones the consumer authored (§8.4, §18.5)
+    EXPECT_EQ(zoom.shortcut_text(), "Cmd+1");
+    EXPECT_TRUE(out.visible());
+    EXPECT_TRUE(out.disabled());
+    EXPECT_TRUE(grid.checked());
+    // act the nested row is opened and its action runs (§18.2, §18.3)
+    auto* const row = dynamic_cast<MenuItem*>(menu.child_at(2));
+    ASSERT_NE(row, nullptr);
+    row->open_submenu();
+    ASSERT_TRUE(more.visible());
+    ASSERT_TRUE(reset_row.semantic_node().invoke("activate"));
+    // assert the nested action ran once (§18.3)
+    EXPECT_EQ(resets, 1);
+}
+
+TEST(MenuChecks, ARadioRowDrawsItsRingAndDot) {
+    // arrange a selected radio row, whose ring and dot the themed mark carries (§8.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_menu_check_stroke(2.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    MenuItem& row = menu.add_item("Week", "radio_week");
+    row.set_check_style(MenuItemCheckStyle::Radio);
+    row.set_checked(true);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    row.render(recorder);
+    // assert the ring strokes and the selected dot fills, which are the two marks of a radio row (§8.4)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    std::size_t rings = 0;
+    std::size_t dots = 0;
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() != DrawCommandKind::RoundedRect)
+            continue;
+        if (command.paint().stroke.alpha > 0.0f && command.paint().fill.alpha == 0.0f)
+            rings++;
+        if (command.paint().fill.alpha > 0.0f)
+            dots++;
+    }
+    EXPECT_EQ(rings, 1U);
+    EXPECT_EQ(dots, 1U);
+}
+
+TEST(MenuChecks, ADisabledRowDimsItsLabel) {
+    // arrange an enabled and a disabled row carrying the same label (§18.2, §6.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    MenuItem enabled(&engine, &text_engine, "Copy");
+    MenuItem disabled(&engine, &text_engine, "Copy");
+    disabled.set_disabled(true);
+    const Rect bounds = Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 22.0f});
+    enabled.arrange(bounds);
+    disabled.arrange(bounds);
+    SceneRecorder enabled_recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    SceneRecorder disabled_recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    enabled.render(enabled_recorder);
+    disabled.render(disabled_recorder);
+    // assert the disabled label is the enabled colour faded, which is the state rule every row shares (§6.1)
+    const std::shared_ptr<const FrameScene> enabled_scene = enabled_recorder.scene();
+    const std::shared_ptr<const FrameScene> disabled_scene = disabled_recorder.scene();
+    ASSERT_FALSE(enabled_scene->commands().empty());
+    ASSERT_FALSE(disabled_scene->commands().empty());
+    const Color enabled_color = enabled_scene->commands().front().paint().fill;
+    const Color disabled_color = disabled_scene->commands().front().paint().fill;
+    EXPECT_FLOAT_EQ(disabled_color.red, enabled_color.red * 0.55f);
+    EXPECT_FLOAT_EQ(disabled_color.green, enabled_color.green * 0.55f);
+    EXPECT_FLOAT_EQ(disabled_color.blue, enabled_color.blue * 0.55f);
+}
+
+TEST(MenuChecks, AFocusedRowKeepsItsRingInsideTheCardClip) {
+    // arrange a themed focused row at the menu edge, whose ring paints outside its bounds (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_focus_ring_width(2.0f);
+    theme.set_focus_ring_offset(2.0f);
+    theme.set_focus_ring_radius(6.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    MenuItem& row = menu.add_item("Copy", "copy_row");
+    row.set_theme(&theme);
+    row.set_focused(true);
+    row.set_focus_visible(true);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert the ring command's clip includes the whole ring, which the row's own bounds do not (§8.3)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    const DrawCommand* ring = nullptr;
+    for (const DrawCommand& command : scene->commands())
+        if (command.kind() == DrawCommandKind::RoundedRect && command.paint().stroke_width == 2.0f && command.paint().stroke.alpha > 0.0f)
+            ring = &command;
+    ASSERT_NE(ring, nullptr);
+    const Rect& rect = ring->rect_geometry().rect;
+    const Rect& clip = ring->clip();
+    EXPECT_LE(clip.x, rect.x);
+    EXPECT_LE(clip.y, rect.y);
+    EXPECT_GE(clip.x + clip.width, rect.x + rect.width);
+    EXPECT_GE(clip.y + clip.height, rect.y + rect.height);
+}
+
+TEST(MenuChecks, AThemedRowTakesItsPlateAndRadius) {
+    // arrange a themed menu whose hover plate and row radius differ from the fallback (§6.1, §6.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    const Color hover = Color::rgb(0.1f, 0.2f, 0.3f);
+    theme.set_menu_item_plate(ControlState::Hovered, hover);
+    theme.set_menu_item_radius(7.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    MenuItem& row = menu.add_item("Copy", "copy_row");
+    // act the pointer enters the row (§8.3)
+    Event enter{.kind = EventKind::PointerEnter, .position = Point{1.0f, 1.0f}};
+    row.dispatch_event(enter);
+    // assert the row resolves the themed plate and radius (§6.1, §6.2)
+    EXPECT_EQ(row.background(), hover);
+    EXPECT_FLOAT_EQ(row.corner_radius(), 7.0f);
+}
+
+TEST(MenuChecks, ASeparatorTakesItsColourFromTheTheme) {
+    // arrange a themed separator whose rule colour the palette names (§6.1)
+    BindingEngine engine;
+    Theme theme;
+    const Color rule = Color::rgb(0.4f, 0.5f, 0.6f);
+    theme.set_menu_separator(rule);
+    MenuSeparator separator(&engine);
+    separator.set_theme(&theme);
+    Size measured{};
+    separator.measure(SizeConstraints::unconstrained(), measured);
+    separator.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, measured.height}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{160.0f, 80.0f}, 1.0f));
+    // act
+    separator.render(recorder);
+    // assert the recorded rule carries the themed colour (§6.1)
+    ASSERT_FALSE(recorder.scene()->commands().empty());
+    EXPECT_EQ(recorder.scene()->commands().front().paint().fill, rule);
+}
+
+TEST(MenuChecks, ASubmenuRowExposesExpandAndCollapse) {
+    // arrange a submenu row whose actions a reader drives without a pointer (§10.1, §18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(row, nullptr);
+    SemanticNode closed = row->semantic_node();
+    // assert the closed row exposes the open action and no expanded state (§10.1)
+    EXPECT_FALSE(closed.expanded());
+    EXPECT_TRUE(closed.has_action("expand"));
+    // act
+    ASSERT_TRUE(closed.invoke("expand"));
+    // assert the child opened and the row now announces the expanded state and the close action (§10.1)
+    EXPECT_TRUE(submenu.visible());
+    SemanticNode opened = row->semantic_node();
+    EXPECT_TRUE(opened.expanded());
+    EXPECT_TRUE(opened.has_action("collapse"));
+    // act
+    ASSERT_TRUE(opened.invoke("collapse"));
+    // assert the child closed through the same cascade path (§18.2)
+    EXPECT_FALSE(submenu.visible());
 }

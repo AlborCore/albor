@@ -283,6 +283,41 @@ class AutomationCompatibilityChecks(unittest.TestCase):
                 message="expected the sample form after the popup closed",
             )
 
+    def test_an_open_menu_exposes_its_submenu_and_check_state(self) -> None:
+        # arrange: launch the fixture and open the menu popup the host exposes (§5.1, §10.3)
+        with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:
+            client = app.client()
+            client.call_tool("command.invoke", {"id": "test.popup"})
+            app.wait_for_condition(
+                lambda: "menu_item popup_more More" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the open menu to expose its submenu row",
+            )
+            # assert: the submenu row and its marked sibling are addressable by id (§10.1, AD-11)
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_more"}), "menu_item More")
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_grid"}), "menu_item Grid")
+            self.assertEqual(client.call_tool("semantic.value", {"id": "popup_grid"}), "yes")
+            # act: expand the branch through the semantic action a reader or client uses (§10.1, §18.2)
+            client.call_tool("semantic.invoke", {"id": "popup_more", "action": "expand"})
+            app.wait_for_condition(
+                lambda: "menu_item popup_zoom Zoom In" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the expanded submenu row in the active tree",
+            )
+            tree = client.call_tool("semantic.tree")
+            # assert: the parent announces the expanded state and the child row is reachable (§10.1, §18.2)
+            self.assertIn("menu_item popup_more More expanded", tree)
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_zoom"}), "menu_item Zoom In")
+            # act: collapse the branch again, which removes the child from the visible tree (§18.2)
+            client.call_tool("semantic.invoke", {"id": "popup_more", "action": "collapse"})
+            app.wait_for_condition(
+                lambda: "menu_item popup_zoom Zoom In" not in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the collapsed submenu to leave the active tree",
+            )
+            # cleanup: close the popup and return to the sample form (§5.1, §10.3)
+            client.call_tool("command.invoke", {"id": "test.popup.close"})
+
     def test_a_command_that_closes_the_last_window_answers_before_the_host_stops(self) -> None:
         # arrange: launch the fixture, whose shell declares the command that closes its only window
         with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:
