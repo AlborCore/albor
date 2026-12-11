@@ -44,12 +44,15 @@ namespace albor
     };
 
     // the roles and actions both adapters agree on, declared once rather than in each platform source (§10.2)
-    inline constexpr std::array<SemanticActionEntry, 13> SEMANTIC_ACTIONS{{
+    inline constexpr std::array<SemanticActionEntry, 16> SEMANTIC_ACTIONS{{
         {SemanticRole::Button, SemanticActionKind::Activate, "activate"},
         {SemanticRole::RadioButton, SemanticActionKind::Activate, "activate"},
         {SemanticRole::TabItem, SemanticActionKind::Activate, "activate"},
         {SemanticRole::ListItem, SemanticActionKind::Activate, "activate"},
         {SemanticRole::MenuItem, SemanticActionKind::Activate, "activate"},
+        {SemanticRole::MenuItem, SemanticActionKind::Toggle, "toggle"},
+        {SemanticRole::MenuItem, SemanticActionKind::Expand, "expand"},
+        {SemanticRole::MenuItem, SemanticActionKind::Collapse, "collapse"},
         {SemanticRole::Checkbox, SemanticActionKind::Toggle, "toggle"},
         {SemanticRole::Slider, SemanticActionKind::Increment, "increment"},
         {SemanticRole::Slider, SemanticActionKind::Decrement, "decrement"},

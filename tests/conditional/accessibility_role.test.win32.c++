@@ -287,7 +287,7 @@ TEST(Win32AccessibilityRole, ATextFieldAnnouncesItsValue) {
 }
 
 TEST(Win32AccessibilityRole, ACheckboxStillAnnouncesItsCheckStateAsItsToggleState) {
-    // arrange a tree whose root is a checkable node, which already had a value (§10.1)
+    // arrange a tree whose root is a checkable node, whose toggle state a reader announces (§10.1)
     WindowFixture fixture;
     ASSERT_NE(fixture.window(), nullptr);
     SemanticTree tree;
@@ -308,6 +308,9 @@ TEST(Win32AccessibilityRole, ACheckboxStillAnnouncesItsCheckStateAsItsToggleStat
     ASSERT_NE(pattern.Get(), nullptr);
     Microsoft::WRL::ComPtr<IToggleProvider> toggle;
     ASSERT_HRESULT_SUCCEEDED(pattern.As(&toggle));
+    Microsoft::WRL::ComPtr<IToggleProvider> direct;
+    ASSERT_HRESULT_SUCCEEDED(simple->QueryInterface(IID_PPV_ARGS(direct.GetAddressOf())));
+    EXPECT_NE(direct.Get(), nullptr);
     ToggleState state = ToggleState_Off;
     ASSERT_HRESULT_SUCCEEDED(toggle->get_ToggleState(&state));
     EXPECT_EQ(state, ToggleState_On);
@@ -510,10 +513,118 @@ TEST(Win32AccessibilityRole, AComboBoxExposesExpandAndCollapse) {
     ASSERT_NE(pattern.Get(), nullptr);
     Microsoft::WRL::ComPtr<IExpandCollapseProvider> popup;
     ASSERT_HRESULT_SUCCEEDED(pattern.As(&popup));
+    Microsoft::WRL::ComPtr<IExpandCollapseProvider> direct;
+    ASSERT_HRESULT_SUCCEEDED(simple->QueryInterface(IID_PPV_ARGS(direct.GetAddressOf())));
+    EXPECT_NE(direct.Get(), nullptr);
     ASSERT_HRESULT_SUCCEEDED(popup->Expand());
     EXPECT_TRUE(expanded);
     ASSERT_HRESULT_SUCCEEDED(popup->Collapse());
     EXPECT_FALSE(expanded);
+}
+
+TEST(Win32AccessibilityRole, ASubmenuRowExposesExpandAndCollapse) {
+    // arrange an expanded submenu row, which ui automation opens and closes through the pattern (§10.1, §10.2)
+    WindowFixture fixture;
+    ASSERT_NE(fixture.window(), nullptr);
+    SemanticTree tree;
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(row)->set_name("More");
+    tree.mutable_at(row)->set_expanded(true);
+    bool expanded = true;
+    (void)tree.mutable_at(row)->add_action("expand", [&expanded] { expanded = true; });
+    (void)tree.mutable_at(row)->add_action("collapse", [&expanded] { expanded = false; });
+    // act
+    fixture.adapter().publish(tree);
+    // assert the row offers the pattern and reports the expanded state it published (§10.2)
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> root = fixture.announced_fragment();
+    ASSERT_NE(root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> announced;
+    ASSERT_HRESULT_SUCCEEDED(root->Navigate(NavigateDirection_FirstChild, announced.GetAddressOf()));
+    ASSERT_NE(announced.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> simple = WindowFixture::simple_of(announced.Get());
+    ASSERT_NE(simple.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IUnknown> pattern;
+    ASSERT_HRESULT_SUCCEEDED(simple->GetPatternProvider(UIA_ExpandCollapsePatternId, pattern.GetAddressOf()));
+    ASSERT_NE(pattern.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IExpandCollapseProvider> popup;
+    ASSERT_HRESULT_SUCCEEDED(pattern.As(&popup));
+    Microsoft::WRL::ComPtr<IExpandCollapseProvider> direct;
+    ASSERT_HRESULT_SUCCEEDED(simple->QueryInterface(IID_PPV_ARGS(direct.GetAddressOf())));
+    EXPECT_NE(direct.Get(), nullptr);
+    ExpandCollapseState state = ExpandCollapseState_LeafNode;
+    ASSERT_HRESULT_SUCCEEDED(popup->get_ExpandCollapseState(&state));
+    EXPECT_EQ(state, ExpandCollapseState_Expanded);
+    // act the reader collapses the branch (§10.2)
+    ASSERT_HRESULT_SUCCEEDED(popup->Collapse());
+    // assert the action the row registered ran (§10.1)
+    EXPECT_FALSE(expanded);
+}
+
+TEST(Win32AccessibilityRole, AMarkedMenuRowExposesItsToggleState) {
+    // arrange a checked menu row, which ui automation announces through the toggle property (§10.1, §10.2)
+    WindowFixture fixture;
+    ASSERT_NE(fixture.window(), nullptr);
+    SemanticTree tree;
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(row)->set_name("Grid");
+    tree.mutable_at(row)->set_value("Ctrl+G");
+    tree.mutable_at(row)->set_check(CheckState::Checked);
+    bool toggled = false;
+    (void)tree.mutable_at(row)->add_action("toggle", [&toggled] { toggled = true; });
+    // act
+    fixture.adapter().publish(tree);
+    // assert the row offers the toggle pattern and reports the checked state (§10.2)
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> root = fixture.announced_fragment();
+    ASSERT_NE(root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> announced;
+    ASSERT_HRESULT_SUCCEEDED(root->Navigate(NavigateDirection_FirstChild, announced.GetAddressOf()));
+    ASSERT_NE(announced.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> simple = WindowFixture::simple_of(announced.Get());
+    ASSERT_NE(simple.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IUnknown> pattern;
+    ASSERT_HRESULT_SUCCEEDED(simple->GetPatternProvider(UIA_TogglePatternId, pattern.GetAddressOf()));
+    ASSERT_NE(pattern.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IToggleProvider> toggle;
+    ASSERT_HRESULT_SUCCEEDED(pattern.As(&toggle));
+    Microsoft::WRL::ComPtr<IToggleProvider> direct;
+    ASSERT_HRESULT_SUCCEEDED(simple->QueryInterface(IID_PPV_ARGS(direct.GetAddressOf())));
+    EXPECT_NE(direct.Get(), nullptr);
+    ToggleState state = ToggleState_Indeterminate;
+    ASSERT_HRESULT_SUCCEEDED(toggle->get_ToggleState(&state));
+    EXPECT_EQ(state, ToggleState_On);
+    // assert the accelerator stays the key a reader hears beside the marked state (§10.2, §18.5)
+    VARIANT accelerator{};
+    ASSERT_HRESULT_SUCCEEDED(simple->GetPropertyValue(UIA_AcceleratorKeyPropertyId, &accelerator));
+    ASSERT_EQ(accelerator.vt, VT_BSTR);
+    EXPECT_STREQ(accelerator.bstrVal, L"Ctrl+G");
+    VariantClear(&accelerator);
+    // act
+    ASSERT_HRESULT_SUCCEEDED(toggle->Toggle());
+    // assert the action the row registered ran (§10.1)
+    EXPECT_TRUE(toggled);
+}
+
+TEST(Win32AccessibilityRole, APlainMenuRowAdvertisesNoToggleOrExpansion) {
+    // arrange a plain leaf menu row, which has neither a mark nor a branch (§10.1, §18.2)
+    WindowFixture fixture;
+    ASSERT_NE(fixture.window(), nullptr);
+    SemanticTree tree;
+    tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(0)->set_name("Copy");
+    // act
+    fixture.adapter().publish(tree);
+    // assert the provider refuses both patterns through the com interface query (§10.2)
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> root = fixture.announced_fragment();
+    ASSERT_NE(root.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderFragment> announced;
+    ASSERT_HRESULT_SUCCEEDED(root->Navigate(NavigateDirection_FirstChild, announced.GetAddressOf()));
+    ASSERT_NE(announced.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IRawElementProviderSimple> simple = WindowFixture::simple_of(announced.Get());
+    ASSERT_NE(simple.Get(), nullptr);
+    Microsoft::WRL::ComPtr<IToggleProvider> toggle;
+    EXPECT_EQ(simple->QueryInterface(IID_PPV_ARGS(toggle.GetAddressOf())), E_NOINTERFACE);
+    Microsoft::WRL::ComPtr<IExpandCollapseProvider> expand;
+    EXPECT_EQ(simple->QueryInterface(IID_PPV_ARGS(expand.GetAddressOf())), E_NOINTERFACE);
 }
 
 TEST(Win32AccessibilityRole, AListAnnouncesAsAList) {

@@ -242,8 +242,32 @@ namespace albor
         // the thickness of a menu separator rule (§6.1)
         float menu_separator_width = 1.0f;
 
-        // the largest height a popup owner lets a menu reach before it scrolls, where zero is unbounded (§8.2)
+        // the largest height a menu reaches before it scrolls, where zero is unbounded (§8.2)
         float menu_maximum_height = 0.0f;
+
+        // the leading column a check, a radio mark or an icon occupies inside every row (§8.2)
+        float menu_gutter = 20.0f;
+
+        // the square an icon occupies inside the leading column (§8.2)
+        float menu_icon_size = 16.0f;
+
+        // the square a check or radio mark occupies inside the leading column (§8.4)
+        float menu_check_size = 12.0f;
+
+        // how wide a check or radio mark strokes, where zero draws no mark (§8.4)
+        float menu_check_stroke = 2.0f;
+
+        // the gap between a label and the accelerator text at the trailing edge (§8.2)
+        float menu_accelerator_gap = 24.0f;
+
+        // the corner a menu row plate is drawn with, which is what rounds the hover fill (§6.2)
+        float menu_item_radius = 4.0f;
+
+        // the trailing column a submenu arrow occupies inside a row (§8.2)
+        float menu_submenu_arrow = 10.0f;
+
+        // the chevron a scrolling menu draws at its top and bottom edges (§6.1)
+        float menu_scroll_arrow = 6.0f;
     };
 
     // the colours a theme resolves by role, which is what lets a widget ask instead of carry a literal (§6.1)
@@ -353,6 +377,12 @@ namespace albor
 
         // the border a panel strokes, per state, which separates a card from the surface (§8.4)
         Color panel_border[5] = {Color{0.27f, 0.30f, 0.36f, 1.0f}, Color{0.32f, 0.36f, 0.43f, 1.0f}, Color{0.23f, 0.26f, 0.31f, 1.0f}, Color{0.24f, 0.26f, 0.30f, 1.0f}, Color{0.28f, 0.31f, 0.37f, 1.0f}};
+
+        // the hover and press plate a menu row draws over the card, per state (§6.1)
+        Color menu_item_plate[5] = {Color::rgba(0.20f, 0.55f, 0.90f, 0.0f), Color::rgba(0.20f, 0.55f, 0.90f, 0.16f), Color::rgba(0.20f, 0.55f, 0.90f, 0.28f), Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), Color::rgba(0.20f, 0.55f, 0.90f, 0.0f)};
+
+        // the rule a menu separator draws between groups (§6.1)
+        Color menu_separator = Color{0.55f, 0.58f, 0.64f, 0.45f};
     };
 
     // the platform preset a theme is built through, which decides the face style and the metrics (§8.4)
@@ -753,8 +783,41 @@ namespace albor
         // replace the thickness of a menu separator rule (§6.1)
         void set_menu_separator_width(float value);
 
-        // replace the largest height a popup owner lets a menu reach, where zero is unbounded (§8.2)
+        // replace the largest height a menu reaches before it scrolls, where zero is unbounded (§8.2)
         void set_menu_maximum_height(float value);
+
+        // replace the leading column a check, a radio mark or an icon occupies (§8.2)
+        void set_menu_gutter(float value);
+
+        // replace the square an icon occupies inside a menu row (§8.2)
+        void set_menu_icon_size(float value);
+
+        // replace the square a check or radio mark occupies inside a menu row (§8.4)
+        void set_menu_check_size(float value);
+
+        // replace how wide a check or radio mark strokes (§8.4)
+        void set_menu_check_stroke(float value);
+
+        // replace the gap between a menu label and its accelerator (§8.2)
+        void set_menu_accelerator_gap(float value);
+
+        // replace the corner a menu row plate is drawn with (§6.2)
+        void set_menu_item_radius(float value);
+
+        // replace the trailing column a submenu arrow occupies (§8.2)
+        void set_menu_submenu_arrow(float value);
+
+        // replace the chevron a scrolling menu draws at its edges (§6.1)
+        void set_menu_scroll_arrow(float value);
+
+        // replace the normal plate a menu row draws over the card (§6.1)
+        void set_menu_item_plate(Color value);
+
+        // replace one state of the menu row plate, which a preset shapes (§6.1)
+        void set_menu_item_plate(ControlState state, Color value);
+
+        // replace the rule a menu separator draws (§6.1)
+        void set_menu_separator(Color value);
 
         // replace how wide a focus ring strokes, which is what makes it readable (§6.1)
         void set_focus_ring_width(float value);

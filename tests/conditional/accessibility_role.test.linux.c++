@@ -1607,6 +1607,62 @@ TEST_F(AtspiBridge, AMenuAnnouncesItsRoleAndRowAccelerator) {
     EXPECT_TRUE(activated);
 }
 
+TEST_F(AtspiBridge, ASubmenuRowExposesExpandAndCollapse) {
+    // arrange an expanded submenu row, which a reader opens and closes through the action interface (§10.1, §10.2)
+    ASSERT_TRUE(attach());
+    SemanticTree tree;
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(row)->set_name("More");
+    tree.mutable_at(row)->set_expanded(true);
+    int expansions = 0;
+    int collapses = 0;
+    (void)tree.mutable_at(row)->add_action("expand", [&expansions] { expansions++; });
+    (void)tree.mutable_at(row)->add_action("collapse", [&collapses] { collapses++; });
+    m_adapter->publish(tree);
+    // assert the row announces the expandable and expanded states (§10.2)
+    const std::optional<std::vector<std::uint32_t>> state = m_client.state(bus_name(), node_path(row));
+    ASSERT_TRUE(state.has_value());
+    EXPECT_TRUE(AtspiClient::has_state(*state, 9U));
+    EXPECT_TRUE(AtspiClient::has_state(*state, 10U));
+    EXPECT_TRUE(AtspiClient::has_state(*state, 42U));
+    // act the reader asks for both actions (§10.2)
+    ASSERT_TRUE(m_client.do_action(bus_name(), node_path(row), 0).value_or(false));
+    ASSERT_TRUE(m_client.do_action(bus_name(), node_path(row), 1).value_or(false));
+    // the actions run on the next publication, which is where the ui thread marshals them (§10.2)
+    m_adapter->publish(tree);
+    // assert both actions ran, which is what a reader asks for (§10.2)
+    EXPECT_EQ(expansions, 1);
+    EXPECT_EQ(collapses, 1);
+}
+
+TEST_F(AtspiBridge, AMarkedMenuRowAnnouncesItsCheckState) {
+    // arrange a checked menu row, which a reader toggles through the action interface (§10.1, §8.4)
+    ASSERT_TRUE(attach());
+    SemanticTree tree;
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(row)->set_name("Grid");
+    tree.mutable_at(row)->set_value("Ctrl+G");
+    tree.mutable_at(row)->set_check(CheckState::Checked);
+    int toggles = 0;
+    (void)tree.mutable_at(row)->add_action("toggle", [&toggles] { toggles++; });
+    m_adapter->publish(tree);
+    // assert the row announces the checkable and checked states (§10.2)
+    const std::optional<std::vector<std::uint32_t>> state = m_client.state(bus_name(), node_path(row));
+    ASSERT_TRUE(state.has_value());
+    EXPECT_TRUE(AtspiClient::has_state(*state, 41U));
+    EXPECT_TRUE(AtspiClient::has_state(*state, 4U));
+    // assert the accelerator stays the key binding beside the state (§10.2, §18.5)
+    const std::optional<std::string> binding = m_client.key_binding(bus_name(), node_path(row));
+    ASSERT_TRUE(binding.has_value());
+    EXPECT_EQ(*binding, "Ctrl+G");
+    // act the reader toggles the row (§10.2)
+    ASSERT_TRUE(m_client.do_action(bus_name(), node_path(row), 0).value_or(false));
+    // the action runs on the next publication, which is where the ui thread marshals it (§10.2)
+    m_adapter->publish(tree);
+    // assert the toggle action ran (§10.1)
+    EXPECT_EQ(toggles, 1);
+}
+
 TEST_F(AtspiBridge, ADisabledMenuRowAnnouncesItsDisabledState) {
     // arrange a disabled menu row, which a reader must announce as unavailable (§10.1, §18.2)
     ASSERT_TRUE(attach());

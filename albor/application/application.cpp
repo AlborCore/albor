@@ -342,14 +342,18 @@ namespace albor
         // the dispatch is bracketed, because a forwarded action may tear its window down (§4.2)
         m_dispatch_depth++;
         (void)target->dispatch_popup_key(event);
-        // an escape always dismisses the surface, even when the target consumed it to clear its row focus (§8.3)
+        // an escape dismisses the surface unless the live target closed only a nested level (§5.1, §8.3)
         if (event.key == Key::Escape) {
             event.handled = true;
-            (void)dismiss_owned_popups(owner);
+            auto* live = dynamic_cast<PopupKeyTarget*>(visible_popup_card(owner));
+            if (live == nullptr || live->popup_escape_dismisses())
+                (void)dismiss_owned_popups(owner);
         }
-        // a chosen row closes the surface after its action, which is what a menu activation means (§18.3)
+        // a chosen row closes the surface after its action, unless it only opened a submenu (§18.2, §18.3)
         else if (event.handled && (event.key == Key::Return || event.key == Key::Space)) {
-            (void)dismiss_owned_popups(owner);
+            auto* live = dynamic_cast<PopupKeyTarget*>(visible_popup_card(owner));
+            if (live == nullptr || live->popup_activation_dismisses())
+                (void)dismiss_owned_popups(owner);
         }
         m_dispatch_depth--;
         // a teardown the action requested is posted, because the window is still on its stack (§4.2)
@@ -425,6 +429,10 @@ namespace albor
         Window* window = m_windows.find(popup);
         if (window == nullptr || window->options().role != WindowRole::Popup)
             return;
+        // the card resets its nested level before the surface leaves, so a retained tree reopens fresh (§5.1, §18.2)
+        if (UiNode* card = popup_card(popup); card != nullptr)
+            if (auto* target = dynamic_cast<PopupKeyTarget*>(card); target != nullptr)
+                target->popup_did_close();
         // hiding keeps the stage alive, and the hide path cancels the drag before it goes (§5.1, §8.3)
         window->hide();
     }
@@ -985,9 +993,9 @@ namespace albor
             // a window an open modal constrains receives no input at all, which is what modality means (§5.1, AD-08)
             if (input_blocked(handle))
                 return;
-            // a press on the window dismisses the popups it owns unless it landed on their trigger (§5.2)
-            if (event.kind == EventKind::PointerDown) {
-                // the dismissal reaches a closer, which may tear this window down while it raises the press (§4.2)
+            // a press or a wheel on the window dismisses the popups it owns unless it landed on their trigger (§5.2)
+            if (event.kind == EventKind::PointerDown || event.kind == EventKind::Wheel) {
+                // the dismissal reaches a closer, which may tear this window down while it raises the event (§4.2)
                 m_dispatch_depth++;
                 (void)dismiss_popups_outside_anchor(handle, event.position);
                 m_dispatch_depth--;
@@ -1042,6 +1050,10 @@ namespace albor
                 // a dismissed popup leaves the active automation tree, which falls back to its owner (§10.3)
                 if (WindowStage* owner_stage = stage(handle); owner_stage != nullptr)
                     owner_stage->set_automation_visible(false);
+                // the card resets its nested level before the retained tree is shown again (§5.1, §18.2)
+                if (UiNode* card = popup_card(handle); card != nullptr)
+                    if (auto* target = dynamic_cast<PopupKeyTarget*>(card); target != nullptr)
+                        target->popup_did_close();
                 if (on_native_closed)
                     on_native_closed();
                 return;

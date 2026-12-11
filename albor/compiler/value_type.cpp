@@ -517,8 +517,8 @@ namespace albor::compiler
         // a menu is the in-tree ordered set of rows, which a shell hosts (§18.2)
         catalog.m_types.push_back(ElementType{// the name the author writes after an element keyword (§11.1)
                                               .name = "Menu",
-                                              // the inset, the gap and the face are what a menu exposes (§8, §18.2)
-                                              .properties = {ElementProperty{.name = "padding", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "spacing", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "background", .type = scalar(TypeKind::Color), .assignable = true}, ElementProperty{.name = "corner_radius", .type = scalar(TypeKind::Float), .assignable = true}},
+                                              // a menu exposes its inset, gap, face and ceiling (§8, §18.2)
+                                              .properties = {ElementProperty{.name = "padding", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "spacing", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "background", .type = scalar(TypeKind::Color), .assignable = true}, ElementProperty{.name = "corner_radius", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "maximum_height", .type = scalar(TypeKind::Float), .assignable = true}},
                                               // a menu raises no signal of its own (§18.2)
                                               .signals = {},
                                               // a menu holds the rows and separators it stacks (§18.2)
@@ -526,8 +526,8 @@ namespace albor::compiler
         // a menu item presents one shared command, which is the row of the menu (§18.1)
         catalog.m_types.push_back(ElementType{// the name the author writes after an element keyword (§11.1)
                                               .name = "MenuItem",
-                                              // a row exposes its label, command and shortcut (§18.2)
-                                              .properties = {ElementProperty{.name = "text", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "command", .type = scalar(TypeKind::Command), .assignable = true}, ElementProperty{.name = "shortcut", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "disabled", .type = scalar(TypeKind::Bool), .assignable = true}},
+                                              // a row exposes its label, command, shortcut, mark, icon and default (§18.2)
+                                              .properties = {ElementProperty{.name = "text", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "command", .type = scalar(TypeKind::Command), .assignable = true}, ElementProperty{.name = "shortcut", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "disabled", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "checked", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "checkable", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "radio_group", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "default", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "icon", .type = scalar(TypeKind::Image), .assignable = true}},
                                               // a row raises an activation, because it carries the action (§18.2)
                                               .signals = {ElementSignal{.name = "activated", .parameter_types = {}, .parameter_names = {}}},
                                               // a row is a leaf, so it takes no children (§18.2)

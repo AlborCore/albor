@@ -1,9 +1,14 @@
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "albor/application/application.h"
+#include "albor/commands/command.h"
+#include "albor/commands/shortcut.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "examples/chart/waveform_widget.h"
 
 int main() {
@@ -21,6 +26,49 @@ int main() {
         std::fprintf(stderr, "chart: the window could not be created\n");
         return 1;
     }
+    // the chart menu presents one shared command per row, which is the action object three consumers bind (§18.1)
+    albor::CommandRegistry& commands = application.commands();
+    const std::unique_ptr<albor::Command> zoom_in = commands.declare("chart.zoom_in", "Zoom In");
+    zoom_in->set_action([](const albor::CommandInvocation&) { std::printf("chart: zoom in\n"); });
+    const std::unique_ptr<albor::Command> zoom_out = commands.declare("chart.zoom_out", "Zoom Out");
+    zoom_out->set_action([](const albor::CommandInvocation&) { std::printf("chart: zoom out\n"); });
+    // the command stays visible while it is disabled, which is the state the menu row presents (§18.2)
+    zoom_out->set_enabled(false);
+    const std::unique_ptr<albor::Command> reset = commands.declare("chart.reset_view", "Reset View");
+    reset->set_action([](const albor::CommandInvocation&) { std::printf("chart: reset view\n"); });
+    // the accelerator table spells the rows, which is the one display rule the menu follows (§18.5)
+    (void)commands.bind_shortcut(albor::Shortcut{.key = albor::Key::One, .modifiers = albor::Modifiers{.command = true}}, "chart.zoom_in");
+    (void)commands.bind_shortcut(albor::Shortcut{.key = albor::Key::Two, .modifiers = albor::Modifiers{.command = true}}, "chart.zoom_out");
+    (void)commands.bind_shortcut(albor::Shortcut{.key = albor::Key::Zero, .modifiers = albor::Modifiers{.command = true}}, "chart.reset_view");
+    // the popup is rebuilt fresh on every request, because the platform caches an anchor and an extent (§5.1)
+    albor::WindowHandle context_popup{};
+    widget->set_on_context_menu([&application, widget, &commands, &context_popup, &zoom_in, &zoom_out, &reset](albor::Point point) {
+        // a stale surface is released first, so a second request opens at the new point (§5.1)
+        if (context_popup.valid())
+            application.destroy_popup(context_popup);
+        // the card hangs from the requested point, which is the anchor the owner reports (§8.3)
+        const albor::Point anchor{.x = widget->bounds().x + point.x, .y = widget->bounds().y + point.y};
+        context_popup = application.open_popup(
+            *widget, albor::Rect::from_origin_size(anchor, albor::Size{1.0f, 1.0f}), albor::Size{220.0f, 190.0f},
+            [&application, &commands, &context_popup, &zoom_in, &zoom_out, &reset](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+                auto menu = std::make_unique<albor::Menu>(&engine, &text);
+                // a chosen leaf closes the whole popup, while a branch keeps it open (§18.3)
+                menu->set_on_activating([&application, &context_popup] { application.close_popup(context_popup); });
+                // the command rows take their accelerators from the table, which is the shared display rule (§18.5)
+                menu->add_item(*zoom_in, &commands.shortcuts());
+                menu->add_item(*zoom_out, &commands.shortcuts());
+                menu->add_separator();
+                // the nested branch proves the cascade, which the menu places beside its row (§18.2)
+                albor::Menu& more = menu->add_submenu("More");
+                more.add_item(*reset, &commands.shortcuts());
+                // the check row keeps its state visible while the menu is open (§8.4)
+                albor::MenuItem& grid = menu->add_item("Show Grid");
+                grid.set_checkable(true);
+                grid.set_checked(true);
+                return menu;
+            },
+            albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    });
     // the generated signal slot is wired here, which is how a host reacts to a selection (§11.2)
     widget->set_on_selection_changed([](float time_pos) { std::printf("chart: selection at %.1fs\n", time_pos); });
     // a timer pushes a new snapshot and raises the selection signal, which the generated facade publishes (§4.2, §11.2)
