@@ -308,6 +308,9 @@ TEST(Win32AccessibilityRole, ACheckboxStillAnnouncesItsCheckStateAsItsToggleStat
     ASSERT_NE(pattern.Get(), nullptr);
     Microsoft::WRL::ComPtr<IToggleProvider> toggle;
     ASSERT_HRESULT_SUCCEEDED(pattern.As(&toggle));
+    Microsoft::WRL::ComPtr<IToggleProvider> direct;
+    ASSERT_HRESULT_SUCCEEDED(simple->QueryInterface(IID_PPV_ARGS(direct.GetAddressOf())));
+    EXPECT_NE(direct.Get(), nullptr);
     ToggleState state = ToggleState_Off;
     ASSERT_HRESULT_SUCCEEDED(toggle->get_ToggleState(&state));
     EXPECT_EQ(state, ToggleState_On);
@@ -510,6 +513,9 @@ TEST(Win32AccessibilityRole, AComboBoxExposesExpandAndCollapse) {
     ASSERT_NE(pattern.Get(), nullptr);
     Microsoft::WRL::ComPtr<IExpandCollapseProvider> popup;
     ASSERT_HRESULT_SUCCEEDED(pattern.As(&popup));
+    Microsoft::WRL::ComPtr<IExpandCollapseProvider> direct;
+    ASSERT_HRESULT_SUCCEEDED(simple->QueryInterface(IID_PPV_ARGS(direct.GetAddressOf())));
+    EXPECT_NE(direct.Get(), nullptr);
     ASSERT_HRESULT_SUCCEEDED(popup->Expand());
     EXPECT_TRUE(expanded);
     ASSERT_HRESULT_SUCCEEDED(popup->Collapse());

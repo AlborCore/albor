@@ -837,6 +837,7 @@ namespace albor
         theme.set_menu_item_radius(6.0f);
         theme.set_menu_submenu_arrow(12.0f);
         theme.set_menu_scroll_arrow(8.0f);
+        theme.set_menu_item_plate(plate);
         theme.set_menu_item_plate(ControlState::Hovered, plate);
         theme.set_menu_separator(rule);
         // assert every token lands in its slot (§8.2)
@@ -848,7 +849,8 @@ namespace albor
         EXPECT_FLOAT_EQ(theme.metrics().menu_item_radius, 6.0f);
         EXPECT_FLOAT_EQ(theme.metrics().menu_submenu_arrow, 12.0f);
         EXPECT_FLOAT_EQ(theme.metrics().menu_scroll_arrow, 8.0f);
-        // assert the palette roles answer the state and the rule (§6.1)
+        // assert the palette roles answer the normal, state and rule entries (§6.1)
+        EXPECT_EQ(theme.palette().menu_item_plate[state_index(ControlState::Normal)], plate);
         EXPECT_EQ(theme.palette().menu_item_plate[state_index(ControlState::Hovered)], plate);
         EXPECT_EQ(theme.palette().menu_separator, rule);
         // act the three presets shape their own menu proportion and accent wash (§8.4)

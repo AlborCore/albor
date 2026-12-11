@@ -10647,13 +10647,16 @@ TEST(MenuChecks, AnEmptyMenuLeavesTraversalToTheApplication) {
     Event home{.kind = EventKind::KeyDown, .key = Key::Home};
     Event end{.kind = EventKind::KeyDown, .key = Key::End};
     Event typed{.kind = EventKind::KeyDown, .key = Key::C};
+    Event down{.kind = EventKind::KeyDown, .key = Key::ArrowDown};
     menu.dispatch_event(home);
     menu.dispatch_event(end);
     menu.dispatch_event(typed);
+    menu.dispatch_event(down);
     // assert none of the keys is claimed by an empty menu (§8.3)
     EXPECT_FALSE(home.handled);
     EXPECT_FALSE(end.handled);
     EXPECT_FALSE(typed.handled);
+    EXPECT_FALSE(down.handled);
 }
 
 TEST(MenuChecks, ATypedCharacterSkipsDisabledRows) {
@@ -11457,6 +11460,12 @@ TEST(MenuChecks, ASubmenuCascadesBesideItsRow) {
     EXPECT_TRUE(row->expanded());
     EXPECT_TRUE(row->semantic_node().expanded());
     EXPECT_GE(submenu.bounds().x, menu->bounds().x + menu->bounds().width);
+    // act the parent paints while its child card is open (§18.2)
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{400.0f, 300.0f}, 1.0f));
+    menu->render(recorder);
+    // assert the cascade is part of the recorded scene (§6.1)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    EXPECT_FALSE(scene->commands().empty());
 }
 
 TEST(MenuChecks, ASubmenuFlipsLeftAtTheRootEdge) {
@@ -11527,6 +11536,10 @@ TEST(MenuChecks, RightEntersASubmenuAndLeftReturns) {
     ASSERT_TRUE(submenu.visible());
     EXPECT_TRUE(zoom.focused());
     EXPECT_FALSE(row->focused());
+    // act an explicit open of the already visible child keeps it and focuses its first row (§18.2)
+    row->open_submenu();
+    EXPECT_TRUE(submenu.visible());
+    EXPECT_TRUE(zoom.focused());
     // act the left arrow returns to the row that opened the branch (§18.2)
     Event left{.kind = EventKind::KeyDown, .key = Key::ArrowLeft};
     menu.dispatch_event(left);
@@ -11684,6 +11697,15 @@ TEST(MenuChecks, FocusTraversalKeepsTheRowInTheViewport) {
     menu.arrange(card);
     // assert the focused row now sits inside the card (§8.3)
     EXPECT_LE(last->bounds().y + last->bounds().height, card.y + card.height);
+    // act the home key moves the ring back to the top row (§8.3)
+    Event home{.kind = EventKind::KeyDown, .key = Key::Home};
+    menu.dispatch_event(home);
+    // assert the viewport returned to the top, which is the upward ensure-visible path (§8.3)
+    EXPECT_TRUE(home.handled);
+    EXPECT_FLOAT_EQ(menu.scroll_offset(), 0.0f);
+    // act a zero move and an unchanged jump ask for no frame (§8.2)
+    EXPECT_FALSE(menu.scroll_by(0.0f));
+    EXPECT_FALSE(menu.scroll_to(menu.scroll_offset()));
 }
 
 TEST(MenuChecks, ScrollChevronsDrawOnlyWhileTheRowsOverflow) {
@@ -11708,6 +11730,8 @@ TEST(MenuChecks, ScrollChevronsDrawOnlyWhileTheRowsOverflow) {
     EXPECT_EQ(fit_chevrons, 0U);
     // arrange a menu whose rows overflow, which draws the affordance (§8.2)
     Menu scrolling(&engine, &text_engine);
+    Theme chevron_theme;
+    scrolling.set_theme(&chevron_theme);
     for (int index = 0; index < 5; index++)
         scrolling.add_item("Row " + std::to_string(index));
     scrolling.set_maximum_height(50.0f);
@@ -11798,6 +11822,8 @@ TEST(MenuChecks, AnIconRowDrawsItsPicture) {
     ResourceFactory factory;
     std::uint8_t pixels[2 * 2 * 4]{};
     Menu menu(&engine, &text_engine);
+    Theme icon_theme;
+    menu.set_theme(&icon_theme);
     MenuItem& row = menu.add_item("Copy", "icon_row");
     row.set_icon(factory.create_image(2, 2, ImageFormat::RGBA8, pixels));
     Size measured{};
@@ -12050,6 +12076,106 @@ TEST(MenuChecks, ADisabledRowDimsItsLabel) {
     EXPECT_FLOAT_EQ(disabled_color.blue, enabled_color.blue * 0.55f);
 }
 
+TEST(MenuChecks, ARowAnswersItsSmallStateAccessors) {
+    // arrange a local row, which can carry a mark, an icon, a handler and the pointer states (§8.3, §8.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    ResourceFactory factory;
+    std::uint8_t pixels[2 * 2 * 4]{};
+    MenuItem row(&engine, &text_engine, "Copy", "copy_row");
+    // act assert a visible enabled row takes focus and a disabled one does not (§8.3)
+    EXPECT_TRUE(row.accepts_focus());
+    row.set_disabled(true);
+    EXPECT_FALSE(row.accepts_focus());
+    row.set_disabled(false);
+    // act a leaf row ignores the submenu open and close requests, because it has no branch (§18.2)
+    row.open_submenu();
+    row.close_submenu(true);
+    EXPECT_FLOAT_EQ(row.corner_radius(), 0.0f);
+    // act a marked row becomes checkable and an explicit style clear removes the mark (§8.4)
+    EXPECT_FALSE(row.checkable());
+    row.set_checked(true);
+    EXPECT_TRUE(row.checkable());
+    EXPECT_TRUE(row.checked());
+    row.set_check_style(MenuItemCheckStyle::None);
+    EXPECT_FALSE(row.checkable());
+    // act a radio row keeps its mark when its group is cleared (§8.4)
+    row.set_radio_group("view");
+    EXPECT_EQ(row.check_style(), MenuItemCheckStyle::Radio);
+    row.set_radio_group({});
+    EXPECT_EQ(row.check_style(), MenuItemCheckStyle::Radio);
+    // act the icon and the local handler are both readable back (§6.4, §8.3)
+    const std::shared_ptr<const ImageResource> icon = factory.create_image(2, 2, ImageFormat::RGBA8, pixels);
+    row.set_icon(icon);
+    EXPECT_EQ(row.icon(), icon);
+    Size icon_size{};
+    row.measure(SizeConstraints::unconstrained(), icon_size);
+    EXPECT_FLOAT_EQ(icon_size.height, 22.0f);
+    int runs = 0;
+    row.set_on_invoke([&runs] { runs++; });
+    ASSERT_TRUE(row.semantic_node().invoke("activate"));
+    EXPECT_EQ(runs, 1);
+    // act the pointer hover and press states resolve the unthemed plate (§6.1)
+    Event enter{.kind = EventKind::PointerEnter, .position = Point{1.0f, 1.0f}};
+    row.dispatch_event(enter);
+    EXPECT_EQ(row.background(), Color::rgba(0.20f, 0.55f, 0.90f, 0.16f));
+    Event press{.kind = EventKind::PointerDown, .position = Point{1.0f, 1.0f}};
+    row.dispatch_event(press);
+    EXPECT_EQ(row.background(), Color::rgba(0.20f, 0.55f, 0.90f, 0.28f));
+}
+
+TEST(MenuChecks, AParentRowPaintsItsAcceleratorAndSubmenuArrow) {
+    // arrange an unthemed menu row with an accelerator and a branch, which both draw (§18.2, §18.5)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    Theme row_theme;
+    menu.set_theme(&row_theme);
+    MenuItem& copy = menu.add_item("Copy", "copy_row");
+    copy.set_shortcut_text("Cmd+C");
+    menu.add_submenu("More", "more_row");
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert the accelerator text and the submenu chevron are both recorded (§18.2, §18.5)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    std::size_t texts = 0;
+    std::size_t chevrons = 0;
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() == DrawCommandKind::Text)
+            texts++;
+        if (command.kind() == DrawCommandKind::Polyline)
+            chevrons++;
+    }
+    EXPECT_GE(texts, 2U);
+    EXPECT_GE(chevrons, 1U);
+}
+
+TEST(MenuChecks, ADisabledMarkIsDimmedWithTheLabel) {
+    // arrange a checked disabled row, whose mark fades with its text (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    MenuItem row(&engine, &text_engine, "Grid", "grid_row");
+    row.set_checkable(true);
+    row.set_checked(true);
+    row.set_disabled(true);
+    row.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 22.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    // act
+    row.render(recorder);
+    // assert the mark records with the faded label colour (§6.1)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    const DrawCommand* mark = nullptr;
+    for (const DrawCommand& command : scene->commands())
+        if (command.kind() == DrawCommandKind::Polyline)
+            mark = &command;
+    ASSERT_NE(mark, nullptr);
+    EXPECT_NEAR(mark->polyline_geometry().stroke.color.red, 0.92f * 0.55f, 0.001f);
+}
+
 TEST(MenuChecks, AFocusedRowKeepsItsRingInsideTheCardClip) {
     // arrange a themed focused row at the menu edge, whose ring paints outside its bounds (§8.3)
     BindingEngine engine;
@@ -12083,6 +12209,152 @@ TEST(MenuChecks, AFocusedRowKeepsItsRingInsideTheCardClip) {
     EXPECT_LE(clip.y, rect.y);
     EXPECT_GE(clip.x + clip.width, rect.x + rect.width);
     EXPECT_GE(clip.y + clip.height, rect.y + rect.height);
+}
+
+TEST(MenuChecks, AnUnthemedSeparatorUsesTheFallbackMetricsAndIsInert) {
+    // arrange an unthemed separator, which keeps the literals the widget always used (§6.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    MenuSeparator separator(&engine);
+    Menu menu(&engine, &text_engine);
+    // act assert the fallback metrics and the inert input surface (§6.1, §8.3)
+    EXPECT_FLOAT_EQ(separator.inset(), 0.0f);
+    EXPECT_FLOAT_EQ(separator.width(), 1.0f);
+    EXPECT_FALSE(separator.hit_test(Point{1.0f, 1.0f}));
+    EXPECT_FALSE(separator.accepts_focus());
+    // assert a menu is a container, so it takes no focus of its own (§8.3)
+    EXPECT_FALSE(menu.accepts_focus());
+}
+
+TEST(MenuChecks, AHiddenSubmenuRowClosesItsBranch) {
+    // arrange an open branch whose owner row leaves the menu (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(row, nullptr);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    row->open_submenu();
+    ASSERT_TRUE(submenu.visible());
+    // act the row is hidden, which the arrange pass has to notice (§18.2)
+    row->set_visible(false);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    // assert the child closed with the row that named it (§18.2)
+    EXPECT_FALSE(submenu.visible());
+}
+
+TEST(MenuChecks, SwitchingBranchesClosesTheOpenOne) {
+    // arrange two sibling submenu rows, of which one is open (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    Menu& first_branch = menu.add_submenu("First", "first_row");
+    first_branch.add_item("One", "one_row");
+    Menu& second_branch = menu.add_submenu("Second", "second_row");
+    second_branch.add_item("Two", "two_row");
+    auto* const first_row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    auto* const second_row = dynamic_cast<MenuItem*>(menu.child_at(2));
+    ASSERT_NE(first_row, nullptr);
+    ASSERT_NE(second_row, nullptr);
+    first_row->open_submenu();
+    ASSERT_TRUE(first_branch.visible());
+    // act the other row opens its branch (§18.2)
+    second_row->open_submenu();
+    // assert only one branch is open, because a menu shows one cascade at a time (§18.2)
+    EXPECT_FALSE(first_branch.visible());
+    EXPECT_TRUE(second_branch.visible());
+}
+
+TEST(MenuChecks, ALeavingPointerCancelsAHoverOpen) {
+    // arrange a delayed branch whose row the pointer leaves before the deadline (§18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    AnimationEngine animations;
+    Menu menu(&engine, &text_engine);
+    menu.set_animation_engine(&animations);
+    menu.set_submenu_hover_delay(std::chrono::milliseconds(100));
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    submenu.add_item("Zoom In", "zoom_row");
+    auto* const row = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(row, nullptr);
+    ASSERT_EQ(menu.submenu_hover_delay(), std::chrono::milliseconds(100));
+    // act the pointer enters and leaves before the timer fires (§18.2)
+    Event enter{.kind = EventKind::PointerEnter, .position = Point{1.0f, 1.0f}};
+    row->dispatch_event(enter);
+    Event leave{.kind = EventKind::PointerLeave, .position = Point{1.0f, 1.0f}};
+    row->dispatch_event(leave);
+    animations.advance(0.20f);
+    // assert the canceled hover opened nothing (§18.2)
+    EXPECT_FALSE(submenu.visible());
+    // act a zero delay opens at once, which is the detached-tree fallback (§18.2)
+    menu.set_submenu_hover_delay(std::chrono::milliseconds(0));
+    menu.set_submenu_hover_delay(std::chrono::milliseconds(0));
+    row->dispatch_event(enter);
+    // assert the row opened without waiting for a frame (§18.2)
+    EXPECT_TRUE(submenu.visible());
+    // act the pointer rests on the already open row, which needs no second timer (§18.2)
+    row->dispatch_event(enter);
+    EXPECT_TRUE(submenu.visible());
+}
+
+TEST(MenuChecks, AMenuOverlayPaintsAndTakesThePoint) {
+    // arrange a menu with one overlay above its rows (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    menu.add_item("Copy", "copy_row");
+    auto overlay = std::make_unique<Panel>(&engine);
+    Panel* const painted = overlay.get();
+    painted->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{10.0f, 10.0f}));
+    menu.add_overlay(std::move(overlay));
+    auto hidden_overlay = std::make_unique<Panel>(&engine);
+    hidden_overlay->set_visible(false);
+    menu.add_overlay(std::move(hidden_overlay));
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    // act assert the overlay is a hit and joins the painted subtree (§8.3)
+    EXPECT_TRUE(menu.hit_test(Point{5.0f, 5.0f}));
+    EXPECT_FALSE(menu.visual_bounds().empty());
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 200.0f}, 1.0f));
+    menu.render(recorder);
+    // assert the overlay's area is inside the recorded damage and the scene was recorded (§6.1)
+    EXPECT_TRUE(menu.visual_bounds().unioned(painted->bounds()) == menu.visual_bounds());
+    EXPECT_FALSE(recorder.scene()->commands().empty());
+}
+
+TEST(MenuChecks, AScrollingMenuReportsOutsideBandAndPaddingHits) {
+    // arrange a scrolling menu with a hidden row, which the hit test has to skip (§8.3)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    for (int index = 0; index < 5; index++)
+        menu.add_item("Row " + std::to_string(index));
+    MenuItem& hidden = menu.add_item("Hidden", "hidden_row");
+    hidden.set_visible(false);
+    menu.set_maximum_height(50.0f);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    const Rect card = Rect::from_origin_size(Point{0.0f, 0.0f}, measured);
+    menu.arrange(card);
+    menu.scroll_to(10.0f);
+    menu.arrange(card);
+    // act assert the outside, band, padding and visible-row answers (§8.3)
+    EXPECT_FALSE(menu.hit_test(Point{-10.0f, -10.0f}));
+    EXPECT_TRUE(menu.hit_test(Point{.x = card.x + menu.padding() + 1.0f, .y = card.y + menu.padding() + 1.0f}));
+    MenuItem* first = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(first, nullptr);
+    EXPECT_TRUE(menu.hit_test(Point{.x = first->bounds().x + 2.0f, .y = first->bounds().y + first->bounds().height * 0.5f}));
+    // act a hidden menu leaves every point outside its tree (§8.3)
+    menu.set_visible(false);
+    // assert the hidden menu answers no hit (§8.3)
+    EXPECT_FALSE(menu.hit_test(Point{1.0f, 1.0f}));
 }
 
 TEST(MenuChecks, AThemedRowTakesItsPlateAndRadius) {
@@ -12136,6 +12408,11 @@ TEST(MenuChecks, ASubmenuRowExposesExpandAndCollapse) {
     // assert the closed row exposes the open action and no expanded state (§10.1)
     EXPECT_FALSE(closed.expanded());
     EXPECT_TRUE(closed.has_action("expand"));
+    // act a reader activation also opens a submenu row, which is the same branch as a press (§18.2)
+    ASSERT_TRUE(closed.invoke("activate"));
+    EXPECT_TRUE(submenu.visible());
+    ASSERT_TRUE(closed.invoke("collapse"));
+    EXPECT_FALSE(submenu.visible());
     // act
     ASSERT_TRUE(closed.invoke("expand"));
     // assert the child opened and the row now announces the expanded state and the close action (§10.1)

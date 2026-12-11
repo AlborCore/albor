@@ -600,8 +600,67 @@ TEST(AccessibilityRole, AMarkedMenuRowKeepsItsAcceleratorAndMark) {
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     // the legacy attribute is the AppKit channel a checked menu item exposes (§10.2)
     NSString* mark = (NSString*)[(id)element accessibilityAttributeValue:@"AXMenuItemMarkChar"];
+    // assert another attribute falls back to the base element rather than the menu mark (§10.2)
+    id fallback = [(id)element accessibilityAttributeValue:@"AXRole"];
+    EXPECT_TRUE(fallback == nil || [fallback isEqual:NSAccessibilityMenuItemRole]);
 #pragma clang diagnostic pop
     EXPECT_STREQ(mark.UTF8String, "\u2713");
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+TEST(AccessibilityRole, AMenuMarkAttributeCoversItsStates) {
+    // arrange a menu row tree, whose mark attribute has to answer checked, unchecked and non-menu nodes (§10.2)
+    WindowFixture fixture;
+    SemanticTree tree;
+    tree.add(SemanticNode{SemanticRole::MenuItem});
+    tree.mutable_at(0)->set_name("Grid");
+    tree.mutable_at(0)->set_check(CheckState::Checked);
+    // act
+    fixture.adapter->publish(tree);
+    // assert the attribute name is advertised and the checked mark is the check glyph (§10.2)
+    NSArray* roots = announced_children(fixture.window);
+    ASSERT_EQ(roots.count, 1U);
+    NSView* element = (NSView*)roots.firstObject;
+    NSArray* names = [(id)element accessibilityAttributeNames];
+    EXPECT_TRUE([names containsObject:@"AXMenuItemMarkChar"]);
+    NSString* checked = (NSString*)[(id)element accessibilityAttributeValue:@"AXMenuItemMarkChar"];
+    EXPECT_STREQ(checked.UTF8String, "\u2713");
+    // act an unchecked row publishes the empty mark (§8.4)
+    tree.mutable_at(0)->set_check(CheckState::Unchecked);
+    fixture.adapter->publish(tree);
+    NSView* unchecked_element = (NSView*)announced_children(fixture.window).firstObject;
+    NSString* unchecked = (NSString*)[(id)unchecked_element accessibilityAttributeValue:@"AXMenuItemMarkChar"];
+    EXPECT_STREQ(unchecked.UTF8String, "");
+    // act a non-menu node has no menu mark channel (§10.2)
+    SemanticTree button_tree;
+    button_tree.add(SemanticNode{SemanticRole::Button});
+    fixture.adapter->publish(button_tree);
+    NSView* button = (NSView*)announced_children(fixture.window).firstObject;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    EXPECT_TRUE([(id)button accessibilityAttributeValue:@"AXMenuItemMarkChar"] == nil);
+    // assert a non-menu node does not advertise the menu mark name either (§10.2)
+    EXPECT_FALSE([[(id)button accessibilityAttributeNames] containsObject:@"AXMenuItemMarkChar"]);
+#pragma clang diagnostic pop
+}
+
+#pragma clang diagnostic pop
+
+TEST(AccessibilityRole, AComboBoxAnnouncesItsExpandedState) {
+    // arrange an expanded combo box, which opens a popup like a submenu row (§10.1)
+    WindowFixture fixture;
+    SemanticTree tree;
+    tree.add(SemanticNode{SemanticRole::ComboBox});
+    tree.mutable_at(0)->set_expanded(true);
+    // act
+    fixture.adapter->publish(tree);
+    // assert the expanded flag reaches the AppKit channel (§10.2)
+    NSArray* roots = announced_children(fixture.window);
+    ASSERT_EQ(roots.count, 1U);
+    NSView* element = (NSView*)roots.firstObject;
+    NSNumber* expanded = [(id)element valueForKey:@"accessibilityExpanded"];
+    EXPECT_TRUE(expanded.boolValue);
 }
 
 TEST(AccessibilityRole, APlainMenuRowCarriesNoExpandedState) {

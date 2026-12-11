@@ -25,6 +25,7 @@
 #include "albor/semantics/semantic_provider.h"
 #include "albor/style/theme.h"
 #include "albor/text/text_engine.h"
+#include "albor/ui/popup_key_target.h"
 #include "albor/ui/scene_builder.h"
 #include "albor/ui/semantic_tree_builder.h"
 #include "albor/ui/tooltip_view.h"
@@ -4547,7 +4548,29 @@ TEST(MainWindow, AClosingPopupResetsAnOpenSubmenu) {
     EXPECT_FALSE(submenu->visible());
     ASSERT_NE(row, nullptr);
     EXPECT_FALSE(row->focused());
+    // act the branch is opened again and the platform dismisses the surface natively (§5.1)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowRight});
+    ASSERT_TRUE(submenu->visible());
+    application.window(popup)->dismiss_popup();
+    application.show_popup(popup);
+    // assert the native dismissal also reset the branch, which is the platform close path (§5.1, §18.2)
+    EXPECT_FALSE(submenu->visible());
+    EXPECT_FALSE(row->focused());
     // cleanup
     application.destroy_popup(popup);
     EXPECT_TRUE(application.destroy_window(owner));
+}
+
+TEST(MainWindow, APopupKeyTargetWithoutOverridesUsesTheDismissalDefaults) {
+    // arrange a popup target that only implements the key offer (§5.1)
+    struct Target final : albor::PopupKeyTarget
+    {
+        bool dispatch_popup_key(albor::Event&) override { return false; }
+    };
+    Target target;
+    // act assert the defaults keep the ordinary popup rules and the close hook is callable (§5.1)
+    EXPECT_TRUE(target.popup_escape_dismisses());
+    EXPECT_TRUE(target.popup_activation_dismisses());
+    target.popup_did_close();
 }
