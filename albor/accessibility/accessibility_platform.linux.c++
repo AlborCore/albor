@@ -19,6 +19,7 @@
 #include <dbus/dbus.h>
 
 #include "albor/core/env.h"
+#include "albor/semantics/semantic_action.h"
 
 namespace albor::accessibility::platform
 {
