@@ -263,6 +263,15 @@ namespace albor::compiler
                 bool negative = false;
                 // the literal is the value, when the assignment is a static one (§12.1)
                 const LiteralExpression* literal = find_literal(*assignment.value, negative);
+                // a translated run is a static label, which the preview shows as its source text (§9.2)
+                if (literal == nullptr) {
+                    // a translation is looked up before the named value sets, because it is a string (§9.2)
+                    if (const auto* translation = dynamic_cast<const TranslationExpression*>(assignment.value.get())) {
+                        // the source text is the default a reader sees without a catalogue (§9.2)
+                        ir.properties.push_back(devrt::IrProperty{.name = assignment.name, .value = translation->text});
+                        continue;
+                    }
+                }
                 // a named value member is static too, so it joins the node as the member the author wrote (§12.1)
                 if (literal == nullptr) {
                     // the resolved type names the set, and the set name does when no type pass ran (§11.1)
@@ -298,6 +307,9 @@ namespace albor::compiler
                 if (child == nullptr || !representable(*child))
                     return false;
             }
+            // a declaration is part of the tree the runtime installs, so it must be representable too (§8.3, §12.1)
+            if (node.context_menu != nullptr && !representable(*node.context_menu))
+                return false;
             // the node and its subtree are representable (§12.1)
             return true;
         }
@@ -343,6 +355,15 @@ namespace albor::compiler
                 bool negative = false;
                 // the literal is the value, when the assignment is a static one (§12.1)
                 const LiteralExpression* literal = find_literal(*assignment.value, negative);
+                // a translated run is a static label, which the preview shows as its source text (§9.2)
+                if (literal == nullptr) {
+                    // a translation is looked up before the named value sets, because it is a string (§9.2)
+                    if (const auto* translation = dynamic_cast<const TranslationExpression*>(assignment.value.get())) {
+                        // the source text is the default a reader sees without a catalogue (§9.2)
+                        ir.properties.push_back(devrt::IrProperty{.name = assignment.name, .value = translation->text});
+                        continue;
+                    }
+                }
                 // a named value member is static too, so it joins the node as the member the author wrote (§12.1)
                 if (literal == nullptr) {
                     // the resolved type names the set, and the set name does when no type pass ran (§11.1)
@@ -364,6 +385,9 @@ namespace albor::compiler
             for (const std::shared_ptr<CheckedNode>& child : node.children)
                 // the child is serialized by the same walk, which is the whole recursion (§12.1)
                 ir.children.push_back(to_ir(*child));
+            // a declaration joins as a child the runtime installs rather than lays out (§8.3, §12.1)
+            if (node.context_menu != nullptr)
+                ir.children.push_back(to_ir(*node.context_menu));
             // the node is the serialized element (§12.1)
             return ir;
         }

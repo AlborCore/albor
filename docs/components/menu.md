@@ -230,6 +230,54 @@ The root menu owns the hook for the whole cascade: a leaf action in a submenu ru
 navigation step and does not run the hook. When the popup leaves the screen, `popup_did_close()`
 closes every open submenu and clears the cascade focus, so a retained surface reopens collapsed.
 
+## ContextMenu
+
+`ContextMenu` is the declaration a capable control owns. It is not the in-tree `Menu`: it is never
+measured, arranged, painted or hit tested, and it never becomes a child of the control. TextField
+is the first control that opts in; the capability is a catalog flag, so later controls can accept
+the same declaration without a syntax change.
+
+```text
+TextField {
+    ContextMenu {
+        standard_items: true;
+        MenuItem { text: @tr("Run"); command: run; }
+        MenuSeparator { }
+        MenuItem { text: @tr("Reveal"); on_activated: { reveal_requested(); } }
+    }
+}
+```
+
+| property | type | notes |
+| --- | --- | --- |
+| `standard_items` | `bool` | include the control's standard group; default `true` |
+| `padding` | `float` | inset between the card edge and its rows |
+| `spacing` | `float` | gap between two rows |
+| `background` | `color` | the menu face |
+| `corner_radius` | `float` | the face radius |
+| `border_width` | `float` | the card hairline |
+| `border_color` | `color` | the card hairline colour |
+| `drop_shadow` | `Shadow` | the card cast; an authored empty shadow removes it |
+| `maximum_height` | `float` | the card ceiling; zero is unbounded and the rows scroll |
+| `visible` | `bool` | whether the menu opens at all |
+
+The declaration accepts `MenuItem` and `MenuSeparator` rows. A row binds either a shared
+`command:` or a local `on_activated:` handler, never both. `id:` is the row identity, and the item
+model documented above is available. A row carries only that item surface plus the common
+`visible` and `tooltip`; other common node properties (alignment, opacity, borders, cast) are not
+carried by a context-menu row (E0447), and only `on_activated` is wired as a handler (E0448). A
+separator carries only its common `visible`. `if`/`Repeat` inside the declaration is rejected in
+the first cut, because the rows are built when the menu opens.
+
+The compiler lowers the declaration to native open-time builder code inside the component's
+implementation unit. No layout node, facade member or binding sink is generated, so editing the
+menu body or a row handler rebuilds only that unit. An authored `on_context_menu` handler and a
+declaration are mutually exclusive; the handler is the host escape hatch.
+
+The first consumer is [TextField](text-field.md#context-menu), which supplies the standard editing
+group. The framework card, row model, keyboard traversal, semantics, accessibility publication and
+popup placement are the same ones documented above.
+
 ## MenuBar and ToolBar
 
 Horizontal strips that host controls. Both expose `padding`, `spacing`, `background` and

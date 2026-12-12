@@ -16,10 +16,14 @@
 #include "albor/core/self_scrolling_content.h"
 #include "albor/text/text_engine.h"
 #include "albor/ui/caret_target.h"
+#include "albor/widgets/menu_popup.h"
 #include "albor/widgets/widget.h"
 
 namespace albor
 {
+    // the menu a context request presents, which the generated builder fills at open time (§8.3)
+    class Menu;
+
     // one styled byte range over a field's shaped run, which is what syntax highlighting and diagnostics paint (§9.1)
     struct TextDecoration
     {
@@ -63,6 +67,18 @@ namespace albor
 
         // override: answer every event a field edits through, claiming the ones it acts on (§8.3)
         void dispatch_event(Event& event) override;
+
+        // override: offer the built-in menu after an authored handler declines the request (§8.3)
+        [[nodiscard]] bool request_context_menu(Point logical_point) override;
+
+        // override: close the menu before a hidden field leaves the frame (§5.1)
+        void set_visible(bool visible) override;
+
+        // install the work that fills the menu, which the generated builder supplies at open time (§8.3)
+        void set_context_menu_builder(std::function<void(Menu&)> builder);
+
+        // append the standard editing group, which the generated builder positions (§8.3)
+        void append_standard_context_menu(Menu& menu);
 
         // override: announce the field as a text field whose value is the text it edits (§10.1)
         [[nodiscard]] SemanticNode semantic_node() const override;
@@ -271,6 +287,15 @@ namespace albor
 
         // remove the bytes between two offsets, which is what a removal edit is (§8)
         void remove_range(std::size_t start, std::size_t end);
+
+        // open the menu at a field-local point, which is the built-in request path (§8.3)
+        void open_context_menu(Point local_point);
+
+        // hide the live menu, which an activation, a hide or a disable asks for (§5.1)
+        void close_context_menu();
+
+        // fill the menu with the generated declaration or the standard group, which is the open-time body (§8.3)
+        void build_context_menu(Menu& menu);
 
         // strip the line breaks a single line field cannot hold, which every write path goes through (§8.3)
         [[nodiscard]] std::string strip_line_breaks(std::string text) const;
@@ -619,5 +644,11 @@ namespace albor
 
         // the token the field revokes before it dies, which makes every stored edit unreachable (§18)
         std::shared_ptr<UndoOwner> m_undo_owner;
+
+        // the live menu surface, which the field owns and releases with itself (§5.1)
+        MenuPopup m_menu_popup;
+
+        // the generated body that fills the menu, which is empty while the standard group is the only menu (§8.3)
+        std::function<void(Menu&)> m_context_menu_builder;
     };
 } // namespace albor

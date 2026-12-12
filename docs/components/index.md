@@ -1,8 +1,9 @@
 # Components
 
-The `.ui` language ships thirty elements: seventeen containers that arrange children, and
-thirteen leaves that draw or edit. Every element also carries the eight common properties below, and
-every element may carry an `id`.
+The `.ui` language ships thirty layout elements: seventeen containers that arrange children, and
+thirteen leaves that draw or edit. It also ships `ContextMenu`, a declaration-only element a capable
+control owns. Every layout element carries the eight common properties below, and every element may
+carry an `id`.
 
 ## Catalogue
 
@@ -29,6 +30,7 @@ every element may carry an `id`.
 | [Button](button.md) | leaf | a push control with a click signal |
 | [MenuItem](menu.md#menuitem) | leaf | one menu row that invokes a shared command or a local action |
 | [MenuSeparator](menu.md#menuseparator) | leaf | the rule between menu groups |
+| [ContextMenu](menu.md#contextmenu) | declaration | the menu a capable control opens, attached rather than laid out |
 | [ComboBox](combo-box.md) | leaf | a compact single choice with a popup list |
 | [TextField](text-field.md) | leaf | an editable text field, or a scrolling multi-line editor |
 | [Slider](slider.md) | leaf | a continuous value the user drags |

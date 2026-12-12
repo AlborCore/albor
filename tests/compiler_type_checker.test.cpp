@@ -2403,3 +2403,213 @@ TEST(TypeChecker, ADeclaredTooltipShadowsTheCommonProperty) {
     // assert the declared property wins without a duplicate or an unresolved name (§11.1)
     EXPECT_EQ(diagnostics.count(), 0U);
 }
+
+TEST(TypeChecker, ResolvesAContextMenuOnAField) {
+    // arrange a field with a declaration whose switch and row read a component property (§8.3)
+    const CheckedFile file = check("component C { in property<bool> project_open: true; TextField { ContextMenu { standard_items: project_open; MenuItem { id: run_row; text: \"Run\"; disabled: !project_open; on_activated: { } } MenuSeparator { } } } }");
+    // act
+    const CheckedNode& field = *only(file).root;
+    // assert the declaration is attached rather than laid out, because the field is still a leaf (§8.3)
+    EXPECT_TRUE(field.children.empty());
+    ASSERT_NE(field.context_menu, nullptr);
+    EXPECT_EQ(field.context_menu->element_type, "ContextMenu");
+    ASSERT_EQ(field.context_menu->children.size(), 2U);
+    // assert the switch and the row are checked like any other element (§8.3)
+    ASSERT_FALSE(field.context_menu->assignments.empty());
+    EXPECT_EQ(field.context_menu->assignments.front().name, "standard_items");
+    const CheckedNode& row = *field.context_menu->children.at(0);
+    EXPECT_EQ(row.element_type, "MenuItem");
+    EXPECT_EQ(row.explicit_id, "run_row");
+    ASSERT_EQ(row.handlers.size(), 1U);
+    EXPECT_EQ(row.handlers.front().name, "activated");
+    EXPECT_EQ(field.context_menu->children.at(1)->element_type, "MenuSeparator");
+}
+
+TEST(TypeChecker, ReportsAContextMenuOnAControlThatDoesNotAcceptOne) {
+    // arrange a container and a leaf that never opted into a menu (§8.3)
+    DiagnosticList container;
+    DiagnosticList leaf;
+    // act
+    check("component C { Column { ContextMenu { } } }", container);
+    check("component C { Button { ContextMenu { } } }", leaf);
+    // assert both placements name the missing capability (§8.3)
+    EXPECT_TRUE(has_code(container, "E0438"));
+    EXPECT_TRUE(has_code(leaf, "E0438"));
+}
+
+TEST(TypeChecker, ReportsASecondContextMenuOnOneField) {
+    // arrange a field that declares the menu twice, which is two owners (§8.3)
+    DiagnosticList diagnostics;
+    // act
+    check("component C { TextField { ContextMenu { } ContextMenu { } } }", diagnostics);
+    // assert one duplicate is reported for the second declaration (§8.3)
+    EXPECT_TRUE(has_code(diagnostics, "E0439"));
+    EXPECT_EQ(count_code(diagnostics, "E0439"), 1U);
+}
+
+TEST(TypeChecker, ReportsAContextMenuBesideAnAuthoredHandler) {
+    // arrange a field with both menu owners, which the language keeps exclusive (§8.3)
+    DiagnosticList diagnostics;
+    // act
+    check("component C { TextField { on_context_menu: { } ContextMenu { } } }", diagnostics);
+    // assert the conflict names the handler as the owner to remove (§8.3)
+    EXPECT_TRUE(has_code(diagnostics, "E0440"));
+}
+
+TEST(TypeChecker, ReportsAContextMenuAsARoot) {
+    // arrange a declaration used where a painted root must stand (§8.3)
+    DiagnosticList diagnostics;
+    // act
+    check("component C { ContextMenu { } }", diagnostics);
+    // assert the declaration cannot be a root (§8.3)
+    EXPECT_TRUE(has_code(diagnostics, "E0441"));
+}
+
+TEST(TypeChecker, ReportsRowsOutsideTheMenuVocabulary) {
+    // arrange a label and a conditional inside a declaration, which the first cut refuses (§8.3)
+    DiagnosticList label;
+    DiagnosticList conditional;
+    // act
+    check("component C { TextField { ContextMenu { Label { text: \"x\"; } } } }", label);
+    check("component C { TextField { ContextMenu { if (true) { MenuItem { } } } } }", conditional);
+    // assert both report the closed row vocabulary and the deferred control flow (§8.3)
+    EXPECT_TRUE(has_code(label, "E0442"));
+    EXPECT_TRUE(has_code(conditional, "E0442"));
+}
+
+TEST(TypeChecker, ReportsANestedContextMenu) {
+    // arrange a declaration inside another, which the flat model refuses (§8.3)
+    DiagnosticList diagnostics;
+    // act
+    check("component C { TextField { ContextMenu { ContextMenu { } } } }", diagnostics);
+    // assert the nested declaration is reported rather than attached (§8.3)
+    EXPECT_TRUE(has_code(diagnostics, "E0443"));
+}
+
+TEST(TypeChecker, ReportsAnOuterRepeatReadInsideAContextMenu) {
+    // arrange a field inside a repeat whose menu label reads the row item (§8.3)
+    DiagnosticList diagnostics;
+    // act
+    check("component C { in property<vector<string>> rows: [\"a\"]; Column { Repeat(row in rows) { TextField { ContextMenu { MenuItem { text: row; } } } } } }", diagnostics);
+    // assert the dangling row read is rejected, because the builder opens after the row (§8.3)
+    EXPECT_TRUE(has_code(diagnostics, "E0444"));
+}
+
+TEST(TypeChecker, ReportsAComponentNamedContextMenu) {
+    // arrange a component that reuses the builtin declaration name (§8.3)
+    DiagnosticList diagnostics;
+    // act
+    check("component ContextMenu { Column { } }", diagnostics);
+    // assert the reserved name is reported, so the element keeps one meaning (§8.3)
+    EXPECT_TRUE(has_code(diagnostics, "E0445"));
+}
+
+TEST(TypeChecker, ChecksTheStandardItemsType) {
+    // arrange a switch written as an integer instead of a truth (§8.3)
+    DiagnosticList diagnostics;
+    // act
+    check("component C { TextField { ContextMenu { standard_items: 1; } } }", diagnostics);
+    // assert the ordinary assignment rule reports the mismatch (§8.3)
+    EXPECT_TRUE(has_code(diagnostics, "E0410"));
+}
+
+TEST(TypeChecker, KeepsAContextMenuOnAFieldInsideAConditional) {
+    // arrange a field that exists only while the condition holds, which is a supported body (§8.3)
+    const CheckedFile file = check("component C { in property<bool> show: true; Column { if (show) { TextField { ContextMenu { MenuItem { text: \"Run\"; } } } } } }");
+    // act
+    const CheckedNode& column = *only(file).root;
+    const CheckedNode& conditional = *column.children.at(0);
+    // assert the conditional body still carries the declaration, which codegen installs at build time (§8.3)
+    ASSERT_NE(conditional.conditional_body, nullptr);
+    EXPECT_NE(conditional.conditional_body->context_menu, nullptr);
+}
+
+TEST(TypeChecker, ClonesABaseFieldsContextMenuThroughInheritance) {
+    // arrange a base field whose declaration sits beside the content point (§8.3)
+    const CheckedFile file = check("component Base { Column { TextField { ContextMenu { MenuItem { text: \"Run\"; } } } @children } } component Derived : Base { Label { text: \"x\"; } }");
+    // act
+    const CheckedComponent& derived = file.components.at(1);
+    // assert the cloned base tree kept the field's declaration, which inheritance must not drop (§8.3)
+    ASSERT_NE(derived.root, nullptr);
+    ASSERT_FALSE(derived.root->children.empty());
+    const CheckedNode& field = *derived.root->children.at(0);
+    EXPECT_NE(field.context_menu, nullptr);
+}
+
+TEST(TypeChecker, ReportsEveryOuterRepeatReadInsideAContextMenu) {
+    // arrange a record whose menu expressions read it through every reachable form (§8.3)
+    ElementCatalog catalog = ElementCatalog::with_builtins();
+    catalog.add_record(RecordType{.name = "Row", .fields = {RecordFieldType{.name = "key", .type = scalar(TypeKind::String), .is_key = true}, RecordFieldType{.name = "name", .type = scalar(TypeKind::String), .is_key = false}, RecordFieldType{.name = "weight", .type = scalar(TypeKind::Float), .is_key = false}}});
+    DiagnosticList diagnostics;
+    const std::string_view source = R"(
+component C {
+    inout property<vector<string>> names: [];
+    inout property<string> picked: "";
+    in property<vector<Row>> rows: [];
+    fn label(string value) -> string { return value; }
+    Column {
+        Repeat(r, i in rows) {
+            TextField {
+                on_changed: { }
+                ContextMenu {
+                    id: row_menu;
+                    visible: !(r.name == "x");
+                    drop_shadow: Shadow { color: #00000000, offset: Point { x: r.weight, y: r.weight }, blur: 0.0 };
+                    MenuItem {
+                        text: label(r.name) + string(r.weight);
+                        shortcut: string(i);
+                        visible: r.name == "x";
+                        horizontal_align: Align.start;
+                        on_activated: { picked = r.name; names.append(r.name); }
+                    }
+                    MenuSeparator { visible: r.name == "x"; }
+                }
+            }
+        }
+    }
+}
+)";
+    // act
+    check(source, diagnostics, catalog);
+    // assert every reachable expression form reports the dangling row read (§8.3)
+    EXPECT_GE(count_code(diagnostics, "E0444"), 6U);
+    // assert the invalid common property is reported too, because the row surface is closed (§8.3)
+    EXPECT_TRUE(has_code(diagnostics, "E0447"));
+}
+
+TEST(TypeChecker, ReportsAContextMenuAsAnIfOrRepeatBody) {
+    // arrange a declaration used where a layout node must stand (§8.3)
+    DiagnosticList conditional;
+    DiagnosticList repeated;
+    // act
+    check("component C { Column { if (true) { ContextMenu { } } } }", conditional);
+    check("component C { in property<vector<string>> rows: [\"a\"]; Column { Repeat(row in rows) { ContextMenu { } } } }", repeated);
+    // assert both placements report the declaration rule rather than a codegen unknown element (§8.3)
+    EXPECT_TRUE(has_code(conditional, "E0446"));
+    EXPECT_TRUE(has_code(repeated, "E0446"));
+}
+
+TEST(TypeChecker, ReportsAnUnsupportedContextMenuRowSurface) {
+    // arrange a row with a common property, a non-activation handler and a rule with a common property (§8.3)
+    DiagnosticList property;
+    DiagnosticList handler;
+    DiagnosticList separator;
+    // act
+    check("component C { TextField { ContextMenu { MenuItem { text: \"Run\"; opacity: 0.5; } } } }", property);
+    check("component C { TextField { ContextMenu { MenuItem { text: \"Run\"; on_context_menu: { } } } } }", handler);
+    check("component C { TextField { ContextMenu { MenuSeparator { opacity: 0.5; } } } }", separator);
+    // assert all are reported rather than silently dropped by codegen (§8.3)
+    EXPECT_TRUE(has_code(property, "E0447"));
+    EXPECT_TRUE(has_code(handler, "E0448"));
+    EXPECT_TRUE(has_code(separator, "E0447"));
+}
+
+TEST(TypeChecker, ReportsOneE0446ForAMisplacedDeclarationWithRows) {
+    // arrange a declaration with a row used as a guarded body, which is a placement error (§8.3)
+    DiagnosticList diagnostics;
+    // act
+    check("component C { Column { if (true) { ContextMenu { MenuItem { text: \"Run\"; } } } } }", diagnostics);
+    // assert the placement is reported once, because a duplicate per row would be noise (§8.3)
+    EXPECT_EQ(count_code(diagnostics, "E0446"), 1U);
+    EXPECT_EQ(diagnostics.count(), 1U);
+}

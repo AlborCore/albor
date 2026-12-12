@@ -153,9 +153,36 @@ namespace albor::language_server
         }
 
         // the names the file may write, which is its own components, its imports, then the catalog (§11.1, §11.2)
-        std::vector<CompletionItem> element_items(const compiler::ElementCatalog& catalog, const ComponentSurface& components) {
+        std::vector<CompletionItem> element_items(const compiler::ElementCatalog& catalog, const ComponentSurface& components, const compiler::ElementType* parent) {
             // the items accumulate in resolution order, one per whole name (§12.2)
             std::vector<CompletionItem> items;
+            // a context menu and a leaf take only their own closed vocabulary, which no component may join (§8.3)
+            if (parent != nullptr && (parent->declaration_only || !parent->accepts_children)) {
+                // a context menu body offers its two row elements, because nothing else has a row action (§8.3)
+                if (parent->declaration_only) {
+                    // the catalog rows are offered in declaration order, which keeps the response stable (§8.3)
+                    for (const compiler::ElementType& type : catalog.types()) {
+                        // only a row and a separator belong inside the declaration (§8.3)
+                        if (type.name != "MenuItem" && type.name != "MenuSeparator")
+                            continue;
+                        // the item names the row element the author types (§8.3)
+                        items.push_back(CompletionItem{.label = type.name, .detail = type.accepts_children ? "container" : "widget", .kind = KIND_CLASS, .documentation = ""});
+                    }
+                }
+                // a capable leaf offers only the declaration it accepts, because it has no layout child (§8.3)
+                else if (parent->accepts_context_menu) {
+                    // the declaration types are offered in catalog order, which keeps the response stable (§8.3)
+                    for (const compiler::ElementType& type : catalog.types()) {
+                        // only a declaration belongs inside a capable leaf, because no layout child fits (§8.3)
+                        if (!type.declaration_only)
+                            continue;
+                        // the item names the declaration the author types (§8.3)
+                        items.push_back(CompletionItem{.label = type.name, .detail = "declaration", .kind = KIND_CLASS, .documentation = ""});
+                    }
+                }
+                // a leaf body with no declaration has no child position, so it offers nothing (§11.1)
+                return items;
+            }
             // the file's own components are offered first, because a declared name shadows an import (§11.1)
             for (const compiler::ElementType& type : components.local) {
                 // a name declared twice is offered once, because one declaration resolves (§11.1)
@@ -177,8 +204,11 @@ namespace albor::language_server
                 // a name a component shadows is not offered again, because the resolver never reaches it (§11.1)
                 if (holds_name(items, type.name))
                     continue;
-                // the detail says whether children are accepted, which is what a person cannot guess (§8)
-                const std::string detail = type.accepts_children ? "container" : "widget";
+                // a declaration is offered only to the control that owns it, because it is not a layout widget (§8.3)
+                if (type.declaration_only && (parent == nullptr || !parent->accepts_context_menu))
+                    continue;
+                // the detail says whether children, a menu or neither are accepted, which a person cannot guess (§8)
+                const std::string detail = type.declaration_only ? "declaration" : type.accepts_children ? "container" : "widget";
                 // the item is the element name, which is what the author types (§12.2)
                 items.push_back(CompletionItem{.label = type.name, .detail = detail, .kind = KIND_CLASS, .documentation = ""});
             }
@@ -398,9 +428,18 @@ namespace albor::language_server
             // the element's own surface is what may follow the colon (§11.1)
             return element_body_items(*type);
         }
-        // inside an element body, any visible element may be the child being written (§11.1)
-        if (context == CompletionContext::Element)
-            return element_items(catalog, components);
+        // inside an element body, the parent type decides which children may be written (§11.1)
+        if (context == CompletionContext::Element) {
+            // the enclosing element is read, because its capability filters the list (§8.3)
+            const std::string element = enclosing_element_at(document, line, character);
+            // the parent resolves against the file's own components, its imports and then the catalog (§11.1)
+            const compiler::ElementType* parent = element_type_named(catalog, components, element);
+            // an unknown parent has no child vocabulary, so nothing is offered rather than a guess (§12.2)
+            if (parent == nullptr)
+                return {};
+            // the parent decides whether a declaration, a row or a normal child may follow (§8.3)
+            return element_items(catalog, components, parent);
+        }
         // a component body holds both its declarations and its child elements, so both are offered (§11.1)
         std::vector<CompletionItem> items;
         // the keywords are what may start a declaration there (§11.1)
@@ -409,7 +448,7 @@ namespace albor::language_server
             items.push_back(CompletionItem{.label = keyword, .detail = "keyword", .kind = KIND_TEXT, .documentation = ""});
         }
         // the child elements are what may start an element there, which is the other half of that body (§11.1)
-        const std::vector<CompletionItem> children = element_items(catalog, components);
+        const std::vector<CompletionItem> children = element_items(catalog, components, nullptr);
         // the element names join the keywords, because both are valid at that position (§11.1)
         items.insert(items.end(), children.begin(), children.end());
         // both are returned, which is what a component body answers (§12.2)
@@ -469,7 +508,7 @@ namespace albor::language_server
         const compiler::ElementType* hovered = catalog.find(word);
         // a name the catalog holds is described as an element (§11.1, AD-17)
         if (hovered != nullptr)
-            return hovered->name + (hovered->accepts_children ? " container" : " widget");
+            return hovered->name + (hovered->declaration_only ? " declaration" : hovered->accepts_children ? " container" : " widget");
         // nothing else is described, because a guess would be worse than silence (§12.2)
         return std::nullopt;
     }

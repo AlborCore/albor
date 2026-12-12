@@ -178,6 +178,13 @@ hosted counterpart of the hot-swap runtime. A component can be previewed without
 application: the preview host constructs the facade and drives the same frame pipeline a
 shipped application does.
 
+`preview_host.cpp` builds its own tree and is updated alongside the dev runtime; it does not go
+through `devrt::element_table`. A `ContextMenu` declaration is installed on its field in both
+paths, never laid out. The preview shows the static structure, labels, separators, card numbers and
+item states. Command execution and local `on_activated` handlers are compiled code and stay outside
+the preview boundary, and the dev IR does not carry a `Shadow` value, so an authored menu cast
+falls back to the default in the preview.
+
 ## Automation and MCP
 
 `automation/` — Dev and Test configurations only — addresses the running application by

@@ -72,6 +72,31 @@ derived component is therefore a composition root and cannot be imported. If two
 components both need to be reused, give each its own file and import them; a further component
 that is not the exported component's base is refused with `E0806`, so split it into its own file.
 
+## ContextMenu declarations
+
+A control that declares the `accepts_context_menu` capability may own one `ContextMenu` child.
+`TextField` is the first such control. The declaration is not a layout child and is never a root:
+
+```text
+TextField {
+    ContextMenu {
+        MenuItem { text: @tr("Run"); on_activated: { run_requested(); } }
+    }
+}
+```
+
+`ContextMenu` accepts `MenuItem` and `MenuSeparator` rows, and its card properties are documented on
+[Menu](../components/menu.md#contextmenu). An authored `on_context_menu` handler and a
+`ContextMenu` declaration are mutually exclusive. The compiler emits native open-time builder code
+for the declaration inside the component's implementation unit; the declaration adds no layout
+node, facade member or binding sink. Because it is a declaration, it cannot be a root (E0441) and
+cannot stand as the body of an `if` or `Repeat` (E0446); attach it to the control it belongs to.
+`ContextMenu` is a reserved builtin declaration name, so a component cannot reuse it (E0445).
+
+A declaration may also sit on a field inside an `if` body. It may not read the item or index of an
+outer `Repeat`, because the builder opens after the row was built. `if`/`Repeat` inside the
+declaration itself is rejected in the first cut.
+
 ## Using a component as an element
 
 The component a file exports is itself an element type — a file that imports it can instantiate

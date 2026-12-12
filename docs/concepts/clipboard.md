@@ -130,6 +130,9 @@ One shared suite, `PlatformClipboardContract`, proves the contract against the r
 The suites are self-contained (BDG-12): no helper process, no external fixture binary and no shared
 test utility. A suite that needs a second client opens it inline.
 
+The [TextField context menu](../components/text-field.md#context-menu) presents the same editing
+operations the chords run, including the clipboard rows, so it needs no second clipboard path.
+
 ## Non-goals
 
 The text surface deliberately covers none of the following. Each is a separate API design that must
@@ -140,5 +143,4 @@ land on all platforms together:
 - clipboard history;
 - cross-device sync;
 - clipboard change notifications;
-- drag and drop;
-- a TextField context menu. The keyboard bindings are the scope here; a context menu is #292.
+- drag and drop.

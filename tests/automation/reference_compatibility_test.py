@@ -328,6 +328,39 @@ class AutomationCompatibilityChecks(unittest.TestCase):
             # assert: the window closed, so the fixture exited with it
             app.wait_for_condition(lambda: not app.is_running(), timeout=5.0, message="expected the exit command to close the application")
 
+    def test_a_text_field_opens_the_standard_editing_menu(self) -> None:
+        # arrange: launch the fixture and give the field a selected value (§8.3)
+        with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:
+            client = app.client()
+            client.set_value("form_name", "hello")
+            client.call_tool("input.click", {"id": "form_name"})
+            # act: the menu key opens the declarative menu at the field centre (§8.3)
+            client.input_key("menu")
+            app.wait_for_condition(
+                lambda: "standard_select_all" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the field menu to become the active semantic tree",
+            )
+            tree = client.call_tool("semantic.tree")
+            # assert: the standard group and the declaration row are both present (§8.3)
+            self.assertIn("menu - ", tree)
+            self.assertIn("menu_item standard_cut Cut", tree)
+            self.assertIn("menu_item standard_copy Copy", tree)
+            self.assertIn("menu_item standard_paste Paste", tree)
+            self.assertIn("menu_item standard_select_all Select All", tree)
+            self.assertIn("menu_item form_clear_name Clear name", tree)
+            self.assertNotIn("standard_undo", tree)
+            self.assertEqual(client.call_tool("semantic.find", {"id": "form_clear_name"}), "menu_item Clear name")
+            # act: invoke the declared local action, which closes the menu before the field edit (§5.1, §8.3)
+            client.invoke("form_clear_name")
+            app.wait_for_condition(
+                lambda: "textfield form_name" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the form after the standard action closed the menu",
+            )
+            # assert: the edit reached the field, so the menu ran the same operation as the chord (§8.3)
+            self.assertEqual(client.value("form_name"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

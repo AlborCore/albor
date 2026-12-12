@@ -78,6 +78,19 @@ if [ "$(recompiled)" != "$(printf 'scope_fixture.cpp.o\nscope_widget.cpp.o')" ];
     exit 1
 fi
 
+# the fixture is restored before the menu body edit, which starts from the committed file
+restore_fixture
+
+# the restoration is built first, so its recompiles are not attributed to the menu edit
+recompiled > /dev/null
+
+# a menu body edit must compile only the component unit, because the declaration stays out of the header
+edit_fixture 's/text: @tr("Run");/text: @tr("Run All");/' "$FIXTURE_UI"
+if [ "$(recompiled)" != "scope_widget.cpp.o" ]; then
+    echo "error: a context-menu body edit rebuilt more than the component unit" >&2
+    exit 1
+fi
+
 # the fixture is restored before the imported body edit, which starts from the committed files
 restore_fixture
 
@@ -115,4 +128,4 @@ fi
 trap - EXIT
 rm -f "$BACKUP" "$PANEL_BACKUP"
 
-echo "build-scope: ok (body: scope_widget.cpp.o; interface: scope_fixture.cpp.o + scope_widget.cpp.o; import body: scope_panel.cpp.o; import interface: scope_panel.cpp.o + scope_widget.cpp.o)"
+echo "build-scope: ok (body: scope_widget.cpp.o; menu body: scope_widget.cpp.o; interface: scope_fixture.cpp.o + scope_widget.cpp.o; import body: scope_panel.cpp.o; import interface: scope_panel.cpp.o + scope_widget.cpp.o)"

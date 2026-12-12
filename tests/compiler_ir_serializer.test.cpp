@@ -10,6 +10,8 @@
 #include "albor/compiler/ir_serializer.h"
 #include "albor/compiler/lexer.h"
 #include "albor/compiler/parser.h"
+#include "albor/compiler/type_checker.h"
+#include "albor/compiler/value_type.h"
 
 using namespace albor;
 using namespace albor::compiler;
@@ -362,4 +364,104 @@ component Panel {
     ASSERT_EQ(ir->properties.size(), 2u);
     EXPECT_EQ(ir->properties.at(1).name, "scrollbar");
     EXPECT_EQ(ir->properties.at(1).value, "off");
+}
+
+TEST(IrSerializerChecks, SerializesAContextMenuDeclarationWithItsRows) {
+    // arrange a field whose declaration carries static labels, an identity and a switch (§8.3)
+    const std::string_view source = "component Editor { TextField { value: \"x\"; ContextMenu { standard_items: false; visible: true; MenuItem { id: run_row; text: @tr(\"Run\"); shortcut: \"Cmd+R\"; disabled: false; } MenuSeparator { } } } }";
+    DiagnosticList diagnostics;
+    const SourceFile file = parse(source, diagnostics);
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    // act
+    const std::optional<devrt::IrNode> ir = serialize_component(file.components.front());
+    // assert the declaration is carried as a child the runtime installs rather than lays out (§8.3, §12.1)
+    ASSERT_TRUE(ir.has_value());
+    ASSERT_EQ(ir->children.size(), 1U);
+    const devrt::IrNode& declaration = ir->children.front();
+    EXPECT_EQ(declaration.element, "ContextMenu");
+    ASSERT_EQ(declaration.children.size(), 2U);
+    // assert the switch and visibility cross as the booleans the runtime reads (§8.3)
+    bool switch_found = false;
+    bool visible_found = false;
+    for (const devrt::IrProperty& property : declaration.properties) {
+        // the switch is the standard group toggle (§8.3)
+        if (property.name == "standard_items")
+            switch_found = property.value == "false";
+        // the visibility decides whether the menu opens (§8.3)
+        if (property.name == "visible")
+            visible_found = property.value == "true";
+    }
+    EXPECT_TRUE(switch_found);
+    EXPECT_TRUE(visible_found);
+    // assert the row keeps its identity, its translated source text and its accelerator (§8.3, §9.2)
+    const devrt::IrNode& row = declaration.children.front();
+    EXPECT_EQ(row.element, "MenuItem");
+    EXPECT_EQ(row.id, "run_row");
+    bool text_found = false;
+    bool shortcut_found = false;
+    for (const devrt::IrProperty& property : row.properties) {
+        // the translated label crosses as its source text, which the preview can show (§9.2)
+        if (property.name == "text")
+            text_found = property.value == "Run";
+        // the accelerator is plain display text (§8.3)
+        if (property.name == "shortcut")
+            shortcut_found = property.value == "Cmd+R";
+    }
+    EXPECT_TRUE(text_found);
+    EXPECT_TRUE(shortcut_found);
+    // assert the rule follows the row in written order (§8.3)
+    EXPECT_EQ(declaration.children.at(1).element, "MenuSeparator");
+}
+
+TEST(IrSerializerChecks, CarriesAContextMenuFromACheckedTree) {
+    // arrange the checked path, which is what the dev runtime and the preview serialize (§12.1)
+    const std::string_view source = "component Editor { in property<bool> project_open: true; TextField { value: \"x\"; ContextMenu { MenuItem { text: @tr(\"Run\"); disabled: !project_open; } } } }";
+    DiagnosticList diagnostics;
+    const SourceFile file = parse(source, diagnostics);
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const ElementCatalog catalog = ElementCatalog::with_builtins();
+    const CheckedFile checked = TypeChecker(catalog, diagnostics).check(file);
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    // act
+    const std::optional<devrt::IrNode> ir = serialize_component(checked.components.front(), {}, {});
+    // assert the checked declaration is appended to the field's children for the installers (§8.3)
+    ASSERT_TRUE(ir.has_value());
+    ASSERT_EQ(ir->children.size(), 1U);
+    EXPECT_EQ(ir->children.front().element, "ContextMenu");
+    ASSERT_EQ(ir->children.front().children.size(), 1U);
+    EXPECT_EQ(ir->children.front().children.front().element, "MenuItem");
+}
+
+TEST(IrSerializerChecks, DropsAContextMenuBindingBecauseTheIrHasNoBindingForm) {
+    // arrange a menu whose switch and label are bindings rather than static values (§12.1)
+    const std::string_view source = "component Editor { in property<bool> standard: true; in property<string> label; TextField { ContextMenu { standard_items: standard; MenuItem { text: label; } } } }";
+    DiagnosticList diagnostics;
+    const SourceFile file = parse(source, diagnostics);
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    // act
+    const std::optional<devrt::IrNode> ir = serialize_component(file.components.front());
+    // assert the declaration survives while the computed values are dropped, like every other binding (§12.1)
+    ASSERT_TRUE(ir.has_value());
+    ASSERT_EQ(ir->children.size(), 1U);
+    EXPECT_TRUE(ir->children.front().properties.empty());
+    ASSERT_EQ(ir->children.front().children.size(), 1U);
+    EXPECT_TRUE(ir->children.front().children.front().properties.empty());
+}
+
+TEST(IrSerializerChecks, AnUnrepresentableContextMenuRefusesTheCheckedTree) {
+    // arrange a checked declaration carrying a repeat, which the IR cannot represent (§8.3, §12.1)
+    auto root = std::make_shared<CheckedNode>();
+    root->element_type = "TextField";
+    root->context_menu = std::make_shared<CheckedNode>();
+    root->context_menu->element_type = "ContextMenu";
+    auto repeated = std::make_shared<CheckedNode>();
+    repeated->kind = TreeNodeKind::Repeat;
+    root->context_menu->children.push_back(repeated);
+    CheckedComponent component;
+    component.name = "Editor";
+    component.root = root;
+    // act
+    const std::optional<devrt::IrNode> ir = serialize_component(component, {}, {});
+    // assert the whole component is refused rather than applied with half a declaration (§12.1)
+    EXPECT_FALSE(ir.has_value());
 }

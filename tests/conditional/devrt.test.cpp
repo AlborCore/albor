@@ -32,6 +32,8 @@
 #include "albor/widgets/image.h"
 #include "albor/widgets/label.h"
 #include "albor/widgets/list_box.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "albor/widgets/numeric_stepper.h"
 #include "albor/widgets/progress_bar.h"
 #include "albor/widgets/radio_button.h"
@@ -42,6 +44,7 @@
 #include "albor/widgets/tab_title.h"
 #include "albor/widgets/tab_view.h"
 #include "albor/widgets/text_field.h"
+#include "albor/window/popup_host.h"
 #include "dual_engine_choices.h"
 #include "dual_engine_controls.h"
 #include "dual_engine_dialog.h"
@@ -67,6 +70,59 @@ namespace
 
         // override: report the engine usable, because a widget checks readiness before it measures (§9.1)
         [[nodiscard]] bool ready() const override { return true; }
+    };
+
+    // the popup host double, which records the menu surface a reloaded field opens (§5.1)
+    class RecordingPopupHost final : public PopupHost
+    {
+    public:
+        // the handle every accepted surface is named by, which the field records (§5.1)
+        WindowHandle handle = WindowHandle::from_id(331);
+
+        // how many openings arrived, which proves the builder was installed (§5.1)
+        std::size_t opens = 0;
+
+        // how many destructions arrived, which proves the field released the surface (§5.1)
+        std::size_t destroys = 0;
+
+        // the tree builder the host received, which a test invokes to inspect the rows (§5.1)
+        PopupRootBuilder builder;
+
+        [[nodiscard]] WindowHandle open_popup(const UiNode&, Rect, Size, PopupRootBuilder root_builder, Color, std::function<void()>) override {
+            // the request is counted, because a refused field would leave the count unchanged (§5.1)
+            opens++;
+            builder = std::move(root_builder);
+            return handle;
+        }
+
+        void close_popup(WindowHandle) override {}
+
+        void show_popup(WindowHandle) override {}
+
+        void destroy_popup(WindowHandle) override {
+            // the release is counted, because the field must not strand the surface (§5.1)
+            destroys++;
+        }
+    };
+
+    // install a recording host for one test and restore the process host on exit (§5.1)
+    class PopupHostScope
+    {
+    public:
+        // the host is installed on construction, because a field reaches the process slot (§5.1)
+        explicit PopupHostScope(PopupHost& host) :
+            m_previous(window_popup_host()) {
+            set_window_popup_host(&host);
+        }
+
+        // the previous host is restored on exit, because a test must not leak its double (§5.1)
+        ~PopupHostScope() { set_window_popup_host(m_previous); }
+
+        PopupHostScope(const PopupHostScope&) = delete;
+        PopupHostScope& operator=(const PopupHostScope&) = delete;
+
+    private:
+        PopupHost* m_previous = nullptr;
     };
 
     // the engines and the context a reload builds nodes over, which is what the runtime binds (§12.1, AD-02)
@@ -106,16 +162,16 @@ namespace
     // the value one property holds, chosen by the element and name because the type is what the setter reads (§11.1)
     std::string value_for(const std::string& element, const std::string& property) {
         // an image source or icon carries the serializer marker and a path the test vectors own (§6.4, §12.1)
-        if ((element == "Image" && property == "source") || (element == "Button" && property == "icon"))
+        if ((element == "Image" && property == "source") || (element == "Button" && property == "icon") || (element == "MenuItem" && property == "icon"))
             return std::string(IMAGE_VALUE_PREFIX) + std::string(ALBOR_TEST_VECTORS_DIR) + "/icon.png";
         // a decoration list is the json array the serializer writes for record ranges (§9.1)
         if (element == "TextField" && property == "decorations")
             return R"([{"start":"0","end":"1","foreground":"1, 0, 0","underline":"true"}])";
         // a name outside the declared set is a table lie, so the test fails loudly rather than reading a default (§11.1)
-        if (property == "text" || property == "label" || property == "placeholder" || property == "description" || property == "tooltip")
+        if (property == "text" || property == "label" || property == "placeholder" || property == "description" || property == "tooltip" || property == "shortcut" || property == "radio_group")
             return "hello";
         // a float is any number the language writes, and the spacing is trimmed rather than refused (§11.1)
-        if (property == "spacing" || property == "padding" || property == "font_size" || property == "icon_size" || property == "overscan" || property == "row_height" || property == "width" || property == "height" || property == "viewport_width" || property == "viewport_height" || property == "corner_radius" || property == "border_width")
+        if (property == "spacing" || property == "padding" || property == "font_size" || property == "icon_size" || property == "overscan" || property == "row_height" || property == "width" || property == "height" || property == "viewport_width" || property == "viewport_height" || property == "corner_radius" || property == "border_width" || property == "maximum_height")
             return "12";
         // a colour is three channel floats, which is how the language writes one (§11.1)
         if (property == "foreground" || property == "background" || property == "border_color" || property == "outline" || property == "check_fill" || property == "track_color" || property == "thumb_color")
@@ -218,7 +274,7 @@ TEST(DevElementChecks, EveryBuiltinElementBuildsOverTheEngines) {
     BindingEngine engine;
     TestTextEngine text;
     // assert each closed element of §8 resolves, because the definition language may name any of them
-    for (const char* element : {"Column", "Row", "Padding", "Panel", "Card", "Stack", "Grid", "Label", "Button", "Slider", "CheckBox", "RadioGroup", "RadioButton", "NumericStepper", "Canvas", "Image", "ScrollView", "ComboBox", "TextField"}) {
+    for (const char* element : {"Column", "Row", "Padding", "Panel", "Card", "Stack", "Grid", "Label", "Button", "Slider", "CheckBox", "RadioGroup", "RadioButton", "NumericStepper", "Canvas", "Image", "ScrollView", "ComboBox", "TextField", "Menu", "MenuItem", "MenuSeparator"}) {
         EXPECT_TRUE(known_element(element)) << element;
         EXPECT_NE(create_node(element, engine, text), nullptr) << element;
     }
@@ -266,7 +322,8 @@ TEST(DevElementChecks, EveryDeclaredPropertyLandsOnItsOwnElement) {
     TestTextEngine text;
     // the closed catalogue of §8, paired with a value each property holds, which is what a definition writes (§11.1)
     const std::vector<std::pair<std::string, std::string>> assignments{
-        {"Column", "spacing"}, {"Column", "padding"}, {"Row", "spacing"}, {"Grid", "spacing"}, {"Grid", "columns"}, {"Grid", "rows"}, {"Padding", "padding"}, {"Panel", "padding"}, {"Panel", "spacing"}, {"Panel", "background"}, {"Panel", "corner_radius"}, {"Panel", "border_width"}, {"Panel", "border_color"}, {"Card", "padding"}, {"Card", "spacing"}, {"Card", "background"}, {"Card", "corner_radius"}, {"Card", "border_width"}, {"Card", "border_color"}, {"Label", "text"}, {"Label", "foreground"}, {"Label", "font_size"}, {"Button", "text"}, {"Button", "text_align"}, {"Button", "tooltip"}, {"Button", "background"}, {"Button", "disabled"}, {"Button", "default"}, {"Button", "cancel"}, {"Slider", "value"}, {"Slider", "disabled"}, {"Slider", "track_color"}, {"Slider", "thumb_color"}, {"CheckBox", "checked"}, {"CheckBox", "disabled"}, {"CheckBox", "outline"}, {"CheckBox", "check_fill"}, {"RadioGroup", "selected"}, {"RadioGroup", "vertical"}, {"RadioGroup", "spacing"}, {"RadioButton", "value"}, {"RadioButton", "label"}, {"RadioButton", "disabled"}, {"NumericStepper", "value"}, {"NumericStepper", "min"}, {"NumericStepper", "max"}, {"NumericStepper", "step"}, {"NumericStepper", "disabled"}, {"Image", "source"}, {"Image", "description"}, {"Image", "width"}, {"Image", "height"}, {"ScrollView", "viewport_width"}, {"ScrollView", "viewport_height"}, {"ScrollView", "overscan"}, {"ScrollView", "scrollbar"}, {"ScrollView", "row_height"}, {"ListBox", "viewport_width"}, {"ListBox", "viewport_height"}, {"TextField", "value"}, {"TextField", "placeholder"}, {"TextField", "read_only"}, {"TextField", "multiline"}, {"TextField", "line_numbers"}, {"TextField", "follow_end"}, {"TextField", "content_align"}, {"TextField", "scrollbar"}, {"TextField", "disabled"}, {"TextField", "font_size"}, {"ComboBox", "selected"}, {"ComboBox", "placeholder"}, {"ComboBox", "disabled"},
+        {"Column", "spacing"},         {"Column", "padding"},          {"Row", "spacing"},     {"Grid", "spacing"},          {"Grid", "columns"},        {"Grid", "rows"},           {"Padding", "padding"},        {"Panel", "padding"},        {"Panel", "spacing"},           {"Panel", "background"},    {"Panel", "corner_radius"}, {"Panel", "border_width"},  {"Panel", "border_color"}, {"Card", "padding"},         {"Card", "spacing"},      {"Card", "background"}, {"Card", "corner_radius"}, {"Card", "border_width"}, {"Card", "border_color"},  {"Label", "text"},          {"Label", "foreground"},  {"Label", "font_size"},   {"Button", "text"},   {"Button", "text_align"}, {"Button", "tooltip"},    {"Button", "background"}, {"Button", "disabled"},    {"Button", "default"},       {"Button", "cancel"},    {"Slider", "value"},  {"Slider", "disabled"},       {"Slider", "track_color"}, {"Slider", "thumb_color"}, {"CheckBox", "checked"}, {"CheckBox", "disabled"}, {"CheckBox", "outline"}, {"CheckBox", "check_fill"}, {"RadioGroup", "selected"}, {"RadioGroup", "vertical"}, {"RadioGroup", "spacing"}, {"RadioButton", "value"}, {"RadioButton", "label"}, {"RadioButton", "disabled"}, {"NumericStepper", "value"}, {"NumericStepper", "min"}, {"NumericStepper", "max"}, {"NumericStepper", "step"}, {"NumericStepper", "disabled"}, {"Image", "source"}, {"Image", "description"}, {"Image", "width"}, {"Image", "height"}, {"ScrollView", "viewport_width"}, {"ScrollView", "viewport_height"}, {"ScrollView", "overscan"}, {"ScrollView", "scrollbar"}, {"ScrollView", "row_height"},
+        {"ListBox", "viewport_width"}, {"ListBox", "viewport_height"}, {"TextField", "value"}, {"TextField", "placeholder"}, {"TextField", "read_only"}, {"TextField", "multiline"}, {"TextField", "line_numbers"}, {"TextField", "follow_end"}, {"TextField", "content_align"}, {"TextField", "scrollbar"}, {"TextField", "disabled"},  {"TextField", "font_size"}, {"ComboBox", "selected"},  {"ComboBox", "placeholder"}, {"ComboBox", "disabled"}, {"Menu", "padding"},    {"Menu", "spacing"},       {"Menu", "background"},   {"Menu", "corner_radius"}, {"Menu", "maximum_height"}, {"Menu", "border_width"}, {"Menu", "border_color"}, {"MenuItem", "text"}, {"MenuItem", "shortcut"}, {"MenuItem", "disabled"}, {"MenuItem", "checked"},  {"MenuItem", "checkable"}, {"MenuItem", "radio_group"}, {"MenuItem", "default"}, {"MenuItem", "icon"}, {"MenuSeparator", "visible"},
     };
     // assert each assignment lands, because a setter the table names but never runs is a table that lies (§11.1)
     for (const std::pair<std::string, std::string>& assignment : assignments) {
@@ -398,7 +455,7 @@ TEST(DevElementChecks, EveryElementTakesBothAlignments) {
     // arrange the engines and one node per element, because both axes are declared by all of them (§8.2)
     BindingEngine engine;
     TestTextEngine text;
-    for (const char* element : {"Column", "Row", "Padding", "Panel", "Card", "Stack", "Grid", "Label", "Button", "Slider", "CheckBox", "RadioGroup", "RadioButton", "NumericStepper", "Canvas", "Image", "ScrollView", "ComboBox", "TextField"}) {
+    for (const char* element : {"Column", "Row", "Padding", "Panel", "Card", "Stack", "Grid", "Label", "Button", "Slider", "CheckBox", "RadioGroup", "RadioButton", "NumericStepper", "Canvas", "Image", "ScrollView", "ComboBox", "TextField", "Menu", "MenuItem", "MenuSeparator"}) {
         std::unique_ptr<UiNode> node = create_node(element, engine, text);
         ASSERT_NE(node, nullptr) << element;
         // act and assert both axes land on every element, because alignment is a property of every node (§8.2)
@@ -455,7 +512,8 @@ TEST(DevElementChecks, EveryTypedPropertyRefusesAValueItCannotHold) {
     TestTextEngine text;
     // the closed catalogue of the typed properties, each with a value of the wrong shape (§11.1)
     const std::vector<std::tuple<std::string, std::string, std::string>> refusals{
-        {"Column", "spacing", "wide"}, {"Column", "padding", "wide"}, {"Row", "spacing", "wide"}, {"Grid", "spacing", "wide"}, {"Grid", "columns", "wide"}, {"Grid", "rows", "wide"}, {"Padding", "padding", "wide"}, {"Panel", "padding", "wide"}, {"Panel", "spacing", "wide"}, {"Panel", "background", "blue"}, {"Panel", "corner_radius", "wide"}, {"Panel", "border_width", "wide"}, {"Card", "padding", "wide"}, {"Card", "background", "blue"}, {"Label", "foreground", "blue"}, {"Label", "font_size", "big"}, {"Button", "background", "blue"}, {"Button", "disabled", "yes"}, {"Button", "default", "yes"}, {"Button", "cancel", "yes"}, {"Slider", "value", "half"}, {"Slider", "disabled", "yes"}, {"Slider", "track_color", "blue"}, {"Slider", "thumb_color", "blue"}, {"CheckBox", "checked", "yes"}, {"CheckBox", "disabled", "yes"}, {"CheckBox", "outline", "blue"}, {"CheckBox", "check_fill", "blue"}, {"Image", "source", "icon.png"}, {"Image", "width", "wide"}, {"Image", "height", "tall"}, {"ScrollView", "viewport_width", "wide"}, {"ScrollView", "viewport_height", "tall"}, {"ScrollView", "overscan", "some"}, {"ScrollView", "scrollbar", "sometimes"}, {"ScrollView", "row_height", "tall"}, {"ListBox", "viewport_width", "wide"}, {"ListBox", "viewport_height", "tall"}, {"TextField", "read_only", "yes"}, {"TextField", "multiline", "yes"}, {"TextField", "follow_end", "yes"}, {"TextField", "content_align", "middle"}, {"TextField", "scrollbar", "sometimes"}, {"TextField", "disabled", "yes"}, {"TextField", "font_size", "big"}, {"ComboBox", "selected", "first"}, {"ComboBox", "disabled", "yes"}, {"Label", "horizontal_align", "middle"}, {"Label", "vertical_align", "middle"},
+        {"Column", "spacing", "wide"},           {"Column", "padding", "wide"},         {"Row", "spacing", "wide"},  {"Grid", "spacing", "wide"}, {"Grid", "columns", "wide"},    {"Grid", "rows", "wide"},          {"Padding", "padding", "wide"},     {"Panel", "padding", "wide"},     {"Panel", "spacing", "wide"},     {"Panel", "background", "blue"}, {"Panel", "corner_radius", "wide"}, {"Panel", "border_width", "wide"}, {"Card", "padding", "wide"},    {"Card", "background", "blue"},   {"Label", "foreground", "blue"},     {"Label", "font_size", "big"}, {"Button", "background", "blue"}, {"Button", "disabled", "yes"}, {"Button", "default", "yes"}, {"Button", "cancel", "yes"}, {"Slider", "value", "half"}, {"Slider", "disabled", "yes"}, {"Slider", "track_color", "blue"}, {"Slider", "thumb_color", "blue"}, {"CheckBox", "checked", "yes"}, {"CheckBox", "disabled", "yes"}, {"CheckBox", "outline", "blue"}, {"CheckBox", "check_fill", "blue"}, {"Image", "source", "icon.png"}, {"Image", "width", "wide"}, {"Image", "height", "tall"}, {"ScrollView", "viewport_width", "wide"}, {"ScrollView", "viewport_height", "tall"}, {"ScrollView", "overscan", "some"}, {"ScrollView", "scrollbar", "sometimes"}, {"ScrollView", "row_height", "tall"}, {"ListBox", "viewport_width", "wide"}, {"ListBox", "viewport_height", "tall"}, {"TextField", "read_only", "yes"}, {"TextField", "multiline", "yes"}, {"TextField", "follow_end", "yes"}, {"TextField", "content_align", "middle"}, {"TextField", "scrollbar", "sometimes"}, {"TextField", "disabled", "yes"}, {"TextField", "font_size", "big"}, {"ComboBox", "selected", "first"}, {"ComboBox", "disabled", "yes"},
+        {"Label", "horizontal_align", "middle"}, {"Label", "vertical_align", "middle"}, {"Menu", "padding", "wide"}, {"Menu", "spacing", "wide"}, {"Menu", "background", "blue"}, {"Menu", "corner_radius", "wide"}, {"Menu", "maximum_height", "tall"}, {"Menu", "border_width", "wide"}, {"Menu", "border_color", "blue"}, {"MenuItem", "disabled", "yes"}, {"MenuItem", "checked", "yes"},     {"MenuItem", "checkable", "yes"},  {"MenuItem", "default", "yes"}, {"MenuItem", "icon", "icon.png"}, {"MenuSeparator", "visible", "yes"},
     };
     // assert each setter refuses rather than half applying, because a refused value leaves the node as it was (§11.1)
     for (const std::tuple<std::string, std::string, std::string>& refusal : refusals) {
@@ -1480,4 +1538,222 @@ component NotesPanel {
     ASSERT_NE(field, nullptr);
     EXPECT_TRUE(field->multiline());
     EXPECT_EQ(field->scrollbar_visibility(), ScrollbarVisibility::AlwaysOff);
+}
+
+TEST(DevReloadChecks, AContextMenuIsInstalledRatherThanMounted) {
+    // arrange a field whose definition carries a declaration, which the runtime must attach (§8.3, §12.1)
+    const std::string_view source = "component Editor { TextField { value: \"x\"; ContextMenu { standard_items: false; MenuItem { id: run_row; text: \"Run\"; } } } }";
+    albor::compiler::DiagnosticList diagnostics;
+    const std::vector<albor::compiler::Token> tokens = albor::compiler::Lexer(source, diagnostics).tokenize();
+    const albor::compiler::SourceFile parsed = albor::compiler::Parser(tokens, diagnostics).parse();
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const std::optional<IrNode> definition = albor::compiler::serialize_component(parsed.components.front());
+    ASSERT_TRUE(definition.has_value());
+    BindingEngine engine;
+    TestTextEngine text;
+    TextField root(&engine, &text);
+    ReloadFixture fixture;
+    // act
+    const ReloadReport report = apply_reload(root, *definition, fixture.context);
+    // assert the declaration took no layout slot, because the field remains a leaf (§8.3)
+    EXPECT_EQ(report.added, 0U);
+    EXPECT_EQ(root.child_count(), 0U);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act the installed builder opens the menu the definition declared (§8.3)
+    ASSERT_TRUE(root.request_context_menu(Point{5.0f, 5.0f}));
+    ASSERT_EQ(host.opens, 1U);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    Size measured{};
+    surface->measure(SizeConstraints::unconstrained(), measured);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the static row matches the declaration rather than the standard group (§8.3)
+    ASSERT_EQ(menu->child_count(), 1U);
+    const auto* row = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->label(), "Run");
+    EXPECT_EQ(row->identity().explicit_id, "run_row");
+    // act a reload without the declaration clears the builder, which returns the built-in menu (§8.3)
+    const std::string_view plain = "component Editor { TextField { value: \"x\"; } }";
+    albor::compiler::DiagnosticList plain_diagnostics;
+    const std::vector<albor::compiler::Token> plain_tokens = albor::compiler::Lexer(plain, plain_diagnostics).tokenize();
+    const albor::compiler::SourceFile plain_parsed = albor::compiler::Parser(plain_tokens, plain_diagnostics).parse();
+    ASSERT_TRUE(plain_diagnostics.diagnostics().empty());
+    const std::optional<IrNode> plain_definition = albor::compiler::serialize_component(plain_parsed.components.front());
+    ASSERT_TRUE(plain_definition.has_value());
+    static_cast<void>(apply_reload(root, *plain_definition, fixture.context));
+    ASSERT_TRUE(root.request_context_menu(Point{5.0f, 5.0f}));
+    std::unique_ptr<UiNode> plain_surface = host.builder(engine, text);
+    ASSERT_NE(plain_surface, nullptr);
+    const auto* plain_menu = dynamic_cast<const Menu*>(plain_surface.get());
+    ASSERT_NE(plain_menu, nullptr);
+    // assert the standard group returned and the removed declaration left no row behind (§8.3)
+    ASSERT_GE(plain_menu->child_count(), 1U);
+    const auto* cut = dynamic_cast<const MenuItem*>(plain_menu->child_at(0));
+    ASSERT_NE(cut, nullptr);
+    EXPECT_EQ(cut->identity().explicit_id, "standard_cut");
+    EXPECT_EQ(plain_menu->child_count(), 5U);
+}
+
+TEST(DevReloadChecks, AContextMenuIsDestroyedWithItsField) {
+    // arrange a reloaded field that opened its declaration, which the field must release (§5.1)
+    const std::string_view source = "component Editor { TextField { ContextMenu { MenuItem { text: \"Run\"; } } } }";
+    albor::compiler::DiagnosticList diagnostics;
+    const std::vector<albor::compiler::Token> tokens = albor::compiler::Lexer(source, diagnostics).tokenize();
+    const albor::compiler::SourceFile parsed = albor::compiler::Parser(tokens, diagnostics).parse();
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const std::optional<IrNode> definition = albor::compiler::serialize_component(parsed.components.front());
+    ASSERT_TRUE(definition.has_value());
+    BindingEngine engine;
+    TestTextEngine text;
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    {
+        // the field is scoped so its destructor runs while the host is current (§5.1)
+        TextField root(&engine, &text);
+        ReloadFixture fixture;
+        static_cast<void>(apply_reload(root, *definition, fixture.context));
+        root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+        ASSERT_TRUE(root.request_context_menu(Point{5.0f, 5.0f}));
+        EXPECT_EQ(host.destroys, 0U);
+    }
+    // assert the field released the installed surface through the host (§5.1)
+    EXPECT_EQ(host.destroys, 1U);
+}
+
+TEST(DevReloadChecks, ADeclarativeMenuCarriesItsCardAndItemState) {
+    // arrange a declaration whose card, row and separator carry every static state (§8.3, §12.1)
+    const std::string_view source = R"(
+component Editor {
+    TextField {
+        ContextMenu {
+            id: dev_menu;
+            standard_items: false;
+            visible: true;
+            padding: 6.0;
+            spacing: 2.0;
+            background: #102030;
+            corner_radius: 3.0;
+            border_width: 1.0;
+            border_color: #405060;
+            maximum_height: 80.0;
+            MenuItem {
+                id: dev_row;
+                text: "Run";
+                shortcut: "Cmd+R";
+                disabled: true;
+                visible: true;
+                checked: true;
+                checkable: true;
+                radio_group: "mode";
+                default: true;
+                icon: @image("icon.png");
+            }
+            MenuSeparator { visible: false; }
+        }
+    }
+}
+)";
+    albor::compiler::DiagnosticList diagnostics;
+    const std::vector<albor::compiler::Token> tokens = albor::compiler::Lexer(source, diagnostics).tokenize();
+    const albor::compiler::SourceFile parsed = albor::compiler::Parser(tokens, diagnostics).parse();
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const std::optional<IrNode> definition = albor::compiler::serialize_component(parsed.components.front());
+    ASSERT_TRUE(definition.has_value());
+    BindingEngine engine;
+    TestTextEngine text;
+    TextField root(&engine, &text);
+    ReloadFixture fixture;
+    fixture.context.asset_root = ALBOR_TEST_VECTORS_DIR;
+    static_cast<void>(apply_reload(root, *definition, fixture.context));
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(root.request_context_menu(Point{5.0f, 5.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    auto* menu = dynamic_cast<Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the card identity and authored metrics reached the popup menu (§8.3)
+    EXPECT_EQ(menu->identity().explicit_id, "dev_menu");
+    EXPECT_FLOAT_EQ(menu->padding(), 6.0f);
+    EXPECT_FLOAT_EQ(menu->spacing(), 2.0f);
+    EXPECT_FLOAT_EQ(menu->corner_radius(), 3.0f);
+    EXPECT_FLOAT_EQ(menu->border_width(), 1.0f);
+    EXPECT_FLOAT_EQ(menu->maximum_height(), 80.0f);
+    EXPECT_NEAR(menu->background().red, 16.0f / 255.0f, 0.001f);
+    EXPECT_NEAR(menu->border_color().blue, 96.0f / 255.0f, 0.001f);
+    // assert the row kept its label, accelerator, state and icon (§8.3)
+    ASSERT_EQ(menu->child_count(), 2U);
+    auto* row = dynamic_cast<MenuItem*>(menu->child_at(0));
+    auto* separator = dynamic_cast<MenuSeparator*>(menu->child_at(1));
+    ASSERT_NE(row, nullptr);
+    ASSERT_NE(separator, nullptr);
+    EXPECT_EQ(row->label(), "Run");
+    EXPECT_EQ(row->shortcut_text(), "Cmd+R");
+    EXPECT_TRUE(row->disabled());
+    EXPECT_EQ(row->check_style(), MenuItemCheckStyle::Radio);
+    EXPECT_TRUE(row->checked());
+    EXPECT_TRUE(row->is_default());
+    EXPECT_NE(row->icon(), nullptr);
+    // assert the rule kept its hidden state, which the static IR can carry (§8.3)
+    EXPECT_FALSE(separator->visible());
+}
+
+TEST(DevReloadChecks, AHiddenDeclarationDoesNotOpenAMenu) {
+    // arrange a declaration whose visibility is false, which the IR carries as a static value (§8.3)
+    const std::string_view source = "component Editor { TextField { ContextMenu { visible: false; standard_items: false; MenuItem { text: \"Run\"; } } } }";
+    albor::compiler::DiagnosticList diagnostics;
+    const std::vector<albor::compiler::Token> tokens = albor::compiler::Lexer(source, diagnostics).tokenize();
+    const albor::compiler::SourceFile parsed = albor::compiler::Parser(tokens, diagnostics).parse();
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const std::optional<IrNode> definition = albor::compiler::serialize_component(parsed.components.front());
+    ASSERT_TRUE(definition.has_value());
+    BindingEngine engine;
+    TestTextEngine text;
+    TextField root(&engine, &text);
+    ReloadFixture fixture;
+    static_cast<void>(apply_reload(root, *definition, fixture.context));
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    const bool claimed = root.request_context_menu(Point{5.0f, 5.0f});
+    // assert the request is consumed while the hidden declaration opens nothing (§8.3)
+    EXPECT_TRUE(claimed);
+    EXPECT_EQ(host.opens, 0U);
+}
+
+TEST(DevElementChecks, AContextMenuInstallsOnlyOnACapableControl) {
+    // arrange a panel, which does not own a menu, and a declaration that targets one (§8.3)
+    ColumnLayout column;
+    IrNode declaration;
+    declaration.element = "ContextMenu";
+    // act
+    const bool installed = install_context_menu(column, declaration);
+    // assert a non-capable parent refuses the declaration rather than accepting a dead builder (§8.3)
+    EXPECT_FALSE(installed);
+}
+
+TEST(DevElementChecks, AMenuItemIconReadsTheAssetMarker) {
+    // arrange a menu row and a menu card, which is not a row (§6.4, §8.3)
+    BindingEngine engine;
+    TestTextEngine text;
+    std::unique_ptr<UiNode> row = create_node("MenuItem", engine, text);
+    std::unique_ptr<UiNode> menu = create_node("Menu", engine, text);
+    ASSERT_NE(row, nullptr);
+    ASSERT_NE(menu, nullptr);
+    // act and assert a non-row parent refuses the row icon setter (§8.3)
+    EXPECT_FALSE(apply_property(*menu, "MenuItem", "icon", std::string(IMAGE_VALUE_PREFIX) + std::string(ALBOR_TEST_VECTORS_DIR) + "/icon.png"));
+    // act and assert an empty path and a missing file are refused (§6.4)
+    EXPECT_FALSE(apply_property(*row, "MenuItem", "icon", std::string(IMAGE_VALUE_PREFIX)));
+    EXPECT_FALSE(apply_property(*row, "MenuItem", "icon", std::string(IMAGE_VALUE_PREFIX) + "missing.png"));
+    // act and assert the retained asset lands on the row (§6.4)
+    EXPECT_TRUE(apply_property(*row, "MenuItem", "icon", std::string(IMAGE_VALUE_PREFIX) + std::string(ALBOR_TEST_VECTORS_DIR) + "/icon.png"));
+    EXPECT_NE(dynamic_cast<MenuItem*>(row.get())->icon(), nullptr);
 }

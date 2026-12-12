@@ -111,7 +111,7 @@ namespace albor
         [[nodiscard]] bool has_on_context_menu() const;
 
         // run the context-menu handler when the point lands on the node, reporting whether one took it (§8.3)
-        [[nodiscard]] bool request_context_menu(Point logical_point);
+        [[nodiscard]] virtual bool request_context_menu(Point logical_point);
 
         // hand out the hover text the node carries, which is empty when the author wrote none (§8.3)
         [[nodiscard]] const std::string& tooltip() const;
