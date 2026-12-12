@@ -184,8 +184,9 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | Reactive properties and bindings | Full | shared eager-push runtime |
 | UI tree, components, event routing | Full | shared UI module |
 | Semantic tree and semantic provider | Full | shared semantics module |
-| Standard widgets | Full | twenty-nine elements, including Panel, ComboBox, Image, TextField, ListBox, ScrollView, TabView, RadioGroup, NumericStepper, Menu, MenuItem, MenuBar and ToolBar; ComboBox prefers a native `WindowRole::Popup` list and falls back to the in-tree overlay for detached trees |
+| Standard widgets | Full | thirty layout elements, including Panel, ComboBox, Image, TextField, ListBox, ScrollView, TabView, RadioGroup, NumericStepper, Menu, MenuItem, MenuBar and ToolBar, plus the declaration-only `ContextMenu`; ComboBox prefers a native `WindowRole::Popup` list and falls back to the in-tree overlay for detached trees |
 | Menu | Full | the shared in-tree card: check, radio, icon, default and accelerator rows; nested submenus with Right/Left/Escape traversal and hover delay; scrolling with `maximum_height`; outside press, trigger toggle and wheel dismissal; the D3D popup surface and its work-area placement stay the ones the platform suite proves (§8, §18.2) |
+| TextField context menu | Full | the standard editing group (undo, redo, cut, copy, paste, select all) and the declarative `ContextMenu` surface compile to a native open-time builder; every request opens a fresh popup at a 1x1 owner-space anchor, closes before the action, and closes on outside press, Escape, hide, disable and teardown; keyboard traversal, `Menu`/`MenuItem` semantics, popup accessibility and automation are the shared #292 substrate (#331, #332, #333), so the feature is portable and adds no platform-specific source (§8.3, §10.1) |
 | Text measurement and shaping | Full | HarfBuzz with DirectWrite resolution; 8 font tests and 4 shaped-run parity tests |
 | `.ui` compiler, parser and typed IR | Full | platform-neutral compiler, built and tested on Windows |
 | Manifest, glue generator and C++ codegen | Full | generated facades build on Windows |
@@ -217,7 +218,7 @@ under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov 
 | Input normalization, focus | `input/`, `focus/` | shipped; event coalescing is an open gap |
 | Layout: measure & arrange, containers | `layout/` | shipped |
 | Text, measurement, shaping | `text/` | shipped — HarfBuzz shaping, embedded faces and platform font resolvers on all three platforms |
-| Standard widgets | `widgets/` | shipped — twenty-nine elements |
+| Standard widgets | `widgets/` | shipped — thirty layout elements plus the declaration-only `ContextMenu` |
 | Animation core | `animation/` | baseline |
 | Compiler frontend, `.ui` parser, typed IR | `compiler/` | shipped |
 | Manifest parser, validator, glue generator | `manifest/` | shipped |

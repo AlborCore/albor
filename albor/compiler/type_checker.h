@@ -243,6 +243,9 @@ namespace albor::compiler
         // the checked body of a conditional, which is the element that exists while the condition holds (§11.1)
         std::shared_ptr<CheckedNode> conditional_body;
 
+        // the declaration a capable control owns, which is attached rather than laid out (§8.3)
+        std::shared_ptr<CheckedNode> context_menu;
+
         // where the node was written (§11.1)
         SourceSpan span;
     };
@@ -465,6 +468,15 @@ namespace albor::compiler
 
         // reject a local activation beside a bound command, because the command owns the row action (§18.2)
         void resolve_menu_item_activation(const TreeNode& node, const ElementType& type);
+
+        // extract and resolve a context-menu declaration, which a capable control owns (§8.3)
+        void resolve_context_menu(const TreeNode& node, const ElementType& type, const Scope& scope, CheckedNode& out);
+
+        // resolve one menu declaration and the rows it presents (§8.3)
+        std::shared_ptr<CheckedNode> resolve_context_menu_declaration(const TreeNode& node, const Scope& scope);
+
+        // reject a menu that reads an outer repeat binding, because the builder opens after the row (§8.3)
+        void report_context_menu_repeat_reads(const Expression& expression, const CheckedNode& repeat);
 
         // resolve one handler statement against what it names (§11.1)
         void resolve_statement(const HandlerStatement& statement, const Scope& scope, CheckedHandler& out);

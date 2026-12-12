@@ -1,8 +1,8 @@
 # Albor Framework Design
 
 **Status:** Audited contract. Linked from `AGENTS.md`, `README.md` and `docs/index.md`.
-**Version:** 1.1
-**Date:** 2026-11-21
+**Version:** 1.8
+**Date:** 2026-12-11
 **Scope:** Normative contract for framework code, platform parity, and feature acceptance.
 
 This document starts its own history here. It does not inherit, summarise, or rely on any earlier
@@ -401,6 +401,15 @@ ceiling; a virtualising content keeps an unbounded ceiling. Standard containers 
 - A viewport claims the wheel only while its offset moved. A secondary press becomes a context-menu
   request; a capture remembers its arming button and ends with exactly one `PointerCancel` when
   aborted, including Escape, focus loss, hide and detach.
+- A control that declares the `accepts_context_menu` capability may own one `ContextMenu`
+  declaration. The declaration is not a layout child: it is attached to the control, opens through
+  the same `PopupHost` as every transient surface, and every request opens a fresh popup at a
+  non-empty anchor with the current rows. A chosen row closes the surface before its action runs.
+- A `TextField` supplies the standard editing group (undo, redo, cut, copy, paste and select all)
+  from the same operations as its keyboard chords, with history omitted when no stack is bound and
+  the clipboard rows disabled when they cannot run. A control has one menu owner: an authored
+  `on_context_menu` handler and a `ContextMenu` declaration are mutually exclusive, and the handler
+  remains the host escape hatch when no declaration exists.
 - Focus ownership, the keyboard focus cue and pointer capture are three independent facts. A pointer
   policy decides whether a control takes focus while preserving the cue. Losing key status hides the
   cue without dropping the owner.
@@ -495,6 +504,11 @@ facades and implementation files.
   cannot capture the row value directly.
 - `@tr("…")` marks translatable text; `action:` or `command:` binds a shared command and `invoke()`
   fires it from a handler. `tooltip:` is a common element property.
+- A `ContextMenu` declaration compiles to native open-time builder code inside the component's
+  implementation unit. It becomes no layout node, no facade member and no binding sink, so a menu
+  body or row-handler edit rebuilds only that unit. Its rows are `MenuItem` and `MenuSeparator`;
+  `if`/`Repeat` inside the declaration and item/index reads from an enclosing `Repeat` are rejected
+  in the first cut.
 - Manifests declare native components, their properties and signals, their generated header and
   factory. The compiler never parses C++ headers (BDG-07).
 - Generated headers are non-virtual concrete facades written only when their content changes. A body
@@ -629,3 +643,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.5 | 2026-12-01 | §5.3 records the Wayland toplevel icon, which attaches the `IconSet` pixels through `xdg-toplevel-icon-v1` where the compositor advertises it, so a package confined to its own directory carries its icon (#294). |
 | 1.6 | 2026-12-02 | §5.2 defines `resizable = false` as a fixed frame on every platform, names the derived minimize/maximize policy every adapter maps, and records the residual where the window manager owns the chrome (#298). |
 | 1.7 | 2026-12-04 | §5.2 replaces the derived minimize/maximize policy with the explicit `WindowChrome` flags and role defaults, resolves unset dependent flags on a fixed frame, rejects maximize without resize and any popup chrome override, and records the per-platform mapping (#304). |
+| 1.8 | 2026-12-11 | §8.3 records the declarative context-menu contract, the standard `TextField` editing group and the one-owner rule; §11 records the declaration's open-time builder and its build-scope boundary. The change is portable, so no platform clause changes (#330). |

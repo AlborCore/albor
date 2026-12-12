@@ -72,6 +72,11 @@ the state:
 button->set_command(&save_command);    // the button follows the command's published state
 ```
 
+A `MenuItem` inside a `ContextMenu` binds the same `Command` as a toolbar or menu-bar consumer, so
+one declaration owns the label, enablement and visibility in all three places. The TextField
+standard editing group is framework code rather than a command declaration, because its rows are the
+field's own operations.
+
 Invoking returns why it did or did nothing:
 
 ```cpp

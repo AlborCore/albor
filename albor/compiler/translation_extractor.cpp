@@ -34,6 +34,12 @@ namespace albor::compiler
             // a repeat body is walked too, because its bindings are translated like any other (§9.2)
             if (node.repeat_body != nullptr)
                 walk_node(*node.repeat_body, out);
+            // a conditional body is a subtree like any other, so its labels are extracted too (§9.2)
+            if (node.conditional_body != nullptr)
+                walk_node(*node.conditional_body, out);
+            // a context menu declares labels, which a catalogue must carry like any other text (§8.3, §9.2)
+            if (node.context_menu != nullptr)
+                walk_node(*node.context_menu, out);
         }
 
         // one expression walked for the translations it declares (§9.2)

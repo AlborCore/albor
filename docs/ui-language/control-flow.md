@@ -119,3 +119,7 @@ Mutate the underlying collection from a handler with the closed method set
 
 A handler written inside the `Repeat` body cannot read the item or index, because it is one
 callback shared by every row; pass the value through a signal instead.
+
+A `ContextMenu` on a field inside a `Repeat` is installed on that field, but the menu builder opens
+after the row was built: its rows cannot read the outer item or index (E0444). `if` and `Repeat`
+inside the declaration itself are rejected in the first cut (E0442).

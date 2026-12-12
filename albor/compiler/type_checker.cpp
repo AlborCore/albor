@@ -102,6 +102,15 @@ namespace albor::compiler
             Image,
         };
 
+        // report whether a property belongs to the declarative row surface, which a menu item carries (§8.3)
+        bool context_menu_row_property(std::string_view name) {
+            // the label, the command and the local item model are the row's authored surface (§8.3)
+            if (name == "text" || name == "command" || name == "shortcut" || name == "disabled" || name == "visible")
+                return true;
+            // the marked, default, icon and hover states are the advanced item model the menu documents (§8.3)
+            return name == "checked" || name == "checkable" || name == "radio_group" || name == "default" || name == "icon" || name == "tooltip";
+        }
+
         // the arguments a declared primitive takes, or empty when the vocabulary does not name it (§6.4)
         std::optional<std::vector<DrawArgumentKind>> draw_primitive_arguments(std::string_view primitive) {
             // the table is read as data, so a primitive and its arity cannot drift apart (§6.4)
@@ -141,6 +150,9 @@ namespace albor::compiler
             // a conditional body is copied for the same reason (§11.1)
             if (source.conditional_body != nullptr)
                 copy->conditional_body = clone_node(*source.conditional_body);
+            // a context menu is a declaration of the node, so inheritance clones it with the rest (§8.3)
+            if (source.context_menu != nullptr)
+                copy->context_menu = clone_node(*source.context_menu);
             return copy;
         }
 
@@ -160,6 +172,9 @@ namespace albor::compiler
             // a conditional body is the same, because its element is part of the tree (§11.1)
             if (node.conditional_body != nullptr)
                 collect_slot_spans(*node.conditional_body, out);
+            // a context menu is a declaration, and a slot may not sit inside one (§8.3)
+            if (node.context_menu != nullptr)
+                collect_slot_spans(*node.context_menu, out);
         }
 
         // replace every children slot with the content a derived component wrote, reporting whether one was found (§11.1)
@@ -191,6 +206,9 @@ namespace albor::compiler
             // a conditional body is walked for the same reason (§11.1)
             if (node.conditional_body != nullptr && fill_slots(*node.conditional_body, content))
                 filled = true;
+            // a context menu carries no content point, but the walk stays generic (§8.3)
+            if (node.context_menu != nullptr && fill_slots(*node.context_menu, content))
+                filled = true;
             return filled;
         }
 
@@ -207,6 +225,9 @@ namespace albor::compiler
             // a conditional body is walked for the same reason (§11.1)
             if (node.conditional_body != nullptr)
                 strip_slots(*node.conditional_body);
+            // a context menu is a declaration of the node, so a marker inside it is dropped too (§8.3)
+            if (node.context_menu != nullptr)
+                strip_slots(*node.context_menu);
         }
     } // namespace
 
@@ -242,6 +263,9 @@ namespace albor::compiler
         for (std::size_t index = 0; index < file.components.size(); index++) {
             // the name decides the slot, because an element reference and a base both resolve by it (§11.1)
             const std::string& name = file.components[index].name;
+            // the builtin declaration name is reserved, so a component cannot take its meaning (§8.3)
+            if (name == "ContextMenu")
+                m_diagnostics.add(Diagnostic::Severity::Error, file.components[index].name_span, "E0445", "'ContextMenu' is the builtin menu declaration name, so a component cannot reuse it");
             // a name the file declares twice is reported, because a reference to it would be ambiguous (§11.1)
             if (m_component_index.contains(name))
                 m_diagnostics.add(Diagnostic::Severity::Error, file.components[index].span, "E0401", "'" + name + "' is declared more than once in this file");
@@ -531,6 +555,9 @@ namespace albor::compiler
         // a conditional body is the same, because it exists at build time (§11.1)
         if (node.conditional_body != nullptr)
             collect_instantiation_edges(*node.conditional_body, targets);
+        // a context menu is a declaration of this node, so its rows belong to the same walk (§8.3)
+        if (node.context_menu != nullptr)
+            collect_instantiation_edges(*node.context_menu, targets);
     }
 
     void TypeChecker::check_function_signatures(const SourceFile& file, std::vector<CheckedFunction>& out) {
@@ -925,6 +952,9 @@ namespace albor::compiler
         }
         // the root is checked against that scope, which is the second pass (§11.1)
         out.root = resolve_node(*component.root, scope);
+        // a declaration cannot be a root, because it owns no layout or paint of its own (§8.3)
+        if (out.root != nullptr && out.root->element_type == "ContextMenu")
+            m_diagnostics.add(Diagnostic::Severity::Error, out.root->span, "E0441", "a ContextMenu is a declaration, so it cannot be a component root");
         // a base declares one children slot, because two could never both be filled (§11.1)
         std::vector<SourceSpan> slots;
         collect_slot_spans(*out.root, slots);
@@ -982,6 +1012,8 @@ namespace albor::compiler
         resolve_handlers(node, *type, scope, *out);
         // a menu row's local action and its bound command are mutually exclusive (§18.2)
         resolve_menu_item_activation(node, *type);
+        // the context menu is extracted before the leaf rule, because it is a declaration (§8.3)
+        resolve_context_menu(node, *type, scope, *out);
         // the draw calls resolve against the primitive vocabulary, which only a canvas writes (§6.4)
         resolve_draw_calls(node, *type, scope, *out);
         // the children resolve against whether the element is a container (§11.1, §8)
@@ -1011,6 +1043,9 @@ namespace albor::compiler
         }
         // a repeat with no body was already reported by the parser (§11.1)
         if (node.repeat_body != nullptr) {
+            // a declaration cannot be a row body, because it owns no layout or paint (§8.3)
+            if (node.repeat_body->kind == TreeNodeKind::Element && node.repeat_body->element_type == "ContextMenu")
+                m_diagnostics.add(Diagnostic::Severity::Error, node.repeat_body->span, "E0446", "a ContextMenu is a declaration, so it cannot be a Repeat body");
             // the body sees the component declarations and its own item binding (§11.1)
             const Scope inner{.properties = scope.properties, .repeat = out.get(), .handler_signal = scope.handler_signal, .function_parameters = scope.function_parameters, .globals = scope.globals, .commands = scope.commands, .in_draw = scope.in_draw};
             // the body is checked against that scope, which is what makes the item resolvable (§11.1)
@@ -1037,6 +1072,9 @@ namespace albor::compiler
         }
         // a conditional with no body was already reported by the parser (§11.1)
         if (node.conditional_body != nullptr) {
+            // a declaration cannot be a guarded body, because it owns no layout or paint (§8.3)
+            if (node.conditional_body->kind == TreeNodeKind::Element && node.conditional_body->element_type == "ContextMenu")
+                m_diagnostics.add(Diagnostic::Severity::Error, node.conditional_body->span, "E0446", "a ContextMenu is a declaration, so it cannot be an if body");
             // the body sees the same scope, because a conditional does not introduce a binding (§11.1)
             out->conditional_body = resolve_node(*node.conditional_body, scope);
         }
@@ -1192,6 +1230,181 @@ namespace albor::compiler
                 continue;
             // the report points at the handler, because that is the attachment the author must remove (§18.2)
             m_diagnostics.add(Diagnostic::Severity::Error, handler.span, "E0437", "'on_activated' cannot be attached to a menu item that binds 'command'");
+        }
+    }
+
+    void TypeChecker::resolve_context_menu(const TreeNode& node, const ElementType& type, const Scope& scope, CheckedNode& out) {
+        // the declaration children are collected first, because a duplicate needs its own report (§8.3)
+        std::vector<const TreeNode*> declarations;
+        for (const std::unique_ptr<TreeNode>& child : node.children) {
+            // only an element named ContextMenu is a declaration, because a repeat or conditional never is (§8.3)
+            if (child->kind == TreeNodeKind::Element && child->element_type == "ContextMenu")
+                declarations.push_back(child.get());
+        }
+        // a node without a declaration keeps the shape it already has (§8.3)
+        if (declarations.empty())
+            return;
+        // the declaration is resolved even when its placement is wrong, so nested problems still report (§8.3)
+        const std::shared_ptr<CheckedNode> resolved = resolve_context_menu_declaration(*declarations.front(), scope);
+        // a type that did not opt in cannot own a menu, which is the one-owner capability (§8.3)
+        if (!type.accepts_context_menu) {
+            // every declaration is reported, because each one sits where no menu is accepted (§8.3)
+            for (const TreeNode* declaration : declarations)
+                m_diagnostics.add(Diagnostic::Severity::Error, declaration->span, "E0438", "'" + type.name + "' does not accept a ContextMenu declaration");
+            return;
+        }
+        // a second declaration is a duplicate, because one control presents one menu (§8.3)
+        for (std::size_t index = 1; index < declarations.size(); index++)
+            m_diagnostics.add(Diagnostic::Severity::Error, declarations[index]->span, "E0439", "'" + type.name + "' already declares a ContextMenu; a control has one menu");
+        // an authored handler and a declaration are two menu owners, which the language keeps exclusive (§8.3)
+        for (const HandlerAttachment& handler : node.handlers) {
+            // only the context-menu handler competes with the declaration (§8.3)
+            if (handler.name != "context_menu")
+                continue;
+            // the report points at the handler, because that is the owner the author must remove (§8.3)
+            m_diagnostics.add(Diagnostic::Severity::Error, handler.span, "E0440", "'ContextMenu' and 'on_context_menu' cannot both own the menu");
+        }
+        // the first declaration is the menu, because a duplicate is already reported (§8.3)
+        out.context_menu = resolved;
+    }
+
+    std::shared_ptr<CheckedNode> TypeChecker::resolve_context_menu_declaration(const TreeNode& node, const Scope& scope) {
+        // the declaration is an element of its own policy type, which the catalog carries (§8.3)
+        auto out = std::make_shared<CheckedNode>();
+        // the kind, the name, the identity and the span come straight from the declaration (§11.1)
+        out->kind = TreeNodeKind::Element;
+        out->element_type = "ContextMenu";
+        out->explicit_id = node.explicit_id;
+        out->span = node.span;
+        // a declaration the catalog does not carry has nothing to check against (§8.3)
+        const ElementType* const type = m_catalog.find("ContextMenu");
+        if (type == nullptr) {
+            // the missing type is reported once, because no row can resolve without it (§8.3)
+            m_diagnostics.add(Diagnostic::Severity::Error, node.span, "E0403", "'ContextMenu' is not declared by this compiler");
+            return out;
+        }
+        // the card assignments resolve like any other element's properties (§8.2, §8.3)
+        resolve_assignments(node, *type, scope, *out);
+        // a handler on the declaration itself is harmless and still checked like any signal (§8.3)
+        resolve_handlers(node, *type, scope, *out);
+        // each row is checked through the ordinary element rule, which resolves its command and handler (§8.3)
+        for (const std::unique_ptr<TreeNode>& child : node.children) {
+            // a repeat and a conditional are deferred, because a row is built at open time (§8.3)
+            if (child->kind != TreeNodeKind::Element) {
+                // the report names the deferred forms, because either one has no row lifetime (§8.3)
+                m_diagnostics.add(Diagnostic::Severity::Error, child->span, "E0442", "a ContextMenu contains only MenuItem and MenuSeparator rows; if and Repeat are not supported yet");
+                continue;
+            }
+            // a nested declaration would make one menu own another, which the flat model refuses (§8.3)
+            if (child->element_type == "ContextMenu") {
+                // the report points at the inner declaration, because that is what must move out (§8.3)
+                m_diagnostics.add(Diagnostic::Severity::Error, child->span, "E0443", "a ContextMenu cannot nest inside another ContextMenu");
+                continue;
+            }
+            // only a row and a separator belong to the menu, because nothing else has a row action (§8.3)
+            if (child->element_type != "MenuItem" && child->element_type != "MenuSeparator") {
+                // the report names the two accepted rows, because the vocabulary is closed (§8.3)
+                m_diagnostics.add(Diagnostic::Severity::Error, child->span, "E0442", "a ContextMenu contains only MenuItem and MenuSeparator rows");
+                continue;
+            }
+            // a row carries only the item surface the declaration documents, not every common node property (§8.3)
+            if (child->element_type == "MenuItem") {
+                // each assigned property is checked against the closed row surface (§8.3)
+                for (const PropertyAssignment& assignment : child->assignments)
+                    // a name outside the row surface is reported rather than silently dropped (§8.3)
+                    if (!context_menu_row_property(assignment.name))
+                        m_diagnostics.add(Diagnostic::Severity::Error, assignment.name_span, "E0447", "'" + assignment.name + "' is not carried by a ContextMenu row");
+                // a row carries only its activation, because no other signal has a row action (§8.3)
+                for (const HandlerAttachment& handler : child->handlers)
+                    // a different signal is reported rather than silently ignored (§8.3)
+                    if (handler.name != "activated")
+                        m_diagnostics.add(Diagnostic::Severity::Error, handler.span, "E0448", "'on_" + handler.name + "' cannot be attached to a ContextMenu row; a row carries only its activation");
+            }
+            // a rule carries only its common visibility, because it has no action of its own (§8.3)
+            else {
+                // each assigned property is checked against the rule surface (§8.3)
+                for (const PropertyAssignment& assignment : child->assignments)
+                    // a name outside visibility is reported rather than silently dropped (§8.3)
+                    if (assignment.name != "visible")
+                        m_diagnostics.add(Diagnostic::Severity::Error, assignment.name_span, "E0447", "'" + assignment.name + "' is not carried by a ContextMenu separator");
+            }
+            // the row resolves through the ordinary element path, which checks its command and handler (§8.3)
+            out->children.push_back(resolve_node(*child, scope));
+        }
+        // a menu inside a repeat opens after the row is built, so an item or index read would dangle (§8.3)
+        if (scope.repeat != nullptr) {
+            // the declaration's own card properties may read the row, which the builder cannot capture (§8.3)
+            for (const PropertyAssignment& assignment : node.assignments)
+                report_context_menu_repeat_reads(*assignment.value, *scope.repeat);
+            // each resolved row is walked too, because its label or state may read the row (§8.3)
+            for (const std::shared_ptr<CheckedNode>& child : out->children) {
+                // every row assignment is walked, because a visible or disabled binding may read the row (§8.3)
+                for (const CheckedAssignment& assignment : child->assignments)
+                    report_context_menu_repeat_reads(*assignment.value, *scope.repeat);
+                // every row handler is walked, because its body may read the row (§8.3)
+                for (const CheckedHandler& handler : child->handlers)
+                    for (const CheckedStatement& statement : handler.body) {
+                        // an assignment carries a value that may read the row (§8.3)
+                        if (statement.value != nullptr)
+                            report_context_menu_repeat_reads(*statement.value, *scope.repeat);
+                        // an invocation carries arguments that may read the row (§8.3)
+                        for (const SharedExpression& argument : statement.arguments)
+                            report_context_menu_repeat_reads(*argument, *scope.repeat);
+                    }
+            }
+        }
+        // the declaration is handed back whole, which the capable control keeps (§8.3)
+        return out;
+    }
+
+    void TypeChecker::report_context_menu_repeat_reads(const Expression& expression, const CheckedNode& repeat) {
+        // a reference to the item or index is reported, because the menu opens after the row existed (§8.3)
+        if (const auto* reference = dynamic_cast<const PropertyExpression*>(&expression)) {
+            const bool item = !repeat.repeat_item_name.empty() && reference->name == repeat.repeat_item_name;
+            const bool index = !repeat.repeat_index_name.empty() && reference->name == repeat.repeat_index_name;
+            if (item || index)
+                m_diagnostics.add(Diagnostic::Severity::Error, reference->span, "E0444", "'" + reference->name + "' names the repeat item or index, which a context menu opened after the row cannot read");
+            return;
+        }
+        // a conversion wraps its value, which is walked behind it (§11.1)
+        if (const auto* conversion = dynamic_cast<const ConversionExpression*>(&expression)) {
+            report_context_menu_repeat_reads(*conversion->value, repeat);
+            return;
+        }
+        // a call carries arguments, which are walked in written order (§11.1)
+        if (const auto* call = dynamic_cast<const CallExpression*>(&expression)) {
+            for (const ExpressionPtr& argument : call->arguments)
+                report_context_menu_repeat_reads(*argument, repeat);
+            return;
+        }
+        // a binary application has two operands, which are both walked (§11.1)
+        if (const auto* binary = dynamic_cast<const BinaryExpression*>(&expression)) {
+            report_context_menu_repeat_reads(*binary->left, repeat);
+            report_context_menu_repeat_reads(*binary->right, repeat);
+            return;
+        }
+        // a unary application has one operand, which is walked (§11.1)
+        if (const auto* unary = dynamic_cast<const UnaryExpression*>(&expression)) {
+            report_context_menu_repeat_reads(*unary->value, repeat);
+            return;
+        }
+        // a grouping has an inner expression, which is walked (§11.1)
+        if (const auto* grouping = dynamic_cast<const GroupingExpression*>(&expression)) {
+            report_context_menu_repeat_reads(*grouping->inner, repeat);
+            return;
+        }
+        // a construction carries field values, which are walked because any may read the row (§11.1)
+        if (const auto* construction = dynamic_cast<const RecordConstructionExpression*>(&expression)) {
+            for (const ConstructionField& field : construction->fields)
+                report_context_menu_repeat_reads(*field.value, repeat);
+            return;
+        }
+        // a field read walks its object, because the object may be the row item (§11.2)
+        if (const auto* access = dynamic_cast<const FieldAccessExpression*>(&expression)) {
+            // a named value set is a bare name resolved before the object, so it is not a row read (§11.1)
+            if (const auto* object = dynamic_cast<const PropertyExpression*>(access->object.get()); object != nullptr && m_catalog.find_named_value_set(object->name) != nullptr)
+                return;
+            report_context_menu_repeat_reads(*access->object, repeat);
         }
     }
 
@@ -1482,20 +1695,33 @@ namespace albor::compiler
     }
 
     void TypeChecker::resolve_children(const TreeNode& node, const ElementType& type, const Scope& scope, CheckedNode& out) {
-        // a leaf takes no children, so one written under it is reported rather than dropped (§11.1, §8)
-        if (!node.children.empty() && !type.accepts_children) {
+        // the first layout child decides the leaf report, because a menu declaration is not one (§8.3)
+        const TreeNode* first_layout_child = nullptr;
+        for (const std::unique_ptr<TreeNode>& child : node.children) {
+            // a menu declaration is extracted by its own rule, so it does not count as a layout child (§8.3)
+            if (child->kind == TreeNodeKind::Element && child->element_type == "ContextMenu")
+                continue;
+            // the first remaining child is the one a leaf report points at (§11.1)
+            first_layout_child = child.get();
+            break;
+        }
+        // a leaf takes no layout children, so one written under it is reported rather than dropped (§11.1, §8)
+        if (first_layout_child != nullptr && !type.accepts_children) {
             // an instance of a file component takes content only through a derived one, where the slot is filled (§11.1)
             if (m_file_component_types.contains(type.name))
-                m_diagnostics.add(Diagnostic::Severity::Error, node.children.at(0)->span, "E0430", "'" + type.name + "' takes content only through a derived component, not through an instance");
+                m_diagnostics.add(Diagnostic::Severity::Error, first_layout_child->span, "E0430", "'" + type.name + "' takes content only through a derived component, not through an instance");
             // an imported component takes no content, because its declaration lives in another file (§11.1)
             else if (m_imported_component_types.contains(type.name))
-                m_diagnostics.add(Diagnostic::Severity::Error, node.children.at(0)->span, "E0434", "'" + type.name + "' is an imported component instance, which takes no child elements");
+                m_diagnostics.add(Diagnostic::Severity::Error, first_layout_child->span, "E0434", "'" + type.name + "' is an imported component instance, which takes no child elements");
             else
                 // the problem points at the first child, because that is what cannot go here (§11.1)
-                m_diagnostics.add(Diagnostic::Severity::Error, node.children.at(0)->span, "E0407", "'" + type.name + "' cannot contain child elements");
+                m_diagnostics.add(Diagnostic::Severity::Error, first_layout_child->span, "E0407", "'" + type.name + "' cannot contain child elements");
         }
         // the children are checked either way, because a nested mistake is worth reporting (§11.1)
         for (const std::unique_ptr<TreeNode>& child : node.children) {
+            // a menu declaration is attached by its own rule, so it never joins the layout children (§8.3)
+            if (child->kind == TreeNodeKind::Element && child->element_type == "ContextMenu")
+                continue;
             // the child sees the same scope, because a container does not introduce a binding (§11.1)
             out.children.push_back(resolve_node(*child, scope));
         }
