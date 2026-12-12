@@ -155,6 +155,40 @@ namespace
         return [](albor::BindingEngine&, albor::TextEngine&) { return std::make_unique<albor::ColumnLayout>(); };
     }
 
+    // the popup host double that forwards to the live application and records the last handle (§5.1)
+    class ForwardingPopupHost final : public albor::PopupHost
+    {
+    public:
+        // the application host every call forwards to, which outlives the double (§5.1)
+        explicit ForwardingPopupHost(albor::PopupHost& host) :
+            m_host(host) {}
+
+        // the last handle the application opened, which a test reads back (§5.1)
+        albor::WindowHandle last{};
+
+        [[nodiscard]] albor::WindowHandle open_popup(const albor::UiNode& anchor, albor::Rect anchor_rect, albor::Size size, albor::PopupRootBuilder builder, albor::Color background, std::function<void()> closed) override {
+            // the application owns the native window, so the handle is recorded before it is returned (§5.1)
+            last = m_host.open_popup(anchor, anchor_rect, size, std::move(builder), background, std::move(closed));
+            return last;
+        }
+
+        [[nodiscard]] albor::WindowHandle open_popup_with_inset(const albor::UiNode& anchor, albor::Rect anchor_rect, albor::Size size, albor::PopupRootBuilder builder, albor::Color background, std::function<void()> closed, float inset) override {
+            // the card margin reaches the application through the same recorded call (§5.2)
+            last = m_host.open_popup_with_inset(anchor, anchor_rect, size, std::move(builder), background, std::move(closed), inset);
+            return last;
+        }
+
+        void close_popup(albor::WindowHandle popup) override { m_host.close_popup(popup); }
+
+        void show_popup(albor::WindowHandle popup) override { m_host.show_popup(popup); }
+
+        void destroy_popup(albor::WindowHandle popup) override { m_host.destroy_popup(popup); }
+
+    private:
+        // the application the wrapper forwards to, which outlives the field (§5.1)
+        albor::PopupHost& m_host;
+    };
+
     // the builder that hands the application one button carrying hover text, which the tooltip checks drive (§8.3)
     albor::RootBuilder tooltip_form(albor::Button** out) {
         return [out](albor::BindingEngine& engine, albor::TextEngine& text) {
@@ -2838,6 +2872,210 @@ TEST(MainWindow, APointerOpenedMenuTraversesByKeyboard) {
     // cleanup the popup and owner are both released (§5.1)
     application.destroy_popup(popup);
     EXPECT_TRUE(application.destroy_window(owner));
+}
+
+TEST(MainWindow, AFieldMenuTraversesByKeyboardAndClosesWithOneEscape) {
+    // arrange a field whose own menu carries one local row, which is what the keyboard must run (§8.3)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    int activations = 0;
+    albor::TextField* field = nullptr;
+    albor::RootBuilder form = [&field, &activations](albor::BindingEngine& engine, albor::TextEngine& text) {
+        // the column owns the field the request lands on (§8.1)
+        auto column = std::make_unique<albor::ColumnLayout>();
+        // the field carries the menu the test opens (§8.3)
+        auto editor = std::make_unique<albor::TextField>(&engine, &text, "hello");
+        // the pointer is kept for the request position (§8.3)
+        field = editor.get();
+        // the body is replaced with one row, which is what the test observes (§8.3)
+        field->set_context_menu_builder([&activations](albor::Menu& menu) {
+            // the row is the local action the menu presents (§8.3)
+            albor::MenuItem& row = menu.add_item("Run", "run_row");
+            // the handler is the effect the keyboard must reach (§8.3)
+            row.set_on_activate([&activations] { activations++; });
+        });
+        // the field joins the owner tree (§8.1)
+        column->add_child(std::move(editor));
+        return column;
+    };
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, form);
+    ASSERT_TRUE(owner.valid());
+    // the first frame arranges the field, which gives the request a hit area (§8.2)
+    application.pump();
+    ASSERT_NE(field, nullptr);
+    const albor::Rect bounds = field->bounds();
+    ASSERT_FALSE(bounds.empty());
+    // the request lands at the field centre, which is the point the menu anchors to (§8.3)
+    const albor::Point centre{.x = bounds.x + bounds.width * 0.5f, .y = bounds.y + bounds.height * 0.5f};
+    // the field owns key status before the menu opens, which the popup must not take (§8.3)
+    application.stage(owner)->focus().request_focus(field, albor::FocusReason::Keyboard);
+    ASSERT_EQ(application.stage(owner)->focus().focused(), field);
+    // act the field's own menu is opened and the keyboard traverses it (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::ContextMenu, .position = centre});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the forwarded return ran the row through the field's own surface (§8.3, §18.3)
+    EXPECT_EQ(activations, 1);
+    // assert the owner kept key status while the menu was open, which is the non activating popup rule (§8.3)
+    EXPECT_EQ(application.stage(owner)->focus().focused(), field);
+    // act the menu is reopened and one escape is raised before a fresh traversal (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::ContextMenu, .position = centre});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Escape});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert one escape dismissed the menu, so the fresh traversal could not reach the row again (§8.3)
+    EXPECT_EQ(activations, 1);
+    // assert the dismissal left the field owning key status, which is the owner it returns to (§8.3)
+    EXPECT_EQ(application.stage(owner)->focus().focused(), field);
+    // act a third request reopens the menu, which proves the dismissal left the field usable (§5.1)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::ContextMenu, .position = centre});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the reopened menu runs the row again, so the dismissal never doubled (§8.3)
+    EXPECT_EQ(activations, 2);
+    // cleanup the owner releases its field and its surface (§5.1)
+    EXPECT_TRUE(application.destroy_window(owner));
+    // the deferred surfaces drain on the next pump, so the process application holds no window (§5.1)
+    application.pump();
+    EXPECT_EQ(application.window_count(), 0U);
+}
+
+TEST(MainWindow, AnOutsidePressDismissesAFieldMenu) {
+    // arrange a field whose own menu carries one local row, which the outside press must dismiss (§5.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    int activations = 0;
+    albor::TextField* field = nullptr;
+    albor::RootBuilder form = [&field, &activations](albor::BindingEngine& engine, albor::TextEngine& text) {
+        // the column owns the field the request lands on (§8.1)
+        auto column = std::make_unique<albor::ColumnLayout>();
+        // the field carries the menu the test opens (§8.3)
+        auto editor = std::make_unique<albor::TextField>(&engine, &text, "hello");
+        // the pointer is kept for the request position (§8.3)
+        field = editor.get();
+        // the body is replaced with one row, which is what the test observes (§8.3)
+        field->set_context_menu_builder([&activations](albor::Menu& menu) {
+            // the row is the local action the menu presents (§8.3)
+            albor::MenuItem& row = menu.add_item("Run", "run_row");
+            // the handler is the effect the dismissed menu must not reach (§8.3)
+            row.set_on_activate([&activations] { activations++; });
+        });
+        // the field joins the owner tree (§8.1)
+        column->add_child(std::move(editor));
+        return column;
+    };
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, form);
+    ASSERT_TRUE(owner.valid());
+    // the first frame arranges the field, which gives the request a hit area (§8.2)
+    application.pump();
+    ASSERT_NE(field, nullptr);
+    const albor::Rect bounds = field->bounds();
+    ASSERT_FALSE(bounds.empty());
+    // the request lands at the field centre, which is the point the menu anchors to (§8.3)
+    const albor::Point centre{.x = bounds.x + bounds.width * 0.5f, .y = bounds.y + bounds.height * 0.5f};
+    // the host double records every surface the field asks the application for (§5.1)
+    albor::PopupHost* const previous = albor::window_popup_host();
+    ASSERT_NE(previous, nullptr);
+    ForwardingPopupHost recorder(*previous);
+    // act the first request opens the menu, whose row is reached by the keyboard (§8.3)
+    albor::set_window_popup_host(&recorder);
+    const bool first_opened = field->request_context_menu(centre);
+    albor::set_window_popup_host(previous);
+    ASSERT_TRUE(first_opened);
+    ASSERT_NE(application.window(recorder.last), nullptr);
+    auto* first_menu = dynamic_cast<albor::Menu*>(application.popup_card(recorder.last));
+    ASSERT_NE(first_menu, nullptr);
+    auto* first_row = dynamic_cast<albor::MenuItem*>(first_menu->child_at(0));
+    ASSERT_NE(first_row, nullptr);
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_TRUE(first_row->focused());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the chosen row ran and the surface stayed hidden after the keyboard action (§5.1, §8.3)
+    EXPECT_EQ(activations, 1);
+    EXPECT_FALSE(application.window(recorder.last)->visible());
+    // act the second request opens a fresh menu, which a press below the field dismisses (§5.2)
+    albor::set_window_popup_host(&recorder);
+    const bool second_opened = field->request_context_menu(centre);
+    albor::set_window_popup_host(previous);
+    ASSERT_TRUE(second_opened);
+    ASSERT_NE(application.window(recorder.last), nullptr);
+    auto* second_menu = dynamic_cast<albor::Menu*>(application.popup_card(recorder.last));
+    ASSERT_NE(second_menu, nullptr);
+    auto* second_row = dynamic_cast<albor::MenuItem*>(second_menu->child_at(0));
+    ASSERT_NE(second_row, nullptr);
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_TRUE(second_row->focused());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::PointerDown, .position = albor::Point{.x = bounds.x + 10.0f, .y = bounds.y + bounds.height + 20.0f}, .button = albor::PointerButton::Left});
+    // assert the press dismissed the surface and dropped the row ring (§5.2, §8.3)
+    EXPECT_FALSE(application.window(recorder.last)->visible());
+    EXPECT_FALSE(second_row->focused());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the dismissed menu never reached its row a second time (§5.2, §8.3)
+    EXPECT_EQ(activations, 1);
+    // act a third request opens a fresh surface, which the dismissal must not block (§5.1)
+    albor::set_window_popup_host(&recorder);
+    const bool third_opened = field->request_context_menu(centre);
+    albor::set_window_popup_host(previous);
+    ASSERT_TRUE(third_opened);
+    ASSERT_NE(application.window(recorder.last), nullptr);
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the reopened menu runs the row, so an outside press leaves the field usable (§5.1)
+    EXPECT_EQ(activations, 2);
+    // cleanup the owner releases its field and its surface (§5.1)
+    EXPECT_TRUE(application.destroy_window(owner));
+    // the deferred surfaces drain on the next pump, so the process application holds no window (§5.1)
+    application.pump();
+    EXPECT_EQ(application.window_count(), 0U);
+}
+
+TEST(MainWindow, DestroyingAnOwnerReleasesItsFieldMenu) {
+    // arrange a field whose own menu is live when the owner closes (§5.1)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    albor::TextField* field = nullptr;
+    albor::RootBuilder form = [&field](albor::BindingEngine& engine, albor::TextEngine& text) {
+        // the column owns the field the request lands on (§8.1)
+        auto column = std::make_unique<albor::ColumnLayout>();
+        // the field carries the menu whose surface the teardown releases (§8.3)
+        auto editor = std::make_unique<albor::TextField>(&engine, &text, "hello");
+        // the pointer is kept for the request position (§8.3)
+        field = editor.get();
+        // the body gives the menu one row, which keeps the surface presentable (§8.3)
+        field->set_context_menu_builder([](albor::Menu& menu) { (void)menu.add_item("Run", "run_row"); });
+        // the field joins the owner tree (§8.1)
+        column->add_child(std::move(editor));
+        return column;
+    };
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, form);
+    ASSERT_TRUE(owner.valid());
+    // the first frame arranges the field, which gives the request a hit area (§8.2)
+    application.pump();
+    ASSERT_NE(field, nullptr);
+    const albor::Rect bounds = field->bounds();
+    ASSERT_FALSE(bounds.empty());
+    // the host double records the surface the field asks the application to open (§5.1)
+    albor::PopupHost* const previous = albor::window_popup_host();
+    ASSERT_NE(previous, nullptr);
+    // the host is wrapped, so the popup handle the field asks the application for is observable (§5.1)
+    ForwardingPopupHost recorder(*previous);
+    albor::set_window_popup_host(&recorder);
+    const bool opened = field->request_context_menu(albor::Point{.x = bounds.x + bounds.width * 0.5f, .y = bounds.y + bounds.height * 0.5f});
+    albor::set_window_popup_host(previous);
+    ASSERT_TRUE(opened);
+    // assert the application actually presented the surface the field asked for (§5.1)
+    ASSERT_TRUE(recorder.last.valid());
+    ASSERT_NE(application.window(recorder.last), nullptr);
+    // act the owner closes while the field menu is live, which must take the surface with it (§5.1)
+    const bool destroyed = application.destroy_window(owner);
+    // the deferred surfaces drain on the next pump, so a leaked menu would stay visible here (§5.1)
+    application.pump();
+    // assert the owner and its popup are both gone, because no window survives the teardown (§5.1)
+    EXPECT_TRUE(destroyed);
+    EXPECT_EQ(application.window(owner), nullptr);
+    EXPECT_EQ(application.window(recorder.last), nullptr);
+    EXPECT_EQ(application.window_count(), 0U);
 }
 
 TEST(MainWindow, OneEscapeDismissesAForwardedMenu) {

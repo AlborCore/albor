@@ -6,8 +6,14 @@
 
 #include "albor/accessibility/accessibility_adapter.h"
 #include "albor/accessibility/accessibility_session.h"
+#include "albor/runtime/binding_engine.h"
 #include "albor/semantics/semantic_node.h"
 #include "albor/semantics/semantic_provider.h"
+#include "albor/text/text_engine.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
+#include "albor/widgets/text_field.h"
+#include "albor/window/popup_host.h"
 
 using namespace albor;
 
@@ -103,6 +109,20 @@ namespace
         [[nodiscard]] std::size_t published_node_count() const override { return published; }
 
         [[nodiscard]] bool application_scoped() const override { return !window_scoped; }
+    };
+
+    // the text engine double a field test measures against, which draws nothing (§9.1)
+    class EmptyTextEngine final : public TextEngine
+    {
+    public:
+        // override: the empty layout is enough for a menu structure test (§9.1)
+        [[nodiscard]] TextLayout measure(std::string_view, float) const override { return {}; }
+
+        // override: the empty layout at the explicit size, because the field asks for both (§9.1)
+        [[nodiscard]] TextLayout measure(std::string_view, float, float) const override { return {}; }
+
+        // override: the engine reports ready, because the field checks the flag before it opens (§9.1)
+        [[nodiscard]] bool ready() const override { return true; }
     };
 
 } // namespace
@@ -299,4 +319,68 @@ TEST_F(AccessibilityBridge, ADetachedBridgePublishesNothing) {
     adapter->detach_window();
     // assert a closed window takes the publication, because assistive technology must not read a dead tree (§5.2)
     EXPECT_EQ(adapter->published_node_count(), 0U);
+}
+
+TEST_F(AccessibilityBridge, AFieldMenuPublishesItsMenuRoleAndRowsThroughTheSession) {
+    // arrange a field whose own standard menu is the publication under test (§8.3, §10.1)
+    BindingEngine engine;
+    EmptyTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    // the host double captures the card the field would present, which the semantic tree is built from (§5.1)
+    class RecordingPopupHost final : public PopupHost
+    {
+    public:
+        // the tree builder the field hands over, which a test invokes to cover the real card (§5.1)
+        PopupRootBuilder builder;
+
+        // the fake handle the field records, which no native surface backs (§5.1)
+        WindowHandle handle = WindowHandle::from_id(335);
+
+        [[nodiscard]] WindowHandle open_popup(const UiNode&, Rect, Size, PopupRootBuilder root_builder, Color, std::function<void()>) override {
+            // the builder is kept, because the test builds the card the field would show (§5.1)
+            builder = std::move(root_builder);
+            return handle;
+        }
+
+        void close_popup(WindowHandle) override {}
+
+        void show_popup(WindowHandle) override {}
+
+        void destroy_popup(WindowHandle) override {}
+    };
+    RecordingPopupHost host;
+    PopupHost* const previous = window_popup_host();
+    // the field reaches the double, which records the card without opening a native window (§5.1)
+    set_window_popup_host(&host);
+    const bool opened = field.request_context_menu(Point{10.0f, 10.0f});
+    set_window_popup_host(previous);
+    ASSERT_TRUE(opened);
+    // act the field's menu is flattened into the semantic tree a session publishes (§10.1, §10.2)
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    auto* menu = dynamic_cast<Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    SemanticTree tree;
+    tree.build_from(*menu);
+    auto adapter = std::make_unique<RecordingAdapter>();
+    RecordingAdapter* record = adapter.get();
+    accessibility::AccessibilitySession session(std::move(adapter));
+    int main_window = 1;
+    int popup_window = 2;
+    SemanticTree main;
+    main.add(SemanticNode{SemanticRole::Window});
+    session.attach_main(NativeWindowHandle::from_object(&main_window), main);
+    session.attach_popup(NativeWindowHandle::from_object(&popup_window), tree);
+    // assert the popup publication carries the menu role and the four standard rows (§10.1, §10.2)
+    EXPECT_EQ(record->attached, &popup_window);
+    EXPECT_EQ(session.published_node_count(), tree.size());
+    EXPECT_EQ(tree.count_role(SemanticRole::Menu), 1U);
+    EXPECT_EQ(tree.count_role(SemanticRole::MenuItem), 4U);
+    EXPECT_NE(tree.find("Copy"), nullptr);
+    // act the popup closes, which restores the main publication (§10.2)
+    session.detach_popup(main);
+    // assert the bridge returned to the main window and its tree (§10.2)
+    EXPECT_EQ(record->attached, &main_window);
+    EXPECT_EQ(session.published_node_count(), main.size());
 }
