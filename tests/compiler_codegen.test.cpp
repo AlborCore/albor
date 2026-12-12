@@ -5238,3 +5238,28 @@ component C {
     EXPECT_TRUE(contains(cpp.content, "(void)n0;"));
     EXPECT_TRUE(contains(cpp.content, "(void)menu;"));
 }
+
+TEST(Codegen, AContextMenuHandlerScansItsInvocationArguments) {
+    // arrange a local row whose handler invokes a collection method with an argument (§8.3)
+    const std::string_view source = R"(
+component C {
+    inout property<vector<string>> names: [];
+    TextField {
+        ContextMenu {
+            MenuItem {
+                text: "Run";
+                on_activated: { names.append("x"); }
+            }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the handler generated with its literal argument, which means the argument was scanned (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "\"x\""));
+    EXPECT_TRUE(contains(cpp.content, "handle_"));
+}

@@ -6625,3 +6625,32 @@ TEST(TextFieldContextMenuChecks, TheMenuKeyOpensAtTheFieldCentre) {
     EXPECT_FLOAT_EQ(host.anchor_rect.x, 60.0f);
     EXPECT_FLOAT_EQ(host.anchor_rect.y, 35.0f);
 }
+
+TEST(TextFieldContextMenuChecks, ARequestOutsideTheFieldIsRefused) {
+    // arrange a field with a menu host, whose bounds exclude the request point (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    const bool claimed = field.request_context_menu(Point{200.0f, 200.0f});
+    // assert the point outside the plate falls through and opens nothing (§8.3)
+    EXPECT_FALSE(claimed);
+    EXPECT_EQ(host.opens, 0U);
+}
+
+TEST(TextFieldContextMenuChecks, AFieldWithoutABindingEngineDoesNotBuildMenus) {
+    // arrange a field with no reactive engine, which cannot build a menu row (§7.2)
+    EditingTextEngine text;
+    TextField field(nullptr, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act the request is consumed, because the built-in menu owns it (§8.3)
+    const bool claimed = field.request_context_menu(Point{10.0f, 10.0f});
+    // assert no surface opened, because the rows need the reactive runtime (§7.2)
+    EXPECT_TRUE(claimed);
+    EXPECT_EQ(host.opens, 0U);
+}

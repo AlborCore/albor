@@ -512,7 +512,8 @@ TEST(DevElementChecks, EveryTypedPropertyRefusesAValueItCannotHold) {
     TestTextEngine text;
     // the closed catalogue of the typed properties, each with a value of the wrong shape (§11.1)
     const std::vector<std::tuple<std::string, std::string, std::string>> refusals{
-        {"Column", "spacing", "wide"}, {"Column", "padding", "wide"}, {"Row", "spacing", "wide"}, {"Grid", "spacing", "wide"}, {"Grid", "columns", "wide"}, {"Grid", "rows", "wide"}, {"Padding", "padding", "wide"}, {"Panel", "padding", "wide"}, {"Panel", "spacing", "wide"}, {"Panel", "background", "blue"}, {"Panel", "corner_radius", "wide"}, {"Panel", "border_width", "wide"}, {"Card", "padding", "wide"}, {"Card", "background", "blue"}, {"Label", "foreground", "blue"}, {"Label", "font_size", "big"}, {"Button", "background", "blue"}, {"Button", "disabled", "yes"}, {"Button", "default", "yes"}, {"Button", "cancel", "yes"}, {"Slider", "value", "half"}, {"Slider", "disabled", "yes"}, {"Slider", "track_color", "blue"}, {"Slider", "thumb_color", "blue"}, {"CheckBox", "checked", "yes"}, {"CheckBox", "disabled", "yes"}, {"CheckBox", "outline", "blue"}, {"CheckBox", "check_fill", "blue"}, {"Image", "source", "icon.png"}, {"Image", "width", "wide"}, {"Image", "height", "tall"}, {"ScrollView", "viewport_width", "wide"}, {"ScrollView", "viewport_height", "tall"}, {"ScrollView", "overscan", "some"}, {"ScrollView", "scrollbar", "sometimes"}, {"ScrollView", "row_height", "tall"}, {"ListBox", "viewport_width", "wide"}, {"ListBox", "viewport_height", "tall"}, {"TextField", "read_only", "yes"}, {"TextField", "multiline", "yes"}, {"TextField", "follow_end", "yes"}, {"TextField", "content_align", "middle"}, {"TextField", "scrollbar", "sometimes"}, {"TextField", "disabled", "yes"}, {"TextField", "font_size", "big"}, {"ComboBox", "selected", "first"}, {"ComboBox", "disabled", "yes"}, {"Label", "horizontal_align", "middle"}, {"Label", "vertical_align", "middle"},
+        {"Column", "spacing", "wide"},           {"Column", "padding", "wide"},         {"Row", "spacing", "wide"},  {"Grid", "spacing", "wide"}, {"Grid", "columns", "wide"},    {"Grid", "rows", "wide"},          {"Padding", "padding", "wide"},     {"Panel", "padding", "wide"},     {"Panel", "spacing", "wide"},     {"Panel", "background", "blue"}, {"Panel", "corner_radius", "wide"}, {"Panel", "border_width", "wide"}, {"Card", "padding", "wide"},    {"Card", "background", "blue"},   {"Label", "foreground", "blue"},     {"Label", "font_size", "big"}, {"Button", "background", "blue"}, {"Button", "disabled", "yes"}, {"Button", "default", "yes"}, {"Button", "cancel", "yes"}, {"Slider", "value", "half"}, {"Slider", "disabled", "yes"}, {"Slider", "track_color", "blue"}, {"Slider", "thumb_color", "blue"}, {"CheckBox", "checked", "yes"}, {"CheckBox", "disabled", "yes"}, {"CheckBox", "outline", "blue"}, {"CheckBox", "check_fill", "blue"}, {"Image", "source", "icon.png"}, {"Image", "width", "wide"}, {"Image", "height", "tall"}, {"ScrollView", "viewport_width", "wide"}, {"ScrollView", "viewport_height", "tall"}, {"ScrollView", "overscan", "some"}, {"ScrollView", "scrollbar", "sometimes"}, {"ScrollView", "row_height", "tall"}, {"ListBox", "viewport_width", "wide"}, {"ListBox", "viewport_height", "tall"}, {"TextField", "read_only", "yes"}, {"TextField", "multiline", "yes"}, {"TextField", "follow_end", "yes"}, {"TextField", "content_align", "middle"}, {"TextField", "scrollbar", "sometimes"}, {"TextField", "disabled", "yes"}, {"TextField", "font_size", "big"}, {"ComboBox", "selected", "first"}, {"ComboBox", "disabled", "yes"},
+        {"Label", "horizontal_align", "middle"}, {"Label", "vertical_align", "middle"}, {"Menu", "padding", "wide"}, {"Menu", "spacing", "wide"}, {"Menu", "background", "blue"}, {"Menu", "corner_radius", "wide"}, {"Menu", "maximum_height", "tall"}, {"Menu", "border_width", "wide"}, {"Menu", "border_color", "blue"}, {"MenuItem", "disabled", "yes"}, {"MenuItem", "checked", "yes"},     {"MenuItem", "checkable", "yes"},  {"MenuItem", "default", "yes"}, {"MenuItem", "icon", "icon.png"}, {"MenuSeparator", "visible", "yes"},
     };
     // assert each setter refuses rather than half applying, because a refused value leaves the node as it was (§11.1)
     for (const std::tuple<std::string, std::string, std::string>& refusal : refusals) {
@@ -1737,4 +1738,22 @@ TEST(DevElementChecks, AContextMenuInstallsOnlyOnACapableControl) {
     const bool installed = install_context_menu(column, declaration);
     // assert a non-capable parent refuses the declaration rather than accepting a dead builder (§8.3)
     EXPECT_FALSE(installed);
+}
+
+TEST(DevElementChecks, AMenuItemIconReadsTheAssetMarker) {
+    // arrange a menu row and a menu card, which is not a row (§6.4, §8.3)
+    BindingEngine engine;
+    TestTextEngine text;
+    std::unique_ptr<UiNode> row = create_node("MenuItem", engine, text);
+    std::unique_ptr<UiNode> menu = create_node("Menu", engine, text);
+    ASSERT_NE(row, nullptr);
+    ASSERT_NE(menu, nullptr);
+    // act and assert a non-row parent refuses the row icon setter (§8.3)
+    EXPECT_FALSE(apply_property(*menu, "MenuItem", "icon", std::string(IMAGE_VALUE_PREFIX) + std::string(ALBOR_TEST_VECTORS_DIR) + "/icon.png"));
+    // act and assert an empty path and a missing file are refused (§6.4)
+    EXPECT_FALSE(apply_property(*row, "MenuItem", "icon", std::string(IMAGE_VALUE_PREFIX)));
+    EXPECT_FALSE(apply_property(*row, "MenuItem", "icon", std::string(IMAGE_VALUE_PREFIX) + "missing.png"));
+    // act and assert the retained asset lands on the row (§6.4)
+    EXPECT_TRUE(apply_property(*row, "MenuItem", "icon", std::string(IMAGE_VALUE_PREFIX) + std::string(ALBOR_TEST_VECTORS_DIR) + "/icon.png"));
+    EXPECT_NE(dynamic_cast<MenuItem*>(row.get())->icon(), nullptr);
 }

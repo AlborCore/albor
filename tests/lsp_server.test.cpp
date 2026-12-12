@@ -3072,3 +3072,13 @@ TEST(LspCompletionChecks, HoverNamesTheContextMenuAsADeclaration) {
     // assert the description names the declaration role rather than a widget (§8.3)
     EXPECT_EQ(hover, "ContextMenu declaration");
 }
+
+TEST(LspCompletionChecks, CompletionInAnUnknownElementOffersNothing) {
+    // arrange a body whose element nothing declares, which has no child vocabulary (§12.2)
+    LspServer server;
+    (void)did_open(server, "component Panel {\n    Mystery {\n        \n    }\n}");
+    // act
+    const std::vector<std::string> labels = complete_at(server, 2, 8);
+    // assert nothing is offered, because an unknown parent cannot accept a child (§12.2)
+    EXPECT_TRUE(labels.empty());
+}

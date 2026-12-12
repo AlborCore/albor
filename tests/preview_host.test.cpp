@@ -1164,13 +1164,14 @@ component Editor {
         ContextMenu {
             id: preview_menu;
             standard_items: false;
-            visible: true;
+            visible: (true);
             padding: 6.0;
             spacing: 2.0;
             corner_radius: 3.0;
             border_width: 1.0;
             border_color: #405060;
             background: #102030;
+            drop_shadow: Shadow { color: #00000000, offset: Point { x: 0.0, y: 0.0 }, blur: 0.0 };
             maximum_height: 80.0;
             MenuItem { text: "Run"; shortcut: "Cmd+R"; checked: true; checkable: true; radio_group: "mode"; default: true; }
             MenuItem { text: "Hidden"; visible: false; }
@@ -1301,8 +1302,13 @@ component Editor {
             id: in_tree_menu;
             padding: 4.0;
             spacing: 1.0;
-            MenuItem { text: "Run"; shortcut: "Cmd+R"; disabled: true; checked: true; checkable: true; radio_group: "mode"; default: true; }
-            MenuSeparator { }
+            background: #102030;
+            corner_radius: 3.0;
+            border_width: 1.0;
+            drop_shadow: Shadow { color: #00000000, offset: Point { x: 0.0, y: 0.0 }, blur: 0.0 };
+            maximum_height: 80.0;
+            MenuItem { text: "Run"; shortcut: "Cmd+R"; disabled: true; checked: true; checkable: true; radio_group: "mode"; default: true; tooltip: "tip"; visible: true; }
+            MenuSeparator { visible: true; }
         }
     }
 }

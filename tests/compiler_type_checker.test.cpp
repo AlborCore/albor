@@ -2590,15 +2590,18 @@ TEST(TypeChecker, ReportsAContextMenuAsAnIfOrRepeatBody) {
 }
 
 TEST(TypeChecker, ReportsAnUnsupportedContextMenuRowSurface) {
-    // arrange a row with a common property and a non-activation handler, which the row does not carry (§8.3)
+    // arrange a row with a common property, a non-activation handler and a rule with a common property (§8.3)
     DiagnosticList property;
     DiagnosticList handler;
+    DiagnosticList separator;
     // act
     check("component C { TextField { ContextMenu { MenuItem { text: \"Run\"; opacity: 0.5; } } } }", property);
     check("component C { TextField { ContextMenu { MenuItem { text: \"Run\"; on_context_menu: { } } } } }", handler);
-    // assert both are reported rather than silently dropped by codegen (§8.3)
+    check("component C { TextField { ContextMenu { MenuSeparator { opacity: 0.5; } } } }", separator);
+    // assert all are reported rather than silently dropped by codegen (§8.3)
     EXPECT_TRUE(has_code(property, "E0447"));
     EXPECT_TRUE(has_code(handler, "E0448"));
+    EXPECT_TRUE(has_code(separator, "E0447"));
 }
 
 TEST(TypeChecker, ReportsOneE0446ForAMisplacedDeclarationWithRows) {

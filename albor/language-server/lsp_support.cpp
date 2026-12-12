@@ -432,9 +432,6 @@ namespace albor::language_server
         if (context == CompletionContext::Element) {
             // the enclosing element is read, because its capability filters the list (§8.3)
             const std::string element = enclosing_element_at(document, line, character);
-            // a body with no named element is not a child position, so nothing is offered (§11.1)
-            if (element.empty())
-                return {};
             // the parent resolves against the file's own components, its imports and then the catalog (§11.1)
             const compiler::ElementType* parent = element_type_named(catalog, components, element);
             // an unknown parent has no child vocabulary, so nothing is offered rather than a guess (§12.2)

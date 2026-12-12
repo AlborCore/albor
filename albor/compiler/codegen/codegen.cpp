@@ -1907,9 +1907,6 @@ namespace albor::compiler
             const auto scan_assignments = [this](const CheckedNode& node) {
                 // each assignment is scanned for its type and its expressions (§11.3)
                 for (const CheckedAssignment& assignment : node.assignments) {
-                    // a collection anywhere in the assigned type pulls the vector header (§8.1)
-                    if (carries_vector(assignment.type))
-                        m_uses_vector = true;
                     // a record anywhere in the assigned type pulls the header that declares its struct (§11.2)
                     collect_record_headers(assignment.type);
                     // an image anywhere in the assigned type pulls the handle header (§6.4)
@@ -1959,9 +1956,6 @@ namespace albor::compiler
             scan_handlers(declaration);
             // every row is scanned, because its label or local action may use any expression (§8.3)
             for (const std::shared_ptr<CheckedNode>& row : declaration.children) {
-                // an empty row carries nothing, which the checker already dropped (§8.3)
-                if (row == nullptr)
-                    continue;
                 // the row properties are scanned first, because they name the label and the command (§8.3)
                 scan_assignments(*row);
                 // the row handler is scanned last, because its body may invoke a command (§8.3)
@@ -2267,9 +2261,6 @@ namespace albor::compiler
         void ComponentEmitter::collect_context_menu(const CheckedNode& declaration, bool row_body) {
             // each row takes the next unique index, which names its handler in the unit (§8.3)
             for (const std::shared_ptr<CheckedNode>& child : declaration.children) {
-                // an empty child carries no handler, which the checker already dropped (§8.3)
-                if (child == nullptr)
-                    continue;
                 // the list position is recorded before the push, because the vector may move (§8.3)
                 const std::size_t at = m_menu_slots.size();
                 // the index starts after every open and row node, so no handler name collides (§8.3)
@@ -3386,44 +3377,10 @@ namespace albor::compiler
         void ComponentEmitter::emit_menu_item(const CheckedNode& item, const std::string& object, int indent) {
             // the row slot names the local and the handler, and every row was collected (§8.3)
             const NodeSlot& slot = m_menu_slots.at(m_menu_slot_of.at(&item));
-            // the setter map is the closed row surface, which the catalog also names (§8.3)
-            const auto setter_for = [](std::string_view property) -> std::string_view {
-                // a label is the row's text (§8.3)
-                if (property == "text")
-                    return "set_label";
-                // a command is the shared action the row presents (§8.3)
-                if (property == "command")
-                    return "set_command";
-                // a shortcut is the accelerator spelling (§8.3)
-                if (property == "shortcut")
-                    return "set_shortcut_text";
-                // a disabled row refuses activation (§8.3)
-                if (property == "disabled")
-                    return "set_disabled";
-                // a hidden row leaves the menu (§8.3)
-                if (property == "visible")
-                    return "set_visible";
-                // a checked row presents its mark (§8.3)
-                if (property == "checked")
-                    return "set_checked";
-                // a checkable row reserves the mark column (§8.3)
-                if (property == "checkable")
-                    return "set_checkable";
-                // a radio row joins one selection group (§8.3)
-                if (property == "radio_group")
-                    return "set_radio_group";
-                // a default row runs on Return while no row is focused (§8.3)
-                if (property == "default")
-                    return "set_default";
-                // an icon draws in the leading column (§8.3)
-                if (property == "icon")
-                    return "set_icon";
-                // a tooltip is the common hover text (§8.3)
-                if (property == "tooltip")
-                    return "set_tooltip";
-                // a name outside the map is a checker defect, because the catalog only exposes these (§8.3)
-                return {};
-            };
+            // the setter map is the closed row surface, which the checker also enforces (§8.3)
+            static const std::unordered_map<std::string_view, std::string_view> row_setters = {{"text", "set_label"}, {"command", "set_command"}, {"shortcut", "set_shortcut_text"}, {"disabled", "set_disabled"}, {"visible", "set_visible"}, {"checked", "set_checked"}, {"checkable", "set_checkable"}, {"radio_group", "set_radio_group"}, {"default", "set_default"}, {"icon", "set_icon"}, {"tooltip", "set_tooltip"}};
+            // the setter lookup is exact, because the checker rejected every name outside the map (§8.3)
+            const auto setter_for = [](std::string_view property) -> std::string_view { return row_setters.at(property); };
             // a row with no written state and no action is built directly, so no unused local is emitted (§8.3)
             bool writes = false;
             // the row is written when at least one assignment reaches a setter (§8.3)
@@ -3455,9 +3412,6 @@ namespace albor::compiler
             }
             // a local activation is the row action, which the builder wires to the generated body (§8.3)
             for (const CheckedHandler& handler : item.handlers) {
-                // only the activation signal runs an action, because the row has no other behavior (§8.3)
-                if (handler.name != "activated")
-                    continue;
                 // the lambda adapts the row signal to the static handler the unit emits (§8.3)
                 const std::string lambda = handler_lambda(slot, handler, object);
                 // the row stores the local action, which MenuItem::activate copies before the hook (§8.3)
@@ -3566,13 +3520,12 @@ namespace albor::compiler
                 // the switch and the visibility are handled above, because they change control flow (§8.3)
                 if (assignment.name == "standard_items" || assignment.name == "visible")
                     continue;
-                // the card setter map is the menu surface the issue names (§8.3)
-                const std::string setter = assignment.name == "padding" ? "set_padding" : assignment.name == "spacing" ? "set_spacing" : assignment.name == "background" ? "set_background" : assignment.name == "corner_radius" ? "set_corner_radius" : assignment.name == "border_width" ? "set_border_width" : assignment.name == "border_color" ? "set_border_color" : assignment.name == "drop_shadow" ? "set_shadow" : assignment.name == "maximum_height" ? "set_maximum_height" : std::string{};
-                // a name outside the card surface is a checker defect, because the catalog exposes no other (§8.3)
-                if (setter.empty())
-                    continue;
+                // the card setter map is the menu surface the catalog names (§8.3)
+                static const std::unordered_map<std::string_view, std::string_view> card_setters = {{"padding", "set_padding"}, {"spacing", "set_spacing"}, {"background", "set_background"}, {"corner_radius", "set_corner_radius"}, {"border_width", "set_border_width"}, {"border_color", "set_border_color"}, {"drop_shadow", "set_shadow"}, {"maximum_height", "set_maximum_height"}};
+                // the setter lookup is exact, because the catalog exposes no other card name (§8.3)
+                const std::string_view setter = card_setters.at(assignment.name);
                 // the value is rendered against the component, which evaluates the current state (§8.3)
-                line(indent, "menu." + setter + "(" + emit_expression(*assignment.value) + ");");
+                line(indent, "menu." + std::string(setter) + "(" + emit_expression(*assignment.value) + ");");
             }
             // each row is emitted in written order, because a menu is an ordered list (§8.3)
             for (const std::shared_ptr<CheckedNode>& child : declaration.children) {

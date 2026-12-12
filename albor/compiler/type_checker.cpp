@@ -206,9 +206,6 @@ namespace albor::compiler
             // a conditional body is walked for the same reason (§11.1)
             if (node.conditional_body != nullptr && fill_slots(*node.conditional_body, content))
                 filled = true;
-            // a context menu carries no content point, but the walk stays generic (§8.3)
-            if (node.context_menu != nullptr && fill_slots(*node.context_menu, content))
-                filled = true;
             return filled;
         }
 

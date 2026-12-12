@@ -415,7 +415,7 @@ TEST(IrSerializerChecks, SerializesAContextMenuDeclarationWithItsRows) {
 
 TEST(IrSerializerChecks, CarriesAContextMenuFromACheckedTree) {
     // arrange the checked path, which is what the dev runtime and the preview serialize (§12.1)
-    const std::string_view source = "component Editor { in property<bool> project_open: true; TextField { value: \"x\"; ContextMenu { MenuItem { text: \"Run\"; disabled: !project_open; } } } }";
+    const std::string_view source = "component Editor { in property<bool> project_open: true; TextField { value: \"x\"; ContextMenu { MenuItem { text: @tr(\"Run\"); disabled: !project_open; } } } }";
     DiagnosticList diagnostics;
     const SourceFile file = parse(source, diagnostics);
     ASSERT_TRUE(diagnostics.diagnostics().empty());
@@ -446,4 +446,22 @@ TEST(IrSerializerChecks, DropsAContextMenuBindingBecauseTheIrHasNoBindingForm) {
     EXPECT_TRUE(ir->children.front().properties.empty());
     ASSERT_EQ(ir->children.front().children.size(), 1U);
     EXPECT_TRUE(ir->children.front().children.front().properties.empty());
+}
+
+TEST(IrSerializerChecks, AnUnrepresentableContextMenuRefusesTheCheckedTree) {
+    // arrange a checked declaration carrying a repeat, which the IR cannot represent (§8.3, §12.1)
+    auto root = std::make_shared<CheckedNode>();
+    root->element_type = "TextField";
+    root->context_menu = std::make_shared<CheckedNode>();
+    root->context_menu->element_type = "ContextMenu";
+    auto repeated = std::make_shared<CheckedNode>();
+    repeated->kind = TreeNodeKind::Repeat;
+    root->context_menu->children.push_back(repeated);
+    CheckedComponent component;
+    component.name = "Editor";
+    component.root = root;
+    // act
+    const std::optional<devrt::IrNode> ir = serialize_component(component, {}, {});
+    // assert the whole component is refused rather than applied with half a declaration (§12.1)
+    EXPECT_FALSE(ir.has_value());
 }
