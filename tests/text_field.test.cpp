@@ -6089,6 +6089,92 @@ TEST(TextFieldCompositionChecks, AFieldNestedInAColumnInsideAScrollViewGrowsToIt
     EXPECT_FLOAT_EQ(view.maximum_offset(), 112.0f);
 }
 
+TEST(TextFieldContextMenuChecks, OpeningTheMenuPreservesTheCaretAndSelection) {
+    // arrange a field with a live selection, which the menu must inspect rather than disturb (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello world");
+    field.set_selection(1, 4);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    const std::size_t caret = field.caret();
+    const std::size_t start = field.selection_start();
+    const std::size_t end = field.selection_end();
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    // the popup card is built after the measuring pass, which is the build a live surface uses (§5.1)
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    // assert the menu is an inspection, so the caret and the span stayed where they were (§8.3)
+    EXPECT_EQ(field.caret(), caret);
+    EXPECT_EQ(field.selection_start(), start);
+    EXPECT_EQ(field.selection_end(), end);
+    EXPECT_EQ(host.opens, 1U);
+}
+
+TEST(TextFieldContextMenuChecks, APointerPressRunsTheStandardRowAfterClosing) {
+    // arrange a field whose copy row is the action a pointer press must run (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // the clipboard records whether the surface closed before the write, which is the lifecycle rule (§5.1)
+    class OrderingClipboard final : public Clipboard
+    {
+    public:
+        // the host is borrowed, because the close count is what the write observes (§5.1)
+        explicit OrderingClipboard(const RecordingPopupHost& popup_host) :
+            m_host(popup_host) {}
+
+        // what the copy handed over, which the test asserts (§3.5)
+        std::string carried;
+
+        // whether the surface had already closed when the write arrived (§5.1)
+        bool closed_before_write = false;
+
+        void set_text(std::string_view value) override {
+            // the close count is read first, because the action after the hook is the point under test (§5.1)
+            closed_before_write = m_host.closes > 0;
+            // the double owns its copy, because the caller's view does not outlive the call (§3.5)
+            carried = std::string(value);
+        }
+
+        [[nodiscard]] std::string text() const override { return carried; }
+
+        [[nodiscard]] bool has_text() const override { return !carried.empty(); }
+
+        [[nodiscard]] bool ready() const override { return true; }
+
+    private:
+        // the host that counts the close, which the write reads (§5.1)
+        const RecordingPopupHost& m_host;
+    };
+    OrderingClipboard clipboard(host);
+    field.set_clipboard(&clipboard);
+    field.set_selection(1, 4);
+    // act the menu is opened and the copy row is pressed through the pointer path (§8.3)
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    Size measured{};
+    surface->measure(SizeConstraints::unconstrained(), measured);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    auto* menu = dynamic_cast<Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    auto* copy = dynamic_cast<MenuItem*>(menu->child_at(1));
+    ASSERT_NE(copy, nullptr);
+    Event press{.kind = EventKind::PointerDown, .position = Point{.x = copy->bounds().x + copy->bounds().width * 0.5f, .y = copy->bounds().y + copy->bounds().height * 0.5f}, .button = PointerButton::Left};
+    copy->dispatch_event(press);
+    // assert the press closed the surface first and then copied the selection (§5.1, §8.3)
+    EXPECT_TRUE(press.handled);
+    EXPECT_TRUE(clipboard.closed_before_write);
+    EXPECT_EQ(clipboard.carried, "ell");
+    EXPECT_EQ(host.closes, 1U);
+}
+
 TEST(TextFieldContextMenuChecks, TheStandardMenuFollowsTheSelectionAndClipboardState) {
     // arrange a field with a selection and an empty clipboard, which is the common editing state (§8.3)
     BindingEngine engine;
