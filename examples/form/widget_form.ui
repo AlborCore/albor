@@ -177,6 +177,15 @@ component WidgetForm {
             on_committed: {
                 presses = presses + 1;
             }
+            ContextMenu {
+                MenuItem {
+                    id: form_clear_name;
+                    text: @tr("Clear name");
+                    on_activated: {
+                        name = "";
+                    }
+                }
+            }
         }
 
         Label {

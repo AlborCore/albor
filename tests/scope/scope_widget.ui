@@ -21,6 +21,24 @@ component ScopeWidget {
             label_text: "Shared";
         }
 
+        TextField {
+            id: scope_editor;
+            value: user_name;
+            ContextMenu {
+                MenuItem {
+                    text: @tr("Run");
+                    on_activated: { }
+                }
+                MenuItem { id: scope_empty_row; }
+                MenuSeparator { }
+            }
+        }
+
+        TextField {
+            id: scope_empty_editor;
+            ContextMenu { standard_items: false; }
+        }
+
         Row {
             spacing: 8px;
 

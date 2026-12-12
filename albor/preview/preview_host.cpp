@@ -36,6 +36,8 @@
 #include "albor/widgets/image.h"
 #include "albor/widgets/label.h"
 #include "albor/widgets/list_box.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "albor/widgets/numeric_stepper.h"
 #include "albor/widgets/panel.h"
 #include "albor/widgets/progress_bar.h"
@@ -165,6 +167,160 @@ namespace albor::preview
             std::string text;
             // a value with no static form shows empty, which the diagnostics already cover (§12.2)
             return static_text(expression, text) ? text : std::string{};
+        }
+
+        // find the assignment a checked element wrote, which is null when the property kept its default (§12.2)
+        const compiler::CheckedAssignment* assignment_named(const compiler::CheckedNode& node, std::string_view name) {
+            // the assignments are read in written order, which is the order the builder applies (§8.3)
+            for (const compiler::CheckedAssignment& assignment : node.assignments) {
+                // the name decides, because one element carries one value per property (§8.3)
+                if (assignment.name == name)
+                    return &assignment;
+            }
+            // a property the author did not write keeps the widget default (§12.2)
+            return nullptr;
+        }
+
+        // the truth a written expression spells, which a preview can resolve without a binding (§12.2)
+        bool bool_of_expression(const compiler::Expression& expression, bool& result) {
+            // a truth literal is the common case, because a preview shows the author's static values (§12.2)
+            if (const auto* literal = dynamic_cast<const compiler::LiteralExpression*>(&expression); literal != nullptr && literal->kind == compiler::LiteralExpression::Kind::Boolean) {
+                // the spelling decides, because the language writes true and false (§11.1)
+                result = literal->text == "true";
+                return true;
+            }
+            // a grouping is transparent to the value, because the parentheses change nothing (§11.1)
+            if (const auto* grouping = dynamic_cast<const compiler::GroupingExpression*>(&expression); grouping != nullptr)
+                return bool_of_expression(*grouping->inner, result);
+            // a binding has no preview value, which the caller keeps its default for (§12.2)
+            return false;
+        }
+
+        // build the static menu a preview shows from a declaration, which carries structure and labels only (§8.3)
+        std::function<void(Menu&)> context_menu_builder(TextField* field, std::shared_ptr<const compiler::CheckedNode> declaration) {
+            // the builder captures the field and the immutable declaration, because it runs after the build (§8.3)
+            return [field, declaration = std::move(declaration)](Menu& menu) {
+                // a hidden declaration opens nothing, which the compiled builder also decides at open time (§8.3)
+                bool visible = true;
+                if (const compiler::CheckedAssignment* assignment = assignment_named(*declaration, "visible"); assignment != nullptr)
+                    static_cast<void>(bool_of_expression(*assignment->value, visible));
+                if (!visible)
+                    return;
+                // the author identity reaches the popup, which keeps the declaration addressable (§8.3)
+                if (!declaration->explicit_id.empty())
+                    menu.set_explicit_id(declaration->explicit_id);
+                // the numeric card properties apply through the menu surface, because a preview shows them (§8.3)
+                for (const compiler::CheckedAssignment& assignment : declaration->assignments) {
+                    // the switch and visibility are not card setters, because they change the builder (§8.3)
+                    if (assignment.name == "standard_items" || assignment.name == "visible")
+                        continue;
+                    // a non numeric card property has no preview value, which the default keeps (§12.2)
+                    double number = 0.0;
+                    if (!number_of_expression(*assignment.value, number))
+                        continue;
+                    // the padding, the gap, the radius, the hairline and the ceiling are the numbers a card carries (§8.2)
+                    if (assignment.name == "padding")
+                        menu.set_padding(static_cast<float>(number));
+                    else if (assignment.name == "spacing")
+                        menu.set_spacing(static_cast<float>(number));
+                    else if (assignment.name == "corner_radius")
+                        menu.set_corner_radius(static_cast<float>(number));
+                    else if (assignment.name == "border_width")
+                        menu.set_border_width(static_cast<float>(number));
+                    else if (assignment.name == "maximum_height")
+                        menu.set_maximum_height(static_cast<float>(number));
+                }
+                // the standard group is the default, because a plain field still edits text (§8.3)
+                bool standard = true;
+                if (const compiler::CheckedAssignment* assignment = assignment_named(*declaration, "standard_items"); assignment != nullptr)
+                    static_cast<void>(bool_of_expression(*assignment->value, standard));
+                if (standard)
+                    field->append_standard_context_menu(menu);
+                // the custom rows decide the generated rule, because a hidden set needs none (§8.3)
+                bool custom_rows = false;
+                // a leading authored separator already separates the groups, so the generated one is skipped (§8.3)
+                bool leading_separator = false;
+                // any visible item keeps the rule, because the custom group is present at open time (§8.3)
+                bool any_visible = false;
+                // the children are inspected once, because both decisions read the same list (§8.3)
+                for (std::size_t index = 0; index < declaration->children.size(); index++) {
+                    // the first child decides whether the author wrote the leading rule (§8.3)
+                    if (index == 0)
+                        leading_separator = declaration->children[index]->element_type == "MenuSeparator";
+                    // only an item is custom content, because a separator carries no action (§8.3)
+                    if (declaration->children[index]->element_type != "MenuItem")
+                        continue;
+                    // the custom group exists when at least one item was written (§8.3)
+                    custom_rows = true;
+                    // an item without a visibility binding is always shown (§8.3)
+                    bool item_visible = true;
+                    if (const compiler::CheckedAssignment* assignment = assignment_named(*declaration->children[index], "visible"); assignment != nullptr)
+                        static_cast<void>(bool_of_expression(*assignment->value, item_visible));
+                    // any visible item keeps the generated rule (§8.3)
+                    any_visible = any_visible || item_visible;
+                }
+                // the rule is generated only when the standard group and a custom item are present (§8.3)
+                if (standard && custom_rows && !leading_separator && any_visible)
+                    menu.add_separator();
+                // each row is built in written order, because a menu is an ordered list (§8.3)
+                for (const std::shared_ptr<compiler::CheckedNode>& row : declaration->children) {
+                    // an item carries its label, accelerator and state, because a preview shows the structure (§8.3)
+                    if (row->element_type == "MenuItem") {
+                        // the label falls back to the source text when the author wrote one (§9.2)
+                        const compiler::CheckedAssignment* text = assignment_named(*row, "text");
+                        // the row is built from the label and the authored identity (§8.3)
+                        MenuItem& item = menu.add_item(text != nullptr ? text_of(*text->value) : std::string{}, row->explicit_id);
+                        // each state the row can show is applied, because a preview presents the item model (§8.3)
+                        for (const compiler::CheckedAssignment& assignment : row->assignments) {
+                            // a state value is a number or a truth, which the preview can resolve statically (§12.2)
+                            bool truth = true;
+                            // a disabled row refuses activation, which the preview also shows (§8.3)
+                            if (assignment.name == "disabled") {
+                                if (bool_of_expression(*assignment.value, truth))
+                                    item.set_disabled(truth);
+                            }
+                            // a hidden row leaves the preview menu, which is the common visibility (§8.3)
+                            else if (assignment.name == "visible") {
+                                if (bool_of_expression(*assignment.value, truth))
+                                    item.set_visible(truth);
+                            }
+                            // a checked row presents its mark, which the item model carries (§8.3)
+                            else if (assignment.name == "checked") {
+                                if (bool_of_expression(*assignment.value, truth))
+                                    item.set_checked(truth);
+                            }
+                            // a checkable row reserves the mark column (§8.3)
+                            else if (assignment.name == "checkable") {
+                                if (bool_of_expression(*assignment.value, truth))
+                                    item.set_checkable(truth);
+                            }
+                            // a default row runs on Return while no row is focused (§8.3)
+                            else if (assignment.name == "default") {
+                                if (bool_of_expression(*assignment.value, truth))
+                                    item.set_default(truth);
+                            }
+                            // a shortcut is the accelerator spelling the row draws (§8.3)
+                            else if (assignment.name == "shortcut")
+                                item.set_shortcut_text(text_of(*assignment.value));
+                            // a radio group joins the row to a single selection group (§8.3)
+                            else if (assignment.name == "radio_group")
+                                item.set_radio_group(text_of(*assignment.value));
+                        }
+                    }
+                    // a separator carries its common visibility, which the preview also honours (§8.3)
+                    else if (row->element_type == "MenuSeparator") {
+                        // the rule is built between the rows it groups (§8.3)
+                        MenuSeparator& separator = menu.add_separator();
+                        // a hidden rule leaves the preview menu (§8.3)
+                        if (const compiler::CheckedAssignment* assignment = assignment_named(*row, "visible"); assignment != nullptr) {
+                            // a truth value controls the rule, because a binding has no preview value (§12.2)
+                            bool truth = true;
+                            if (bool_of_expression(*assignment->value, truth))
+                                separator.set_visible(truth);
+                        }
+                    }
+                }
+            };
         }
 
         // the static strings an array carries, which is what a combo box lists (§12.2)
@@ -350,6 +506,12 @@ namespace albor::preview
                 built = std::make_unique<RadioButton>(&engine, text_engine);
             else if (node.element_type == "NumericStepper")
                 built = std::make_unique<NumericStepper>(&engine, text_engine);
+            else if (node.element_type == "Menu")
+                built = std::make_unique<Menu>(&engine, text_engine);
+            else if (node.element_type == "MenuItem")
+                built = std::make_unique<MenuItem>(&engine, text_engine);
+            else if (node.element_type == "MenuSeparator")
+                built = std::make_unique<MenuSeparator>(&engine);
             else {
                 // an element this build does not know produces nothing, which the diagnostics already reported (§12.2)
                 return nullptr;
@@ -390,6 +552,68 @@ namespace albor::preview
                     // the static string list is what the preview can show, because a binding is not evaluated (§12.2)
                     combo->set_items(strings_of(*assignment.value));
                     // the option list is consumed, so the numeric paths below do not see it (§12.2)
+                    continue;
+                }
+                // a menu card takes the numeric card properties, which a preview can resolve statically (§8.3)
+                if (auto* menu = dynamic_cast<Menu*>(built.get()); menu != nullptr) {
+                    // a non numeric card property has no preview value, which the default keeps (§12.2)
+                    double number = 0.0;
+                    if (!number_of_expression(*assignment.value, number))
+                        continue;
+                    // the inset, the gap, the radius, the hairline and the ceiling are the numbers a card carries (§8.2)
+                    if (assignment.name == "padding")
+                        menu->set_padding(static_cast<float>(number));
+                    else if (assignment.name == "spacing")
+                        menu->set_spacing(static_cast<float>(number));
+                    else if (assignment.name == "corner_radius")
+                        menu->set_corner_radius(static_cast<float>(number));
+                    else if (assignment.name == "border_width")
+                        menu->set_border_width(static_cast<float>(number));
+                    else if (assignment.name == "maximum_height")
+                        menu->set_maximum_height(static_cast<float>(number));
+                    continue;
+                }
+                // a menu row takes its label, accelerator and state, which a preview shows without an action (§8.3)
+                if (auto* item = dynamic_cast<MenuItem*>(built.get()); item != nullptr) {
+                    // a label is the source text, which the preview can show without a catalogue (§9.2)
+                    if (assignment.name == "text")
+                        item->set_label(text_of(*assignment.value));
+                    // an accelerator is the spelling the row draws (§8.3)
+                    else if (assignment.name == "shortcut")
+                        item->set_shortcut_text(text_of(*assignment.value));
+                    // a radio group joins the row to a single selection group (§8.3)
+                    else if (assignment.name == "radio_group")
+                        item->set_radio_group(text_of(*assignment.value));
+                    // each truth property is read once, because the row model is static in a preview (§8.3)
+                    else {
+                        // a truth value controls the named state, because a binding has no preview value (§12.2)
+                        bool truth = true;
+                        if (!bool_of_expression(*assignment.value, truth))
+                            continue;
+                        // a disabled row refuses activation, which the preview also shows (§8.3)
+                        if (assignment.name == "disabled")
+                            item->set_disabled(truth);
+                        // a hidden row leaves the preview menu, which is the common visibility (§8.3)
+                        else if (assignment.name == "visible")
+                            item->set_visible(truth);
+                        // a checked row presents its mark, which the item model carries (§8.3)
+                        else if (assignment.name == "checked")
+                            item->set_checked(truth);
+                        // a checkable row reserves the mark column (§8.3)
+                        else if (assignment.name == "checkable")
+                            item->set_checkable(truth);
+                        // a default row runs on Return while no row is focused (§8.3)
+                        else if (assignment.name == "default")
+                            item->set_default(truth);
+                    }
+                    continue;
+                }
+                // a separator has no property of its own, but its common visibility still reaches it (§8.3)
+                if (dynamic_cast<MenuSeparator*>(built.get()) != nullptr) {
+                    // a truth value controls the rule, because a binding has no preview value (§12.2)
+                    bool truth = true;
+                    if (assignment.name == "visible" && bool_of_expression(*assignment.value, truth))
+                        built->set_visible(truth);
                     continue;
                 }
                 // a written number is read once, because every numeric property goes through it (§12.2)
@@ -660,6 +884,9 @@ namespace albor::preview
                     }
                 }
             }
+            // a field owns the declaration, which is installed rather than added to the layout (§8.3)
+            if (auto* field = dynamic_cast<TextField*>(built.get()); field != nullptr && node.context_menu != nullptr)
+                field->set_context_menu_builder(context_menu_builder(field, node.context_menu));
             // each child is built and adopted, which is the preorder a compiled build uses (§11.3)
             for (const std::shared_ptr<compiler::CheckedNode>& child : node.children) {
                 // a missing child carries nothing, which the expander may leave when a component has no root (§12.1)
@@ -684,6 +911,11 @@ namespace albor::preview
     } // namespace
 
     PreviewResult build(const std::string& source, BindingEngine& engine, const std::filesystem::path& source_path) {
+        // a caller that names no text engine builds a static tree, which is the original preview path (§12.2)
+        return build(source, engine, nullptr, source_path);
+    }
+
+    PreviewResult build(const std::string& source, BindingEngine& engine, TextEngine* text_engine, const std::filesystem::path& source_path) {
         // the result is reported even when nothing could be built, because the window shows the count (§12.2)
         PreviewResult result;
         // the diagnostics accumulate, because a preview window shows them rather than swallowing them (§12.2)
@@ -759,7 +991,7 @@ namespace albor::preview
         if (expanded == nullptr)
             return result;
         // the root is built with the real widgets, which is what makes the preview trustworthy (§12.2)
-        result.root = instantiate(*expanded, engine, nullptr, source_path);
+        result.root = instantiate(*expanded, engine, text_engine, source_path);
         // the result is returned whole (§12.2)
         return result;
     }

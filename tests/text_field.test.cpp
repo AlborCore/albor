@@ -11,6 +11,8 @@
 #include "albor/commands/command.h"
 #include "albor/core/clipboard.h"
 #include "albor/focus/focus_manager.h"
+#include "albor/i18n/catalog.h"
+#include "albor/input/input_controller.h"
 #include "albor/layout/column_layout.h"
 #include "albor/layout/sized_box_layout.h"
 #include "albor/render/frame_scene.h"
@@ -18,8 +20,11 @@
 #include "albor/style/theme_builder.h"
 #include "albor/text/line_break.h"
 #include "albor/ui/scene_builder.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "albor/widgets/scroll_view.h"
 #include "albor/widgets/text_field.h"
+#include "albor/window/popup_host.h"
 #include "netlist_editor.h"
 
 using namespace albor;
@@ -52,6 +57,92 @@ namespace
             // the double is always reachable (§3.5)
             return true;
         }
+    };
+
+    // the popup host test double, which records what a field asks a menu surface to do (§5.1)
+    class RecordingPopupHost final : public PopupHost
+    {
+    public:
+        // the handle every accepted surface is named by, which the field records (§5.1)
+        WindowHandle handle = WindowHandle::from_id(330);
+
+        // the anchor the last opening named, which is the field that owns the menu (§5.1)
+        const UiNode* anchor = nullptr;
+
+        // the press rectangle the last opening named, which is the 1x1 point (§5.1)
+        Rect anchor_rect{};
+
+        // the content extent the last opening measured (§5.1)
+        Size size{};
+
+        // the cast margin the last opening requested (§5.2)
+        float content_inset = 0.0f;
+
+        // how many openings, hides, shows and destructions arrived (§5.1)
+        std::size_t opens = 0;
+        std::size_t closes = 0;
+        std::size_t shows = 0;
+        std::size_t destroys = 0;
+
+        // the dismissal work the field installed, which a native close invokes (§5.1)
+        std::function<void()> on_closed;
+
+        // the tree builder the host received, which a test invokes to cover the real card (§5.1)
+        PopupRootBuilder builder;
+
+        [[nodiscard]] WindowHandle open_popup(const UiNode& anchor_node, Rect anchor_bounds, Size surface_size, PopupRootBuilder root_builder, Color clear, std::function<void()> closed) override {
+            // the clear colour is not asserted here, because the card style is the menu's own test (§6.1)
+            static_cast<void>(clear);
+            // the request is recorded before the answer, because a test reads back what the field asked (§5.1)
+            opens++;
+            anchor = &anchor_node;
+            anchor_rect = anchor_bounds;
+            size = surface_size;
+            builder = std::move(root_builder);
+            on_closed = std::move(closed);
+            return handle;
+        }
+
+        [[nodiscard]] WindowHandle open_popup_with_inset(const UiNode& anchor_node, Rect anchor_bounds, Size surface_size, PopupRootBuilder root_builder, Color clear, std::function<void()> closed, float inset) override {
+            // the requested margin is recorded, because the card cast is what a popup has to hold (§5.2)
+            content_inset = inset;
+            return open_popup(anchor_node, anchor_bounds, surface_size, std::move(root_builder), clear, std::move(closed));
+        }
+
+        void close_popup(WindowHandle) override {
+            // the hide is counted, because a chosen row closes before it acts (§5.1)
+            closes++;
+        }
+
+        void show_popup(WindowHandle) override {
+            // the show is counted, because a context menu must never reuse a hidden surface (§5.1)
+            shows++;
+        }
+
+        void destroy_popup(WindowHandle) override {
+            // the destruction is counted, because the field releases the surface when it reopens or dies (§5.1)
+            destroys++;
+        }
+    };
+
+    // install a recording host for one test and restore the process host on exit (§5.1)
+    class PopupHostScope
+    {
+    public:
+        // the host is installed on construction, because a field reaches the process slot (§5.1)
+        explicit PopupHostScope(PopupHost& host) :
+            m_previous(window_popup_host()) {
+            set_window_popup_host(&host);
+        }
+
+        // the previous host is restored on exit, because a test must not leak its double (§5.1)
+        ~PopupHostScope() { set_window_popup_host(m_previous); }
+
+        PopupHostScope(const PopupHostScope&) = delete;
+        PopupHostScope& operator=(const PopupHostScope&) = delete;
+
+    private:
+        PopupHost* m_previous = nullptr;
     };
 
     // the text engine test double, which measures with a fixed advance and real character clusters (§9.1)
@@ -5996,4 +6087,570 @@ TEST(TextFieldCompositionChecks, AFieldNestedInAColumnInsideAScrollViewGrowsToIt
     EXPECT_FLOAT_EQ(field->maximum_scroll_offset(), 0.0f);
     // assert the wrapper scrolls instead, which is the plain content path and the documented limitation (§8.2)
     EXPECT_FLOAT_EQ(view.maximum_offset(), 112.0f);
+}
+
+TEST(TextFieldContextMenuChecks, TheStandardMenuFollowsTheSelectionAndClipboardState) {
+    // arrange a field with a selection and an empty clipboard, which is the common editing state (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    HoldingClipboard clipboard;
+    TextField field(&engine, &text, "hello");
+    field.set_clipboard(&clipboard);
+    field.set_selection(1, 3);
+    field.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act the built-in request opens a fresh surface at the press point (§8.3)
+    ASSERT_TRUE(field.request_context_menu(Point{40.0f, 35.0f}));
+    // assert the anchor is the field-local point in owner space with a one pixel extent (§5.1)
+    ASSERT_EQ(host.opens, 1U);
+    EXPECT_EQ(host.anchor, &field);
+    EXPECT_FLOAT_EQ(host.anchor_rect.x, 40.0f);
+    EXPECT_FLOAT_EQ(host.anchor_rect.y, 35.0f);
+    EXPECT_FLOAT_EQ(host.anchor_rect.width, 1.0f);
+    EXPECT_FLOAT_EQ(host.anchor_rect.height, 1.0f);
+    // act the popup tree is built over the host engines, which is the card the platform shows (§5.1)
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    Size measured{};
+    surface->measure(SizeConstraints::unconstrained(), measured);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert a field without history shows the clipboard group, the rule and select all (§8.3)
+    ASSERT_EQ(menu->child_count(), 5U);
+    const auto* cut = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    const auto* copy = dynamic_cast<const MenuItem*>(menu->child_at(1));
+    const auto* paste = dynamic_cast<const MenuItem*>(menu->child_at(2));
+    const auto* separator = dynamic_cast<const MenuSeparator*>(menu->child_at(3));
+    const auto* select = dynamic_cast<const MenuItem*>(menu->child_at(4));
+    ASSERT_NE(cut, nullptr);
+    ASSERT_NE(copy, nullptr);
+    ASSERT_NE(paste, nullptr);
+    ASSERT_NE(separator, nullptr);
+    ASSERT_NE(select, nullptr);
+    EXPECT_EQ(cut->label(), "Cut");
+    EXPECT_EQ(copy->label(), "Copy");
+    EXPECT_EQ(paste->label(), "Paste");
+    EXPECT_EQ(select->label(), "Select All");
+    EXPECT_EQ(cut->identity().explicit_id, "standard_cut");
+    EXPECT_EQ(copy->identity().explicit_id, "standard_copy");
+    EXPECT_EQ(paste->identity().explicit_id, "standard_paste");
+    EXPECT_EQ(select->identity().explicit_id, "standard_select_all");
+    // assert the clipboard rows follow the state, while paste has nothing to insert (§3.5, §8.3)
+    EXPECT_FALSE(cut->disabled());
+    EXPECT_FALSE(copy->disabled());
+    EXPECT_TRUE(paste->disabled());
+    EXPECT_FALSE(select->disabled());
+    // act the copy row runs its action through the same semantic path a reader uses (§8.3)
+    ASSERT_TRUE(copy->semantic_node().invoke("activate"));
+    // assert the field copied the selected bytes and the surface closed before the action (§5.1)
+    EXPECT_EQ(clipboard.carried, "el");
+    EXPECT_EQ(host.closes, 1U);
+}
+
+TEST(TextFieldContextMenuChecks, ABoundHistoryAddsUndoAndRedo) {
+    // arrange a field with a live stack, which turns the history group on (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    UndoStack stack;
+    field.bind_undo_stack(&stack);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert history leads the menu and is disabled while the stack has nothing to reverse (§8.3)
+    ASSERT_GE(menu->child_count(), 3U);
+    const auto* undo = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    const auto* redo = dynamic_cast<const MenuItem*>(menu->child_at(1));
+    const auto* rule = dynamic_cast<const MenuSeparator*>(menu->child_at(2));
+    ASSERT_NE(undo, nullptr);
+    ASSERT_NE(redo, nullptr);
+    ASSERT_NE(rule, nullptr);
+    EXPECT_EQ(undo->label(), "Undo");
+    EXPECT_EQ(redo->label(), "Redo");
+    EXPECT_EQ(undo->identity().explicit_id, "standard_undo");
+    EXPECT_EQ(redo->identity().explicit_id, "standard_redo");
+    EXPECT_TRUE(undo->disabled());
+    EXPECT_TRUE(redo->disabled());
+}
+
+TEST(TextFieldContextMenuChecks, ADeclaredMenuReplacesTheStandardRows) {
+    // arrange a field whose generated builder owns the whole menu (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    int runs = 0;
+    field.set_context_menu_builder([&runs](Menu& menu) {
+        // the declaration installs one local row, which is the only menu the field shows (§8.3)
+        MenuItem& row = menu.add_item("Run", "run_row");
+        // the local action is the row's own work, which the field runs after the surface closes (§8.3)
+        row.set_on_activate([&runs] { runs++; });
+    });
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    Size measured{};
+    surface->measure(SizeConstraints::unconstrained(), measured);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the declaration replaced the standard group rather than adding to it (§8.3)
+    ASSERT_EQ(menu->child_count(), 1U);
+    const auto* row = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->label(), "Run");
+    EXPECT_EQ(row->identity().explicit_id, "run_row");
+    // act the row is activated through the same semantic action a reader or client uses (§8.3)
+    ASSERT_TRUE(row->semantic_node().invoke("activate"));
+    // assert the action ran after the surface closed, which is the close-before-action rule (§5.1)
+    EXPECT_EQ(runs, 1);
+    EXPECT_EQ(host.closes, 1U);
+}
+
+TEST(TextFieldContextMenuChecks, AnAuthoredHandlerWinsOverTheBuiltInMenu) {
+    // arrange a field with an authored handler, which owns the request before the built-in menu (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, 30.0f}));
+    int requests = 0;
+    Point local{};
+    field.set_on_context_menu([&requests, &local](Point point) {
+        // the handler reads the point against the field corner, which is the handler contract (§8.3)
+        requests++;
+        local = point;
+    });
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{40.0f, 35.0f}));
+    // assert the authored handler ran and no built-in surface opened (§8.3)
+    EXPECT_EQ(requests, 1);
+    EXPECT_FLOAT_EQ(local.x, 30.0f);
+    EXPECT_FLOAT_EQ(local.y, 15.0f);
+    EXPECT_EQ(host.opens, 0U);
+}
+
+TEST(TextFieldContextMenuChecks, AnEmptyDeclarationConsumesTheRequest) {
+    // arrange a builder that produces no row, which is what standard_items false can leave (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    field.set_context_menu_builder([](Menu&) {});
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    const bool claimed = field.request_context_menu(Point{10.0f, 10.0f});
+    // assert the request is consumed, because it must not bubble to a container menu (§8.3)
+    EXPECT_TRUE(claimed);
+    EXPECT_EQ(host.opens, 0U);
+}
+
+TEST(TextFieldContextMenuChecks, EveryRequestDestroysAndReopensTheSurface) {
+    // arrange a field that opens twice, which is the fresh-surface rule (§5.1)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    ASSERT_TRUE(field.request_context_menu(Point{20.0f, 15.0f}));
+    // assert the first surface was destroyed before the second opened, because its anchor changed (§5.1)
+    EXPECT_EQ(host.opens, 2U);
+    EXPECT_EQ(host.destroys, 1U);
+    EXPECT_EQ(host.shows, 0U);
+    EXPECT_FLOAT_EQ(host.anchor_rect.x, 20.0f);
+    EXPECT_FLOAT_EQ(host.anchor_rect.y, 15.0f);
+}
+
+TEST(TextFieldContextMenuChecks, HidingOrDisablingAFieldClosesTheMenu) {
+    // arrange a field with a live menu, which the field must close before it leaves the frame (§5.1)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    field.set_visible(false);
+    // assert the hidden field closed its surface and refuses a new request (§5.1, §8.3)
+    EXPECT_EQ(host.closes, 1U);
+    EXPECT_FALSE(field.request_context_menu(Point{10.0f, 10.0f}));
+    // act the field returns and a disabled write closes the reopened menu (§5.1)
+    field.set_visible(true);
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    field.set_disabled(true);
+    // assert the disabled field closed the surface as well (§5.1)
+    EXPECT_EQ(host.closes, 2U);
+    EXPECT_FALSE(field.request_context_menu(Point{10.0f, 10.0f}));
+}
+
+TEST(TextFieldContextMenuChecks, TheFieldReleasesTheSurfaceWhenItDies) {
+    // arrange a field that opens a menu and then leaves its owner (§5.1)
+    BindingEngine engine;
+    EditingTextEngine text;
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    {
+        // the field is scoped so its destructor runs while the host is still current (§5.1)
+        TextField field(&engine, &text, "hello");
+        field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+        ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+        EXPECT_EQ(host.destroys, 0U);
+    }
+    // assert the destroyed field released the surface through the host that opened it (§5.1)
+    EXPECT_EQ(host.destroys, 1U);
+}
+
+TEST(TextFieldContextMenuChecks, AFieldWithoutATextEngineHasNoMenu) {
+    // arrange a field built without a text engine, which the labels cannot measure through (§9.1)
+    BindingEngine engine;
+    TextField field(&engine, nullptr, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    const bool claimed = field.request_context_menu(Point{10.0f, 10.0f});
+    // assert the request falls through, because the field cannot present a menu (§9.1)
+    EXPECT_FALSE(claimed);
+    EXPECT_EQ(host.opens, 0U);
+}
+
+TEST(TextFieldContextMenuChecks, TheStandardLabelsResolveThroughTheCatalogue) {
+    // arrange a catalogue that translates the framework source keys (§9.2)
+    const i18n::Catalog previous = i18n::current();
+    i18n::Catalog catalog;
+    catalog.add("Cut", "Cortar");
+    catalog.add("Select All", "Seleccionar todo");
+    i18n::set_current(std::move(catalog));
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the framework rows took the translated labels, which the runtime keys allow (§9.2)
+    const auto* cut = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    const auto* select = dynamic_cast<const MenuItem*>(menu->child_at(4));
+    ASSERT_NE(cut, nullptr);
+    ASSERT_NE(select, nullptr);
+    EXPECT_EQ(cut->label(), "Cortar");
+    EXPECT_EQ(select->label(), "Seleccionar todo");
+    // cleanup
+    i18n::set_current(previous);
+}
+
+TEST(TextFieldContextMenuChecks, ARightPressOpensTheBuiltInMenu) {
+    // arrange a field placed away from the origin, which the right-press path must convert (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    InputController controller;
+    controller.attach(field);
+    Event press{.kind = EventKind::PointerDown, .position = Point{40.0f, 35.0f}, .button = PointerButton::Right};
+    // act
+    controller.deliver(press);
+    // assert the virtual request reached the field and opened at the press point in owner space (§8.3)
+    EXPECT_TRUE(press.handled);
+    EXPECT_EQ(host.opens, 1U);
+    EXPECT_EQ(host.anchor, &field);
+    EXPECT_FLOAT_EQ(host.anchor_rect.x, 40.0f);
+    EXPECT_FLOAT_EQ(host.anchor_rect.y, 35.0f);
+}
+
+TEST(TextFieldContextMenuChecks, ARequestWithoutAHostIsConsumed) {
+    // arrange a field in a process with no popup host, which cannot present a surface (§5.1)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    PopupHost* const previous = window_popup_host();
+    set_window_popup_host(nullptr);
+    // act
+    const bool claimed = field.request_context_menu(Point{10.0f, 10.0f});
+    // assert the request is consumed rather than bubbling, because the built-in menu owns it (§8.3)
+    EXPECT_TRUE(claimed);
+    // cleanup
+    set_window_popup_host(previous);
+}
+
+TEST(TextFieldContextMenuChecks, AComposingFieldDoesNotOpenItsMenu) {
+    // arrange a field with an active input-method composition, whose marked string is not the value (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    Event composing{.kind = EventKind::Composing, .text = "ni"};
+    field.dispatch_event(composing);
+    ASSERT_TRUE(field.has_marked_text());
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    const bool claimed = field.request_context_menu(Point{10.0f, 10.0f});
+    // assert the request is refused, because the edit actions do not address the marked string (§8.3)
+    EXPECT_FALSE(claimed);
+    EXPECT_EQ(host.opens, 0U);
+}
+
+TEST(TextFieldContextMenuChecks, AReadOnlyFieldKeepsCopyAndSelectAllEnabled) {
+    // arrange a read-only field with a selection and a ready clipboard (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    HoldingClipboard clipboard;
+    clipboard.carried = "copied";
+    TextField field(&engine, &text, "hello");
+    field.set_clipboard(&clipboard);
+    field.set_selection(0, 2);
+    field.set_read_only(true);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    const auto* cut = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    const auto* copy = dynamic_cast<const MenuItem*>(menu->child_at(1));
+    const auto* paste = dynamic_cast<const MenuItem*>(menu->child_at(2));
+    const auto* select = dynamic_cast<const MenuItem*>(menu->child_at(4));
+    ASSERT_NE(cut, nullptr);
+    ASSERT_NE(copy, nullptr);
+    ASSERT_NE(paste, nullptr);
+    ASSERT_NE(select, nullptr);
+    // assert cut and paste refuse an edit, while copy and select all stay available (§8.3)
+    EXPECT_TRUE(cut->disabled());
+    EXPECT_FALSE(copy->disabled());
+    EXPECT_TRUE(paste->disabled());
+    EXPECT_FALSE(select->disabled());
+}
+
+TEST(TextFieldContextMenuChecks, AFilledClipboardEnablesPaste) {
+    // arrange an editable field with no selection and a clipboard that carries text (§3.5)
+    BindingEngine engine;
+    EditingTextEngine text;
+    HoldingClipboard clipboard;
+    clipboard.carried = "inserted";
+    TextField field(&engine, &text, "hello");
+    field.set_clipboard(&clipboard);
+    field.set_caret(0);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    const auto* cut = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    const auto* copy = dynamic_cast<const MenuItem*>(menu->child_at(1));
+    const auto* paste = dynamic_cast<const MenuItem*>(menu->child_at(2));
+    ASSERT_NE(cut, nullptr);
+    ASSERT_NE(copy, nullptr);
+    ASSERT_NE(paste, nullptr);
+    // assert paste is the only clipboard row that can run without a selection (§8.3)
+    EXPECT_TRUE(cut->disabled());
+    EXPECT_TRUE(copy->disabled());
+    EXPECT_FALSE(paste->disabled());
+}
+
+TEST(TextFieldContextMenuChecks, TheHistoryRowsRunTheBoundStack) {
+    // arrange a live stack with one reversible step, which enables undo and disables redo (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    UndoStack stack;
+    int undos = 0;
+    int redos = 0;
+    stack.push(UndoEntry{.label = "edit", .undo = [&undos](const CommandInvocation&) { undos++; }, .redo = [&redos](const CommandInvocation&) { redos++; }});
+    field.bind_undo_stack(&stack);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    const auto* undo = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    const auto* redo = dynamic_cast<const MenuItem*>(menu->child_at(1));
+    ASSERT_NE(undo, nullptr);
+    ASSERT_NE(redo, nullptr);
+    // assert the stack state decides which history row can run (§8.3)
+    EXPECT_FALSE(undo->disabled());
+    EXPECT_TRUE(redo->disabled());
+    // act
+    ASSERT_TRUE(undo->semantic_node().invoke("activate"));
+    // assert the undo row ran the stack body after the surface closed (§5.1, §8.3)
+    EXPECT_EQ(undos, 1);
+    EXPECT_EQ(host.closes, 1U);
+    // act the menu is reopened with the stack now holding a redo step (§8.3)
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> reopened = host.builder(engine, text);
+    ASSERT_NE(reopened, nullptr);
+    const auto* reopened_menu = dynamic_cast<const Menu*>(reopened.get());
+    ASSERT_NE(reopened_menu, nullptr);
+    const auto* reopened_undo = dynamic_cast<const MenuItem*>(reopened_menu->child_at(0));
+    const auto* reopened_redo = dynamic_cast<const MenuItem*>(reopened_menu->child_at(1));
+    ASSERT_NE(reopened_undo, nullptr);
+    ASSERT_NE(reopened_redo, nullptr);
+    // assert the reopened rows followed the stack, which is the open-time state (§8.3)
+    EXPECT_TRUE(reopened_undo->disabled());
+    EXPECT_FALSE(reopened_redo->disabled());
+    // act
+    ASSERT_TRUE(reopened_redo->semantic_node().invoke("activate"));
+    // assert the redo row ran the paired body (§8.3)
+    EXPECT_EQ(redos, 1);
+}
+
+TEST(TextFieldContextMenuChecks, ANativeDismissalLeavesTheFieldReadyToReopen) {
+    // arrange a field with an open surface, which the platform may dismiss itself (§5.1)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    // act the host reports the native close, which is what an outside press produces (§5.1)
+    ASSERT_TRUE(host.on_closed != nullptr);
+    host.on_closed();
+    // assert the field reopens at the next request, because the callback only cleared the shown state (§5.1)
+    ASSERT_TRUE(field.request_context_menu(Point{20.0f, 15.0f}));
+    EXPECT_EQ(host.opens, 2U);
+}
+
+TEST(TextFieldContextMenuChecks, AHiddenBuilderRowLeavesTheMenuClosed) {
+    // arrange a declaration whose only row is hidden, which leaves nothing to present (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    field.set_context_menu_builder([](Menu& menu) {
+        // the row is present but hidden, which the helper must skip (§8.3)
+        MenuItem& row = menu.add_item("Hidden", "hidden_row");
+        row.set_visible(false);
+    });
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    const bool claimed = field.request_context_menu(Point{10.0f, 10.0f});
+    // assert the request is consumed without opening an empty card (§8.3)
+    EXPECT_TRUE(claimed);
+    EXPECT_EQ(host.opens, 0U);
+}
+
+TEST(TextFieldContextMenuChecks, AThemedFieldCarriesItsThemeIntoTheMenu) {
+    // arrange a themed field, which the popup tree must theme explicitly (§6.1)
+    BindingEngine engine;
+    EditingTextEngine text;
+    const Theme theme = ThemeBuilder::light(Accents{});
+    TextField field(&engine, &text, "hello");
+    field.set_theme(&theme);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    ASSERT_TRUE(field.request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the popup menu resolves the field's theme, which is a separate tree (§6.1)
+    EXPECT_EQ(menu->theme(), &theme);
+}
+
+TEST(TextFieldContextMenuChecks, AHostThatRefusesTheSurfaceLeavesTheRequestConsumed) {
+    // arrange a host that answers no handle, which means the platform refused the surface (§5.1)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    host.handle = WindowHandle{};
+    PopupHostScope host_scope(host);
+    // act
+    const bool claimed = field.request_context_menu(Point{10.0f, 10.0f});
+    // assert the request was consumed and the field kept no live surface (§5.1, §8.3)
+    EXPECT_TRUE(claimed);
+    EXPECT_EQ(host.opens, 1U);
+    EXPECT_EQ(host.destroys, 0U);
+}
+
+TEST(TextFieldContextMenuChecks, TheMenuKeyOpensAtTheFieldCentre) {
+    // arrange a focused field placed away from the origin, whose keyboard request has no pointer (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    InputController controller;
+    controller.attach(field);
+    controller.focus().request_focus(&field);
+    ASSERT_TRUE(field.focused());
+    Event key{.kind = EventKind::KeyDown, .key = Key::Menu};
+    // act
+    controller.deliver(key);
+    // assert the menu key opened at the centre of the field in owner space (§8.3)
+    EXPECT_TRUE(key.handled);
+    EXPECT_EQ(host.opens, 1U);
+    EXPECT_FLOAT_EQ(host.anchor_rect.x, 60.0f);
+    EXPECT_FLOAT_EQ(host.anchor_rect.y, 35.0f);
+}
+
+TEST(TextFieldContextMenuChecks, ARequestOutsideTheFieldIsRefused) {
+    // arrange a field with a menu host, whose bounds exclude the request point (§8.3)
+    BindingEngine engine;
+    EditingTextEngine text;
+    TextField field(&engine, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act
+    const bool claimed = field.request_context_menu(Point{200.0f, 200.0f});
+    // assert the point outside the plate falls through and opens nothing (§8.3)
+    EXPECT_FALSE(claimed);
+    EXPECT_EQ(host.opens, 0U);
+}
+
+TEST(TextFieldContextMenuChecks, AFieldWithoutABindingEngineDoesNotBuildMenus) {
+    // arrange a field with no reactive engine, which cannot build a menu row (§7.2)
+    EditingTextEngine text;
+    TextField field(nullptr, &text, "hello");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    RecordingPopupHost host;
+    PopupHostScope host_scope(host);
+    // act the request is consumed, because the built-in menu owns it (§8.3)
+    const bool claimed = field.request_context_menu(Point{10.0f, 10.0f});
+    // assert no surface opened, because the rows need the reactive runtime (§7.2)
+    EXPECT_TRUE(claimed);
+    EXPECT_EQ(host.opens, 0U);
 }

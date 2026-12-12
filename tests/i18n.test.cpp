@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -157,4 +158,30 @@ TEST(TranslationRuntime, DirectionFollowsTheLocale) {
     EXPECT_EQ(i18n::direction(), i18n::ReadingDirection::RightToLeft);
     i18n::set_locale("en");
     EXPECT_EQ(i18n::direction(), i18n::ReadingDirection::LeftToRight);
+}
+
+TEST(TranslationExtraction, ExtractsAMenuLabelAndAConditionalMenuLabel) {
+    // arrange a declaration with a translated row and a field inside a conditional (§8.3, §9.2)
+    const std::vector<std::string> translations = translations_in(R"(
+component Panel {
+    in property<bool> show: true;
+    Column {
+        TextField {
+            ContextMenu {
+                MenuItem { text: @tr("Run"); on_activated: { } }
+            }
+        }
+        if (show) {
+            TextField {
+                ContextMenu {
+                    MenuItem { text: @tr("Hidden Run"); }
+                }
+            }
+        }
+    }
+}
+)");
+    // assert both labels are extracted, because the declaration and the guarded body are walked (§9.2)
+    EXPECT_TRUE(std::find(translations.begin(), translations.end(), "Run") != translations.end());
+    EXPECT_TRUE(std::find(translations.begin(), translations.end(), "Hidden Run") != translations.end());
 }

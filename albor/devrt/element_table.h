@@ -15,6 +15,9 @@ namespace albor
 
 namespace albor::devrt
 {
+    // one serialized element, which is what a declaration or a node is read from (§12.1)
+    struct IrNode;
+
     // what one property assignment does to a node, which reports whether the value was one the property holds (§12.1)
     using PropertySetter = std::function<bool(UiNode& node, std::string_view value, const std::filesystem::path& asset_root)>;
 
@@ -32,4 +35,7 @@ namespace albor::devrt
 
     // name the element a live node was built from, which is empty for a node the closed set does not describe (§12.1)
     [[nodiscard]] std::string_view element_of(const UiNode& node);
+
+    // install a declarative menu on a field, reporting whether the parent is a control that owns one (§8.3, §12.1)
+    bool install_context_menu(UiNode& parent, const IrNode& definition, const std::filesystem::path& asset_root = {});
 } // namespace albor::devrt

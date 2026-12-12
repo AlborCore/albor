@@ -34,6 +34,8 @@
 #include "albor/widgets/image.h"
 #include "albor/widgets/label.h"
 #include "albor/widgets/list_box.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "albor/widgets/numeric_stepper.h"
 #include "albor/widgets/panel.h"
 #include "albor/widgets/progress_bar.h"
@@ -240,6 +242,12 @@ namespace albor::devrt
                 {"RadioButton", [](std::string_view, BindingEngine& engine, TextEngine& text) -> std::unique_ptr<UiNode> { return std::unique_ptr<UiNode>(std::make_unique<RadioButton>(&engine, &text)); }},
                 // a numeric stepper measures its value, so it takes both engines (§8, §9.1)
                 {"NumericStepper", [](std::string_view, BindingEngine& engine, TextEngine& text) -> std::unique_ptr<UiNode> { return std::unique_ptr<UiNode>(std::make_unique<NumericStepper>(&engine, &text)); }},
+                // a menu stacks rows and measures their labels, so it takes both engines (§8, §9.1)
+                {"Menu", [](std::string_view, BindingEngine& engine, TextEngine& text) -> std::unique_ptr<UiNode> { return std::unique_ptr<UiNode>(std::make_unique<Menu>(&engine, &text)); }},
+                // a menu row measures its label, so it takes both engines (§8, §9.1)
+                {"MenuItem", [](std::string_view, BindingEngine& engine, TextEngine& text) -> std::unique_ptr<UiNode> { return std::unique_ptr<UiNode>(std::make_unique<MenuItem>(&engine, &text)); }},
+                // a separator draws one rule, so it takes only the engine (§8)
+                {"MenuSeparator", [](std::string_view, BindingEngine& engine, TextEngine&) -> std::unique_ptr<UiNode> { return std::unique_ptr<UiNode>(std::make_unique<MenuSeparator>(&engine)); }},
             };
             return table;
         }
@@ -1011,6 +1019,129 @@ namespace albor::devrt
                      node.set_disabled(disabled);
                      return true;
                  })},
+                // a menu card resolves the same inset, gap, face and ceiling the compiled path sets (§8.2, §8.4)
+                {"Menu.padding", setter<Menu>([](Menu& node, std::string_view value) {
+                     float padding = 0.0f;
+                     if (!read_float(value, padding))
+                         return false;
+                     node.set_padding(padding);
+                     return true;
+                 })},
+                {"Menu.spacing", setter<Menu>([](Menu& node, std::string_view value) {
+                     float spacing = 0.0f;
+                     if (!read_float(value, spacing))
+                         return false;
+                     node.set_spacing(spacing);
+                     return true;
+                 })},
+                {"Menu.background", setter<Menu>([](Menu& node, std::string_view value) {
+                     Color background;
+                     if (!read_color(value, background))
+                         return false;
+                     node.set_background(background);
+                     return true;
+                 })},
+                {"Menu.corner_radius", setter<Menu>([](Menu& node, std::string_view value) {
+                     float radius = 0.0f;
+                     if (!read_float(value, radius))
+                         return false;
+                     node.set_corner_radius(radius);
+                     return true;
+                 })},
+                {"Menu.maximum_height", setter<Menu>([](Menu& node, std::string_view value) {
+                     float height = 0.0f;
+                     if (!read_float(value, height))
+                         return false;
+                     node.set_maximum_height(height);
+                     return true;
+                 })},
+                {"Menu.border_width", setter<Menu>([](Menu& node, std::string_view value) {
+                     float width = 0.0f;
+                     if (!read_float(value, width))
+                         return false;
+                     node.set_border_width(width);
+                     return true;
+                 })},
+                {"Menu.border_color", setter<Menu>([](Menu& node, std::string_view value) {
+                     Color color;
+                     if (!read_color(value, color))
+                         return false;
+                     node.set_border_color(color);
+                     return true;
+                 })},
+                // a menu row carries its label, accelerator and item state (§8.3)
+                {"MenuItem.text", setter<MenuItem>([](MenuItem& node, std::string_view value) {
+                     node.set_label(std::string(value));
+                     return true;
+                 })},
+                {"MenuItem.shortcut", setter<MenuItem>([](MenuItem& node, std::string_view value) {
+                     node.set_shortcut_text(std::string(value));
+                     return true;
+                 })},
+                {"MenuItem.disabled", setter<MenuItem>([](MenuItem& node, std::string_view value) {
+                     bool disabled = false;
+                     if (!read_bool(value, disabled))
+                         return false;
+                     node.set_disabled(disabled);
+                     return true;
+                 })},
+                {"MenuItem.checked", setter<MenuItem>([](MenuItem& node, std::string_view value) {
+                     bool checked = false;
+                     if (!read_bool(value, checked))
+                         return false;
+                     node.set_checked(checked);
+                     return true;
+                 })},
+                {"MenuItem.checkable", setter<MenuItem>([](MenuItem& node, std::string_view value) {
+                     bool checkable = false;
+                     if (!read_bool(value, checkable))
+                         return false;
+                     node.set_checkable(checkable);
+                     return true;
+                 })},
+                {"MenuItem.radio_group", setter<MenuItem>([](MenuItem& node, std::string_view value) {
+                     node.set_radio_group(std::string(value));
+                     return true;
+                 })},
+                {"MenuItem.default", setter<MenuItem>([](MenuItem& node, std::string_view value) {
+                     bool is_default = false;
+                     if (!read_bool(value, is_default))
+                         return false;
+                     node.set_default(is_default);
+                     return true;
+                 })},
+                {"MenuItem.icon",
+                 [](UiNode& node, std::string_view value, const std::filesystem::path& asset_root) {
+                     // the dynamic type is the element the definition named, which keeps the key per element (§11.1)
+                     auto* item = dynamic_cast<MenuItem*>(&node);
+                     if (item == nullptr)
+                         return false;
+                     // a plain string is not an asset, because the serializer marks every image value (§12.1)
+                     if (value.substr(0, IMAGE_VALUE_PREFIX.size()) != IMAGE_VALUE_PREFIX)
+                         return false;
+                     // the marker is removed so only the path reaches the registry (§12.1)
+                     value.remove_prefix(IMAGE_VALUE_PREFIX.size());
+                     // an empty path names no file, so the property keeps what it had (§6.4)
+                     if (value.empty())
+                         return false;
+                     // the registry decodes once and hands back a retained handle, which the row keeps alive (§6.4)
+                     std::shared_ptr<const ImageResource> source = resources::ImageRegistry::load_file(asset_path(value, asset_root));
+                     // a file that does not decode is refused, so a later reload may still fix it (§6.4)
+                     if (!source)
+                         return false;
+                     item->set_icon(std::move(source));
+                     return true;
+                 }},
+                // a common visible flag hides any element, including a menu row or a separator (§8.3)
+                {"*.visible",
+                 [](UiNode& node, std::string_view value, const std::filesystem::path& asset_root) {
+                     static_cast<void>(asset_root);
+                     bool visible = true;
+                     if (!read_bool(value, visible))
+                         return false;
+                     node.set_visible(visible);
+                     return true;
+                 }},
                 // the two alignments every element declares, so they resolve for any element rather than per one (§8.2)
                 {"*.horizontal_align",
                  [](UiNode& node, std::string_view value, const std::filesystem::path& asset_root) {
@@ -1074,10 +1205,109 @@ namespace albor::devrt
         return common->second(node, value, asset_root);
     }
 
+    bool install_context_menu(UiNode& parent, const IrNode& definition, const std::filesystem::path& asset_root) {
+        // only a field owns a declarative menu, because it is the first control with that capability (§8.3)
+        auto* field = dynamic_cast<TextField*>(&parent);
+        if (field == nullptr)
+            return false;
+        // the definition is copied, because the IR frame the manifest was read from does not outlive the call (§12.1)
+        auto declaration = std::make_shared<const IrNode>(definition);
+        // the builder runs at open time, so it reads the current field and the static declaration (§8.3)
+        field->set_context_menu_builder([field, declaration, asset_root](Menu& menu) {
+            // a hidden declaration opens nothing, which the preview and the compiled path agree on (§8.3)
+            bool visible = true;
+            for (const IrProperty& property : declaration->properties) {
+                // only the visibility is read here, because the other properties style the card (§8.3)
+                if (property.name != "visible")
+                    continue;
+                // a value the reader cannot parse leaves the visible default in place (§8.3)
+                static_cast<void>(read_bool(property.value, visible));
+            }
+            // a hidden menu returns before it adds any row (§8.3)
+            if (!visible)
+                return;
+            // the author identity reaches the popup, which keeps the declaration addressable (§8.3)
+            if (!declaration->id.empty())
+                menu.set_explicit_id(declaration->id);
+            // the card properties land first, so the standard group and the rows sit inside them (§8.3)
+            for (const IrProperty& property : declaration->properties) {
+                // the switch and visibility are not menu setters, because they change the builder (§8.3)
+                if (property.name == "standard_items" || property.name == "visible")
+                    continue;
+                // the property lands on the menu surface, or is dropped when the IR never carried it (§8.3)
+                static_cast<void>(apply_property(menu, "Menu", property.name, property.value, asset_root));
+            }
+            // the standard group is the default, because a plain declaration still edits text (§8.3)
+            bool standard = true;
+            for (const IrProperty& property : declaration->properties) {
+                // only the switch changes the standard group (§8.3)
+                if (property.name != "standard_items")
+                    continue;
+                // a value the reader cannot parse leaves the default group in place (§8.3)
+                static_cast<void>(read_bool(property.value, standard));
+            }
+            // the framework group is appended before the custom rows, which is the fixed order (§8.3)
+            if (standard)
+                field->append_standard_context_menu(menu);
+            // the custom rows decide the generated rule, because a hidden set needs none (§8.3)
+            bool custom_rows = false;
+            // a leading authored separator already separates the groups, so the generated one is skipped (§8.3)
+            bool leading_separator = false;
+            // any visible item keeps the rule, because the custom group is present at open time (§8.3)
+            bool any_visible = false;
+            // the children are inspected once, because both decisions read the same list (§8.3)
+            for (std::size_t index = 0; index < declaration->children.size(); index++) {
+                // the first child decides whether the author wrote the leading rule (§8.3)
+                if (index == 0)
+                    leading_separator = declaration->children[index].element == "MenuSeparator";
+                // only an item is custom content, because a separator carries no action (§8.3)
+                if (declaration->children[index].element != "MenuItem")
+                    continue;
+                // the custom group exists when at least one item was written (§8.3)
+                custom_rows = true;
+                // an item without a visibility binding is always shown (§8.3)
+                bool item_visible = true;
+                for (const IrProperty& property : declaration->children[index].properties) {
+                    // only the visibility decides this item's contribution (§8.3)
+                    if (property.name != "visible")
+                        continue;
+                    // a value the reader cannot parse leaves the item visible (§8.3)
+                    static_cast<void>(read_bool(property.value, item_visible));
+                }
+                // any visible item keeps the generated rule (§8.3)
+                any_visible = any_visible || item_visible;
+            }
+            // the rule is generated only when the standard group and a custom item are present (§8.3)
+            if (standard && custom_rows && !leading_separator && any_visible)
+                menu.add_separator();
+            // each row is built in written order, because a menu is an ordered list (§8.3)
+            for (const IrNode& child : declaration->children) {
+                // an item carries its label, accelerator and state (§8.3)
+                if (child.element == "MenuItem") {
+                    // the row takes its identity and an empty label, which the properties then fill (§8.3)
+                    MenuItem& item = menu.add_item(std::string{}, child.id);
+                    // each static row property lands through the same table the layout path uses (§8.3)
+                    for (const IrProperty& property : child.properties)
+                        static_cast<void>(apply_property(item, "MenuItem", property.name, property.value, asset_root));
+                }
+                // a separator carries only its common visibility (§8.3)
+                else if (child.element == "MenuSeparator") {
+                    // the rule is built between the rows it groups (§8.3)
+                    MenuSeparator& separator = menu.add_separator();
+                    // each written property is applied through the wildcard surface (§8.3)
+                    for (const IrProperty& property : child.properties)
+                        static_cast<void>(apply_property(separator, "MenuSeparator", property.name, property.value, asset_root));
+                }
+            }
+        });
+        // the declaration was installed on the one parent that can present it (§8.3)
+        return true;
+    }
+
     std::string_view element_of(const UiNode& node) {
         // the dynamic type decides, because a node is one element of the closed set and nothing else (§8)
         const std::pair<const UiNode*, std::string_view> elements[] = {
-            {dynamic_cast<const ColumnLayout*>(&node), "Column"}, {dynamic_cast<const RowLayout*>(&node), "Row"}, {dynamic_cast<const PaddingLayout*>(&node), "Padding"}, {dynamic_cast<const SizedBoxLayout*>(&node), "SizedBox"}, {dynamic_cast<const StackLayout*>(&node), "Stack"}, {dynamic_cast<const GridLayout*>(&node), "Grid"}, {dynamic_cast<const Panel*>(&node), "Panel"}, {dynamic_cast<const Label*>(&node), "Label"}, {dynamic_cast<const Button*>(&node), "Button"}, {dynamic_cast<const Slider*>(&node), "Slider"}, {dynamic_cast<const CheckBox*>(&node), "CheckBox"}, {dynamic_cast<const Canvas*>(&node), "Canvas"}, {dynamic_cast<const Image*>(&node), "Image"}, {dynamic_cast<const ScrollView*>(&node), "ScrollView"}, {dynamic_cast<const ListBox*>(&node), "ListBox"}, {dynamic_cast<const ComboBox*>(&node), "ComboBox"}, {dynamic_cast<const TabView*>(&node), "TabView"}, {dynamic_cast<const TabPage*>(&node), "Tab"}, {dynamic_cast<const TabTitle*>(&node), "TabTitle"}, {dynamic_cast<const RadioGroup*>(&node), "RadioGroup"}, {dynamic_cast<const RadioButton*>(&node), "RadioButton"}, {dynamic_cast<const NumericStepper*>(&node), "NumericStepper"}, {dynamic_cast<const TextField*>(&node), "TextField"},
+            {dynamic_cast<const ColumnLayout*>(&node), "Column"}, {dynamic_cast<const RowLayout*>(&node), "Row"}, {dynamic_cast<const PaddingLayout*>(&node), "Padding"}, {dynamic_cast<const SizedBoxLayout*>(&node), "SizedBox"}, {dynamic_cast<const StackLayout*>(&node), "Stack"}, {dynamic_cast<const GridLayout*>(&node), "Grid"}, {dynamic_cast<const Panel*>(&node), "Panel"}, {dynamic_cast<const Label*>(&node), "Label"}, {dynamic_cast<const Button*>(&node), "Button"}, {dynamic_cast<const Slider*>(&node), "Slider"}, {dynamic_cast<const CheckBox*>(&node), "CheckBox"}, {dynamic_cast<const Canvas*>(&node), "Canvas"}, {dynamic_cast<const Image*>(&node), "Image"}, {dynamic_cast<const ScrollView*>(&node), "ScrollView"}, {dynamic_cast<const ListBox*>(&node), "ListBox"}, {dynamic_cast<const ComboBox*>(&node), "ComboBox"}, {dynamic_cast<const TabView*>(&node), "TabView"}, {dynamic_cast<const TabPage*>(&node), "Tab"}, {dynamic_cast<const TabTitle*>(&node), "TabTitle"}, {dynamic_cast<const RadioGroup*>(&node), "RadioGroup"}, {dynamic_cast<const RadioButton*>(&node), "RadioButton"}, {dynamic_cast<const NumericStepper*>(&node), "NumericStepper"}, {dynamic_cast<const TextField*>(&node), "TextField"}, {dynamic_cast<const Menu*>(&node), "Menu"}, {dynamic_cast<const MenuItem*>(&node), "MenuItem"}, {dynamic_cast<const MenuSeparator*>(&node), "MenuSeparator"},
         };
         // the first match wins, because the widget types above are disjoint classes (§8)
         for (const std::pair<const UiNode*, std::string_view>& element : elements) {

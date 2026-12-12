@@ -225,6 +225,9 @@ namespace albor::compiler
             // a conditional body carries the selection of the guarded node, which is checked like any other node (§11.1)
             if (node.conditional_body != nullptr)
                 check_node(*node.conditional_body, catalog, diagnostics);
+            // a context menu is a declaration of the node, so its subtree is walked like any other (§8.3, §9.1)
+            if (node.context_menu != nullptr)
+                check_node(*node.context_menu, catalog, diagnostics);
         }
     } // namespace
 

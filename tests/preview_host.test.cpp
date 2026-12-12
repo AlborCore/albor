@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -23,6 +25,8 @@
 #include "albor/widgets/combo_box.h"
 #include "albor/widgets/image.h"
 #include "albor/widgets/label.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "albor/widgets/numeric_stepper.h"
 #include "albor/widgets/panel.h"
 #include "albor/widgets/progress_bar.h"
@@ -34,11 +38,99 @@
 #include "albor/widgets/tab_title.h"
 #include "albor/widgets/tab_view.h"
 #include "albor/widgets/text_field.h"
+#include "albor/window/popup_host.h"
 
 using namespace albor;
 
 namespace
 {
+    // the text engine double, which measures every run with a fixed advance (§9.1)
+    class PreviewTextEngine final : public TextEngine
+    {
+    public:
+        // the advance one byte of text contributes, in logical pixels (§9.1)
+        static constexpr float ADVANCE = 10.0f;
+
+        // the height any run reports, in logical pixels (§9.1)
+        static constexpr float HEIGHT = 16.0f;
+
+        [[nodiscard]] TextLayout measure(std::string_view text, float max_width) const override {
+            // the default size overload forwards to the explicit one, which is the whole implementation (§9.1)
+            return measure(text, max_width, DEFAULT_FONT_SIZE);
+        }
+
+        [[nodiscard]] TextLayout measure(std::string_view text, float max_width, float font_size) const override {
+            // an empty run measures nothing, because no glyph reaches the line (§9.1)
+            if (text.empty())
+                return TextLayout{};
+            // the line carries one glyph per byte, which is enough to lay out a preview (§9.1)
+            ShapedRun::Line line;
+            line.origin = Point{.x = 0.0f, .y = HEIGHT * 0.8f};
+            line.start_byte = 0;
+            line.end_byte = text.size();
+            line.ascent = HEIGHT * 0.8f;
+            line.descent = HEIGHT * 0.2f;
+            for (const char character : text)
+                line.glyphs.push_back(ShapedGlyph{.id = static_cast<std::uint32_t>(character), .position = Point{.x = static_cast<float>(line.glyphs.size()) * ADVANCE, .y = 0.0f}, .cluster = static_cast<std::uint32_t>(line.glyphs.size())});
+            // the line width is the run it shaped, which a caret resolves against (§9.1)
+            line.width = static_cast<float>(text.size()) * ADVANCE;
+            // the shaped run is the layout the caller reads (§9.1)
+            return TextLayout{.run = ShapedRun::make({std::move(line)}, font_size), .size = Size{.width = max_width > 0.0f ? std::min(line.width, max_width) : line.width, .height = HEIGHT}, .ascent = HEIGHT * 0.8f, .descent = HEIGHT * 0.2f};
+        }
+
+        [[nodiscard]] bool ready() const override {
+            // the double is always able to measure (§9.1)
+            return true;
+        }
+    };
+
+    // the popup host double, which records the menu a previewed field opens (§5.1)
+    class PreviewPopupHost final : public PopupHost
+    {
+    public:
+        // the handle every accepted surface is named by, which the field records (§5.1)
+        WindowHandle handle = WindowHandle::from_id(332);
+
+        // how many openings arrived, which proves the field opened the previewed menu (§5.1)
+        std::size_t opens = 0;
+
+        // the tree builder the host received, which a test invokes to inspect the card (§5.1)
+        PopupRootBuilder builder;
+
+        [[nodiscard]] WindowHandle open_popup(const UiNode&, Rect, Size, PopupRootBuilder root_builder, Color, std::function<void()>) override {
+            // the request is counted, because a refused field leaves the count unchanged (§5.1)
+            opens++;
+            builder = std::move(root_builder);
+            return handle;
+        }
+
+        void close_popup(WindowHandle) override {}
+
+        void show_popup(WindowHandle) override {}
+
+        void destroy_popup(WindowHandle) override {}
+    };
+
+    // install a recording host for one test and restore the process host on exit (§5.1)
+    class PreviewHostScope
+    {
+    public:
+        // the host is installed on construction, because a field reaches the process slot (§5.1)
+        explicit PreviewHostScope(PopupHost& host) :
+            m_previous(window_popup_host()) {
+            set_window_popup_host(&host);
+        }
+
+        // the previous host is restored on exit, because a test must not leak its double (§5.1)
+        ~PreviewHostScope() { set_window_popup_host(m_previous); }
+
+        PreviewHostScope(const PreviewHostScope&) = delete;
+        PreviewHostScope& operator=(const PreviewHostScope&) = delete;
+
+    private:
+        PopupHost* m_previous = nullptr;
+    };
+
     // the panel a suite previews, which is what a designer would have written (§12.2)
     const char* PANEL = R"UI(component Panel {
     in property<string> user_name: "World";
@@ -937,4 +1029,309 @@ TEST(PreviewHostChecks, ACommonTooltipReachesAContainerAndItsChild) {
     ASSERT_NE(name, nullptr);
     EXPECT_EQ(row->tooltip(), "Transient files");
     EXPECT_EQ(name->tooltip(), "The sheet name");
+}
+
+TEST(PreviewHostChecks, AContextMenuShowsItsStaticRowsWithoutBeingLaidOut) {
+    // arrange a field whose declaration carries a label, a rule and a disabled local row (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    TextField {
+        id: editor;
+        value: "hello";
+        ContextMenu {
+            standard_items: false;
+            MenuItem { id: run_row; text: "Run"; }
+            MenuSeparator { }
+            MenuItem { id: reveal_row; text: "Reveal"; disabled: true; }
+        }
+    }
+}
+)";
+    BindingEngine engine;
+    PreviewTextEngine text;
+    // act
+    const preview::PreviewResult result = preview::build(std::string(source), engine, &text);
+    // assert the declaration took no layout child, because the field remains a leaf (§8.3)
+    ASSERT_TRUE(result.diagnostics == 0U);
+    ASSERT_NE(result.root, nullptr);
+    auto* field = dynamic_cast<TextField*>(result.root.get());
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field->child_count(), 0U);
+    field->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 30.0f}));
+    PreviewPopupHost host;
+    PreviewHostScope host_scope(host);
+    // act the field opens the static menu the preview installed (§8.3)
+    ASSERT_TRUE(field->request_context_menu(Point{10.0f, 10.0f}));
+    ASSERT_EQ(host.opens, 1U);
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    Size measured{};
+    surface->measure(SizeConstraints::unconstrained(), measured);
+    surface->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the rows, the rule and the disabled state match the declaration (§8.3)
+    ASSERT_EQ(menu->child_count(), 3U);
+    const auto* run = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    const auto* rule = dynamic_cast<const MenuSeparator*>(menu->child_at(1));
+    const auto* reveal = dynamic_cast<const MenuItem*>(menu->child_at(2));
+    ASSERT_NE(run, nullptr);
+    ASSERT_NE(rule, nullptr);
+    ASSERT_NE(reveal, nullptr);
+    EXPECT_EQ(run->label(), "Run");
+    EXPECT_EQ(run->identity().explicit_id, "run_row");
+    EXPECT_FALSE(run->disabled());
+    EXPECT_EQ(reveal->label(), "Reveal");
+    EXPECT_EQ(reveal->identity().explicit_id, "reveal_row");
+    EXPECT_TRUE(reveal->disabled());
+}
+
+TEST(PreviewHostChecks, AContextMenuStandardGroupIsThePreviewDefault) {
+    // arrange a field whose declaration keeps the standard editing group (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    TextField { value: "hello"; ContextMenu { MenuItem { id: run_row; text: "Run"; } } }
+}
+)";
+    BindingEngine engine;
+    PreviewTextEngine text;
+    // act
+    const preview::PreviewResult result = preview::build(std::string(source), engine, &text);
+    // assert the preview built the standard group and the custom row in the fixed order (§8.3)
+    ASSERT_TRUE(result.diagnostics == 0U);
+    auto* field = dynamic_cast<TextField*>(result.root.get());
+    ASSERT_NE(field, nullptr);
+    field->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 30.0f}));
+    PreviewPopupHost host;
+    PreviewHostScope host_scope(host);
+    ASSERT_TRUE(field->request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the group, the generated rule and the custom row are all present (§8.3)
+    ASSERT_GE(menu->child_count(), 2U);
+    const auto* cut = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    ASSERT_NE(cut, nullptr);
+    EXPECT_EQ(cut->identity().explicit_id, "standard_cut");
+    const auto* last = dynamic_cast<const MenuItem*>(menu->child_at(menu->child_count() - 1));
+    ASSERT_NE(last, nullptr);
+    EXPECT_EQ(last->identity().explicit_id, "run_row");
+}
+
+TEST(PreviewHostChecks, AnImportedComponentKeepsItsContextMenu) {
+    // arrange a panel beside a window, whose field declares a menu (§8.3, §11.1)
+    const std::filesystem::path root = std::filesystem::temp_directory_path() / "albor-preview-context-menu-import";
+    std::error_code ignored;
+    std::filesystem::remove_all(root, ignored);
+    std::filesystem::create_directories(root);
+    // the panel owns the field and its declaration, which the importer must keep (§8.3)
+    std::ofstream(root / "panel.ui") << R"(component Panel { in property<string> label: "x"; TextField { value: label; ContextMenu { standard_items: false; MenuItem { id: imported_run; text: @tr("Run"); } } } })";
+    // the window imports the panel and assigns its value, which is the composition a preview expands (§11.1)
+    const std::string window = R"(import "panel.ui"; component Window { Column { Panel { label: "Shared"; } } })";
+    // act
+    BindingEngine engine;
+    PreviewTextEngine text;
+    const preview::PreviewResult result = preview::build(window, engine, &text, root / "window.ui");
+    // assert the import checked and built, because the preview reads it from beside the window (§12.2)
+    EXPECT_EQ(result.diagnostics, 0U);
+    ASSERT_NE(result.root, nullptr);
+    auto* field = dynamic_cast<TextField*>(find_first(*result.root, [](UiNode& node) { return dynamic_cast<TextField*>(&node) != nullptr; }));
+    ASSERT_NE(field, nullptr);
+    field->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 30.0f}));
+    PreviewPopupHost host;
+    PreviewHostScope host_scope(host);
+    // act the expanded field opens the declaration its defining file wrote (§8.3)
+    ASSERT_TRUE(field->request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the imported row kept its label and identity, so expansion did not drop the declaration (§8.3)
+    ASSERT_EQ(menu->child_count(), 1U);
+    const auto* row = dynamic_cast<const MenuItem*>(menu->child_at(0));
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->label(), "Run");
+    EXPECT_EQ(row->identity().explicit_id, "imported_run");
+    std::filesystem::remove_all(root, ignored);
+}
+
+TEST(PreviewHostChecks, AContextMenuCarriesItsCardAndItemState) {
+    // arrange a declaration whose card, row and separator carry every static state the preview shows (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    TextField {
+        ContextMenu {
+            id: preview_menu;
+            standard_items: false;
+            visible: (true);
+            padding: 6.0;
+            spacing: 2.0;
+            corner_radius: 3.0;
+            border_width: 1.0;
+            border_color: #405060;
+            background: #102030;
+            drop_shadow: Shadow { color: #00000000, offset: Point { x: 0.0, y: 0.0 }, blur: 0.0 };
+            maximum_height: 80.0;
+            MenuItem { text: "Run"; shortcut: "Cmd+R"; checked: true; checkable: true; radio_group: "mode"; default: true; }
+            MenuItem { text: "Hidden"; visible: false; }
+            MenuSeparator { visible: false; }
+        }
+    }
+}
+)";
+    BindingEngine engine;
+    PreviewTextEngine text;
+    // act
+    const preview::PreviewResult result = preview::build(std::string(source), engine, &text);
+    ASSERT_TRUE(result.diagnostics == 0U);
+    auto* field = dynamic_cast<TextField*>(result.root.get());
+    ASSERT_NE(field, nullptr);
+    field->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    PreviewPopupHost host;
+    PreviewHostScope host_scope(host);
+    ASSERT_TRUE(field->request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    auto* menu = dynamic_cast<Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the numeric card properties and identity reached the preview menu (§8.3)
+    EXPECT_EQ(menu->identity().explicit_id, "preview_menu");
+    EXPECT_FLOAT_EQ(menu->padding(), 6.0f);
+    EXPECT_FLOAT_EQ(menu->spacing(), 2.0f);
+    EXPECT_FLOAT_EQ(menu->corner_radius(), 3.0f);
+    EXPECT_FLOAT_EQ(menu->border_width(), 1.0f);
+    EXPECT_FLOAT_EQ(menu->maximum_height(), 80.0f);
+    // assert the row kept its label, accelerator, state and radio mark (§8.3)
+    ASSERT_EQ(menu->child_count(), 3U);
+    auto* row = dynamic_cast<MenuItem*>(menu->child_at(0));
+    auto* hidden = dynamic_cast<MenuItem*>(menu->child_at(1));
+    auto* separator = dynamic_cast<MenuSeparator*>(menu->child_at(2));
+    ASSERT_NE(row, nullptr);
+    ASSERT_NE(hidden, nullptr);
+    ASSERT_NE(separator, nullptr);
+    EXPECT_EQ(row->label(), "Run");
+    EXPECT_EQ(row->shortcut_text(), "Cmd+R");
+    EXPECT_TRUE(row->visible());
+    EXPECT_EQ(row->check_style(), MenuItemCheckStyle::Radio);
+    EXPECT_TRUE(row->checked());
+    EXPECT_TRUE(row->is_default());
+    // assert a hidden row and a hidden rule keep the state the preview shows (§8.3)
+    EXPECT_EQ(hidden->label(), "Hidden");
+    EXPECT_FALSE(hidden->visible());
+    EXPECT_FALSE(separator->visible());
+}
+
+TEST(PreviewHostChecks, AHiddenContextMenuDoesNotOpen) {
+    // arrange a declaration whose visibility is false, which the preview builder reads first (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    TextField {
+        ContextMenu {
+            visible: false;
+            standard_items: false;
+            MenuItem { text: "Run"; }
+        }
+    }
+}
+)";
+    BindingEngine engine;
+    PreviewTextEngine text;
+    // act
+    const preview::PreviewResult result = preview::build(std::string(source), engine, &text);
+    ASSERT_TRUE(result.diagnostics == 0U);
+    auto* field = dynamic_cast<TextField*>(result.root.get());
+    ASSERT_NE(field, nullptr);
+    field->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    PreviewPopupHost host;
+    PreviewHostScope host_scope(host);
+    const bool claimed = field->request_context_menu(Point{10.0f, 10.0f});
+    // assert the request is consumed while the hidden declaration opens nothing (§8.3)
+    EXPECT_TRUE(claimed);
+    EXPECT_EQ(host.opens, 0U);
+}
+
+TEST(PreviewHostChecks, AContextMenuRuleFollowsEveryVisibleRow) {
+    // arrange two bound rows after the standard group, which is the preview separator path (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    in property<bool> first: true;
+    in property<bool> second: true;
+    TextField {
+        ContextMenu {
+            standard_items: true;
+            MenuItem { text: "One"; visible: first; }
+            MenuItem { text: "Two"; visible: second; }
+        }
+    }
+}
+)";
+    BindingEngine engine;
+    PreviewTextEngine text;
+    // act
+    const preview::PreviewResult result = preview::build(std::string(source), engine, &text);
+    ASSERT_TRUE(result.diagnostics == 0U);
+    auto* field = dynamic_cast<TextField*>(result.root.get());
+    ASSERT_NE(field, nullptr);
+    field->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 30.0f}));
+    PreviewPopupHost host;
+    PreviewHostScope host_scope(host);
+    ASSERT_TRUE(field->request_context_menu(Point{10.0f, 10.0f}));
+    std::unique_ptr<UiNode> surface = host.builder(engine, text);
+    ASSERT_NE(surface, nullptr);
+    const auto* menu = dynamic_cast<const Menu*>(surface.get());
+    ASSERT_NE(menu, nullptr);
+    // assert the standard group, the generated rule and both custom rows are present (§8.3)
+    ASSERT_EQ(menu->child_count(), 8U);
+    const auto* rule = dynamic_cast<const MenuSeparator*>(menu->child_at(5));
+    ASSERT_NE(rule, nullptr);
+    const auto* one = dynamic_cast<const MenuItem*>(menu->child_at(6));
+    const auto* two = dynamic_cast<const MenuItem*>(menu->child_at(7));
+    ASSERT_NE(one, nullptr);
+    ASSERT_NE(two, nullptr);
+    EXPECT_EQ(one->label(), "One");
+    EXPECT_EQ(two->label(), "Two");
+}
+
+TEST(PreviewHostChecks, AnInTreeMenuKeepsItsStaticRowsAndState) {
+    // arrange an in-tree menu, which is a visible card rather than a declaration (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    Column {
+        Menu {
+            id: in_tree_menu;
+            padding: 4.0;
+            spacing: 1.0;
+            background: #102030;
+            corner_radius: 3.0;
+            border_width: 1.0;
+            drop_shadow: Shadow { color: #00000000, offset: Point { x: 0.0, y: 0.0 }, blur: 0.0 };
+            maximum_height: 80.0;
+            MenuItem { text: "Run"; shortcut: "Cmd+R"; disabled: true; checked: true; checkable: true; radio_group: "mode"; default: true; tooltip: "tip"; visible: true; }
+            MenuSeparator { visible: true; }
+        }
+    }
+}
+)";
+    BindingEngine engine;
+    PreviewTextEngine text;
+    // act
+    const preview::PreviewResult result = preview::build(std::string(source), engine, &text);
+    ASSERT_TRUE(result.diagnostics == 0U);
+    // assert the menu instantiates as a real card and its row keeps the static state (§8.3)
+    auto* menu = dynamic_cast<Menu*>(find_first(*result.root, [](UiNode& node) { return dynamic_cast<Menu*>(&node) != nullptr; }));
+    ASSERT_NE(menu, nullptr);
+    EXPECT_FLOAT_EQ(menu->padding(), 4.0f);
+    EXPECT_FLOAT_EQ(menu->spacing(), 1.0f);
+    ASSERT_EQ(menu->child_count(), 2U);
+    auto* row = dynamic_cast<MenuItem*>(menu->child_at(0));
+    auto* separator = dynamic_cast<MenuSeparator*>(menu->child_at(1));
+    ASSERT_NE(row, nullptr);
+    ASSERT_NE(separator, nullptr);
+    EXPECT_EQ(row->label(), "Run");
+    EXPECT_EQ(row->shortcut_text(), "Cmd+R");
+    EXPECT_TRUE(row->disabled());
+    EXPECT_EQ(row->check_style(), MenuItemCheckStyle::Radio);
+    EXPECT_TRUE(row->checked());
+    EXPECT_TRUE(row->is_default());
 }

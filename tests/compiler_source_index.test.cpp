@@ -322,3 +322,41 @@ TEST(SourceIndex, ABaseComponentIsAnElementUse) {
     ASSERT_NE(token, nullptr);
     EXPECT_EQ(token->kind, SourceTokenKind::Type);
 }
+
+TEST(SourceIndex, AContextMenuDeclarationNamesItsElementPropertiesAndRows) {
+    // arrange a field whose declaration carries a switch, a row and a handler (§8.3)
+    const SourceIndex index = index_of(R"(
+component Panel {
+    TextField {
+        ContextMenu {
+            standard_items: false;
+            MenuItem { id: run_row; text: "Run"; on_activated: { } }
+            MenuSeparator { }
+        }
+    }
+}
+)");
+    // act
+    const SourceSymbol& component = index.symbols.at(0);
+    const SourceUse* declaration = use_named(index, "ContextMenu");
+    const SourceUse* switch_use = use_named(index, "standard_items");
+    const SourceUse* row = use_named(index, "MenuItem");
+    // assert the outline nests the declaration under the field and its rows under it (§12.2)
+    ASSERT_GE(component.children.size(), 1U);
+    const SourceSymbol& field = component.children.back();
+    EXPECT_EQ(field.name, "TextField");
+    ASSERT_EQ(field.children.size(), 1U);
+    EXPECT_EQ(field.children.at(0).name, "ContextMenu");
+    ASSERT_EQ(field.children.at(0).children.size(), 2U);
+    EXPECT_EQ(field.children.at(0).children.at(0).name, "MenuItem");
+    EXPECT_EQ(field.children.at(0).children.at(1).name, "MenuSeparator");
+    // assert the declaration and its rows are element uses, and the switch is a property use (§12.2)
+    ASSERT_NE(declaration, nullptr);
+    EXPECT_EQ(declaration->kind, SourceUseKind::Element);
+    ASSERT_NE(switch_use, nullptr);
+    EXPECT_EQ(switch_use->kind, SourceUseKind::Property);
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->kind, SourceUseKind::Element);
+    // assert the row handler is indexed under its written prefix, which a jump resolves (§12.2)
+    EXPECT_NE(use_named(index, "on_activated"), nullptr);
+}

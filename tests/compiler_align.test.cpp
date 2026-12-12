@@ -79,8 +79,11 @@ TEST(NamedValueSets, AWrittenMemberAndItsEnumeratorDiffer) {
 TEST(CommonProperties, EveryBuiltinCarriesBothAxes) {
     // arrange
     const ElementCatalog catalog = ElementCatalog::with_builtins();
-    // act, assert every declared type arranges inside a parent, so every one carries both axes (§8.2)
+    // act, assert every laid-out type arranges inside a parent, so every one carries both axes (§8.2)
     for (const ElementType& type : catalog.types()) {
+        // a declaration owns no box, so it carries neither axis (§8.3)
+        if (type.declaration_only)
+            continue;
         EXPECT_NE(type.find_property("horizontal_align"), nullptr) << type.name;
         EXPECT_NE(type.find_property("vertical_align"), nullptr) << type.name;
     }

@@ -7,7 +7,10 @@
 
 #include "albor/animation/animation_engine.h"
 #include "albor/commands/command.h"
+#include "albor/i18n/catalog.h"
 #include "albor/text/line_break.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "albor/widgets/scroll_thumb.h"
 #include "albor/widgets/scroll_wheel.h"
 
@@ -173,6 +176,8 @@ namespace albor
     TextField::~TextField() {
         // the blink is ended before the field dies, because the engine holds a callback that calls into it (§7.3)
         stop_blink();
+        // the menu is released before the field dies, because its rows hold callbacks into it (§5.1)
+        m_menu_popup.destroy();
         // the live stack drops the entries and tells its observers, because the field no longer restores (§18)
         if (UndoStack* stack = live_undo_stack(); stack != nullptr && m_undo_owner != nullptr)
             stack->remove_owner(m_undo_owner);
@@ -1056,6 +1061,9 @@ namespace albor
         // an unchanged state redraws nothing, because the field looks the same (§6.1)
         if (m_disabled == disabled)
             return;
+        // a field that refuses input also closes the menu it opened (§5.1)
+        if (disabled)
+            close_context_menu();
         // the state is stored first, so unbinding a command later restores what the form declared (§18.7)
         m_disabled = disabled;
         // a bound command owns the state, so the imperative write is recorded and not applied (§18.7)
@@ -1071,6 +1079,98 @@ namespace albor
             return !command()->state().enabled;
         // without a command the state is what the hit test and the dispatch both refuse on (§8.3)
         return m_disabled;
+    }
+
+    void TextField::set_visible(bool visible) {
+        // a hidden field closes its menu first, because the trigger left the frame (§5.1)
+        if (!visible)
+            close_context_menu();
+        // the base stores the flag and invalidates the frame, which every widget shares (§6.1)
+        Widget::set_visible(visible);
+    }
+
+    void TextField::set_context_menu_builder(std::function<void(Menu&)> builder) {
+        // the generated body is stored, because it evaluates current state at each open (§8.3)
+        m_context_menu_builder = std::move(builder);
+    }
+
+    bool TextField::request_context_menu(Point logical_point) {
+        // an authored handler owns the request before the built-in menu is considered (§8.3)
+        if (UiNode::request_context_menu(logical_point))
+            return true;
+        // a hidden, disabled, unarranged or composing field has no menu to present (§8.3)
+        if (disabled() || !visible_in_tree() || bounds().empty() || m_text_engine == nullptr || has_marked_text())
+            return false;
+        // the point must land on the field, because a request outside it belongs to another control (§8.3)
+        if (!hit_test(logical_point))
+            return false;
+        // the built-in request is consumed even when the menu turns out empty, so it cannot bubble (§8.3)
+        open_context_menu(Point{.x = logical_point.x - bounds().x, .y = logical_point.y - bounds().y});
+        return true;
+    }
+
+    void TextField::open_context_menu(Point local_point) {
+        // a field without an engine cannot build a menu, because the rows need the reactive runtime (§7.2)
+        BindingEngine* const binding = engine();
+        if (binding == nullptr || m_text_engine == nullptr)
+            return;
+        // the menu is opened fresh at the point, and the helper owns its lifecycle (§5.1)
+        (void)m_menu_popup.open(*this, *binding, *m_text_engine, local_point, theme(), [this](Menu& menu) { build_context_menu(menu); }, [this] { invalidate(); });
+    }
+
+    void TextField::close_context_menu() {
+        // the helper hides the surface without destroying it, which the next open or teardown releases (§5.1)
+        m_menu_popup.close();
+    }
+
+    void TextField::build_context_menu(Menu& menu) {
+        // a generated declaration owns the whole menu, including its standard group (§8.3)
+        if (m_context_menu_builder) {
+            m_context_menu_builder(menu);
+            return;
+        }
+        // a field with no declaration shows the framework editing group on its own (§8.3)
+        append_standard_context_menu(menu);
+    }
+
+    void TextField::append_standard_context_menu(Menu& menu) {
+        // the live stack decides whether history exists, because a destroyed stack cannot answer (§8.3)
+        UndoStack* const stack = live_undo_stack();
+        // history rows are omitted when no stack is bound, which is the native menu shape (§8.3)
+        if (stack != nullptr) {
+            // the undo row runs the same method the chord does, so one undo path exists (§8.3)
+            MenuItem& undo_item = menu.add_item(i18n::translate("Undo"), "standard_undo");
+            undo_item.set_disabled(!stack->can_undo());
+            undo_item.set_on_activate([this] { undo(); });
+            // the redo row is the pair member and follows the same stack (§8.3)
+            MenuItem& redo_item = menu.add_item(i18n::translate("Redo"), "standard_redo");
+            redo_item.set_disabled(!stack->can_redo());
+            redo_item.set_on_activate([this] { redo(); });
+            // the rule separates history from the clipboard group (§8.2)
+            menu.add_separator();
+        }
+        // the clipboard is resolved once, because readiness and content decide four rows (§3.5)
+        Clipboard* const surface = clipboard();
+        const bool clipboard_ready = surface != nullptr && surface->ready();
+        const bool selection = has_selection();
+        // cut removes the selection, so it needs an editable field and a live clipboard (§8.3)
+        MenuItem& cut_item = menu.add_item(i18n::translate("Cut"), "standard_cut");
+        cut_item.set_disabled(m_read_only || !selection || !clipboard_ready);
+        cut_item.set_on_activate([this] { cut(); });
+        // copy keeps the selection, which a read only field still answers (§8.3)
+        MenuItem& copy_item = menu.add_item(i18n::translate("Copy"), "standard_copy");
+        copy_item.set_disabled(!selection || !clipboard_ready);
+        copy_item.set_on_activate([this] { copy(); });
+        // paste needs an editable field and a clipboard that carries text (§3.5, §8.3)
+        MenuItem& paste_item = menu.add_item(i18n::translate("Paste"), "standard_paste");
+        paste_item.set_disabled(m_read_only || !clipboard_ready || !surface->has_text());
+        paste_item.set_on_activate([this] { paste(); });
+        // the rule separates the clipboard group from the selection group (§8.2)
+        menu.add_separator();
+        // select all needs a value, because an empty field has no span to select (§8.3)
+        MenuItem& select_item = menu.add_item(i18n::translate("Select All"), "standard_select_all");
+        select_item.set_disabled(m_value.empty());
+        select_item.set_on_activate([this] { select_all(); });
     }
 
     void TextField::set_multiline(bool multiline) {

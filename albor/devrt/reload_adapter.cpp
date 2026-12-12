@@ -6,6 +6,7 @@
 #include "albor/runtime/binding_engine.h"
 #include "albor/text/text_engine.h"
 #include "albor/ui/ui_node.h"
+#include "albor/widgets/text_field.h"
 
 namespace albor::devrt
 {
@@ -76,8 +77,19 @@ namespace albor::devrt
         void reconcile(UiNode& parent, const IrNode& definition, const ReloadContext& context, ReloadReport& report) {
             // the children the definition covered, which is what tells a removal from a keep (§12.1)
             std::vector<UiNode*> covered;
+            // a field's declaration is cleared before the definition installs the current one (§8.3)
+            if (auto* field = dynamic_cast<TextField*>(&parent); field != nullptr)
+                field->set_context_menu_builder({});
             // the definition is walked, because each entry claims or adds one child (§12.1)
             for (const IrNode& node : definition.children) {
+                // a declaration is installed on its field, because it is never a layout child (§8.3)
+                if (node.element == "ContextMenu") {
+                    // the field owns the builder, and the static rows are its open-time body (§8.3)
+                    if (auto* field = dynamic_cast<TextField*>(&parent); field != nullptr)
+                        static_cast<void>(install_context_menu(*field, node, context.asset_root));
+                    // the declaration claims no layout slot, so the removal below must not see it (§8.3)
+                    continue;
+                }
                 // an identified entry is matched by its id, which is the identity the author declared (§12.1, AD-11)
                 std::optional<std::size_t> slot;
                 // only an identified entry may be matched by name (§18.1, AD-11)

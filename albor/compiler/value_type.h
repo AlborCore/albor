@@ -249,6 +249,12 @@ namespace albor::compiler
         // whether the type may contain children, which is what a container accepts (§11.1)
         bool accepts_children = false;
 
+        // whether the type owns a context-menu declaration, which only a capable control does (§8.3)
+        bool accepts_context_menu = false;
+
+        // whether the type declares a menu rather than laying out a node, which no build step mounts (§8.3)
+        bool declaration_only = false;
+
         // find a property by name, which is what an assignment resolves against (§11.1)
         [[nodiscard]] const ElementProperty* find_property(std::string_view property_name) const;
 

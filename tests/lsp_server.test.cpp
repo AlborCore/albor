@@ -761,6 +761,8 @@ TEST(LspCompletionChecks, CompletionAtTopLevelOffersDeclarations) {
     // assert the declaration keywords are offered, because each starts one (§11.1)
     EXPECT_TRUE(std::find(labels.begin(), labels.end(), "signal") != labels.end());
     EXPECT_TRUE(std::find(labels.begin(), labels.end(), "in") != labels.end());
+    // assert a menu declaration is not offered at the component body, because only a control owns one (§8.3)
+    EXPECT_TRUE(std::find(labels.begin(), labels.end(), "ContextMenu") == labels.end());
 }
 
 TEST(LspCompletionChecks, CompletionInsideAStringOffersNothing) {
@@ -3019,4 +3021,64 @@ TEST(LspImportRefreshChecks, ATransitiveImportChangeRefreshesTheRootThatReadIt) 
     EXPECT_TRUE(recompiled_window);
     EXPECT_TRUE(saw_broken_b);
     std::filesystem::remove_all(root, ignored);
+}
+
+TEST(LspCompletionChecks, AContextMenuIsOfferedOnlyToACapableControl) {
+    // arrange two element bodies, one of which may own a declaration (§8.3)
+    LspServer field_server;
+    (void)did_open(field_server, "component Panel {\n    TextField {\n        \n    }\n}");
+    LspServer column_server;
+    (void)did_open(column_server, "component Panel {\n    Column {\n        \n    }\n}");
+    // act
+    const std::vector<std::string> field = complete_at(field_server, 2, 8);
+    const std::vector<std::string> column = complete_at(column_server, 2, 8);
+    // assert the capable field offers only the menu declaration, because it has no layout child (§8.3)
+    EXPECT_TRUE(std::find(field.begin(), field.end(), "ContextMenu") != field.end());
+    EXPECT_TRUE(std::find(field.begin(), field.end(), "Label") == field.end());
+    // assert the container offers its ordinary children but not the declaration (§8.3)
+    EXPECT_TRUE(std::find(column.begin(), column.end(), "Label") != column.end());
+    EXPECT_TRUE(std::find(column.begin(), column.end(), "ContextMenu") == column.end());
+}
+
+TEST(LspCompletionChecks, AContextMenuBodyOffersOnlyItsRows) {
+    // arrange a declaration body, which has a closed row vocabulary (§8.3)
+    LspServer server;
+    (void)did_open(server, "component Panel {\n    TextField {\n        ContextMenu {\n            \n        }\n    }\n}");
+    // act
+    const std::vector<std::string> labels = complete_at(server, 3, 12);
+    // assert the row and the rule are offered, while another element is not (§8.3)
+    EXPECT_TRUE(std::find(labels.begin(), labels.end(), "MenuItem") != labels.end());
+    EXPECT_TRUE(std::find(labels.begin(), labels.end(), "MenuSeparator") != labels.end());
+    EXPECT_TRUE(std::find(labels.begin(), labels.end(), "Label") == labels.end());
+    EXPECT_TRUE(std::find(labels.begin(), labels.end(), "ContextMenu") == labels.end());
+}
+
+TEST(LspCompletionChecks, AMenuItemBodyOffersNoChildElement) {
+    // arrange a row body, which is a leaf and carries no child position (§8.3)
+    LspServer server;
+    (void)did_open(server, "component Panel {\n    TextField {\n        ContextMenu {\n            MenuItem {\n                \n            }\n        }\n    }\n}");
+    // act
+    const std::vector<std::string> labels = complete_at(server, 4, 16);
+    // assert nothing is offered, because no element may stand inside a row (§8.3)
+    EXPECT_TRUE(labels.empty());
+}
+
+TEST(LspCompletionChecks, HoverNamesTheContextMenuAsADeclaration) {
+    // arrange a declaration in a field body, which an editor describes on hover (§8.3)
+    LspServer server;
+    (void)did_open(server, "component Panel {\n    TextField {\n        ContextMenu {\n        }\n    }\n}");
+    // act
+    const std::string hover = hover_at(server, 2, 10);
+    // assert the description names the declaration role rather than a widget (§8.3)
+    EXPECT_EQ(hover, "ContextMenu declaration");
+}
+
+TEST(LspCompletionChecks, CompletionInAnUnknownElementOffersNothing) {
+    // arrange a body whose element nothing declares, which has no child vocabulary (§12.2)
+    LspServer server;
+    (void)did_open(server, "component Panel {\n    Mystery {\n        \n    }\n}");
+    // act
+    const std::vector<std::string> labels = complete_at(server, 2, 8);
+    // assert nothing is offered, because an unknown parent cannot accept a child (§12.2)
+    EXPECT_TRUE(labels.empty());
 }

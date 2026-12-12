@@ -872,6 +872,33 @@ namespace albor::compiler
             // render one node block of the builder, which creates and configures the node (§14.1)
             void emit_node_block(const NodeSlot& slot);
 
+            // collect the rows of every context menu, which carry the handlers the .cpp emits (§8.3)
+            void collect_context_menu_slots();
+
+            // collect the rows of one declaration, which is attached to its field rather than laid out (§8.3)
+            void collect_context_menu(const CheckedNode& declaration, bool row_body);
+
+            // render the builder a field installs for its declaration, which runs at open time (§8.3)
+            void emit_context_menu_builder(const NodeSlot& slot, const std::string& object, int indent);
+
+            // render one declaration body, which turns the current component state into menu rows (§8.3)
+            void emit_context_menu(const CheckedNode& declaration, const std::string& access, const std::string& object, int indent);
+
+            // render one menu row, which carries its label, command and local action (§8.3)
+            void emit_menu_item(const CheckedNode& item, const std::string& object, int indent);
+
+            // render one menu rule, which carries no action (§8.3)
+            void emit_menu_separator(const CheckedNode& separator, int indent);
+
+            // find the assignment a menu declaration wrote, which is null when it kept the default (§8.3)
+            [[nodiscard]] const CheckedAssignment* context_assignment(const CheckedNode& node, std::string_view name) const;
+
+            // render the visibility condition of the custom rows, which gates the generated separator (§8.3)
+            std::string context_rows_visible(const CheckedNode& declaration);
+
+            // scan and validate one declaration, which never becomes a layout node (§8.3)
+            void validate_context_menu(const CheckedNode& declaration);
+
             // render the evaluators of the bound assignments, which the sinks run (§13.3)
             void emit_evaluators();
 
@@ -1121,6 +1148,15 @@ namespace albor::compiler
 
             // the next index a body node takes, which keeps row node names unique across repeats (§8.1, §18.1)
             std::size_t m_body_count = 0;
+
+            // the menu rows of every declaration, which carry the handlers the implementation emits (§8.3)
+            std::vector<NodeSlot> m_menu_slots;
+
+            // the slot of each menu row, which the builder uses to name its handler (§8.3)
+            std::unordered_map<const CheckedNode*, std::size_t> m_menu_slot_of;
+
+            // whether any declaration reaches the unit, which adds the menu headers and the builder code (§8.3)
+            bool m_uses_context_menu = false;
 
             // the name the item is bound to inside a row body, which is what an expression renders as (§11.1, §18.1)
             std::string m_item;
@@ -1856,9 +1892,75 @@ namespace albor::compiler
                 // the parameters are cleared, because the next handler binds its own (§11.3)
                 m_signal_parameter_types.clear();
             }
+            // a declaration is validated on its own, because it never becomes a layout node (§8.3)
+            if (node.context_menu != nullptr)
+                validate_context_menu(*node.context_menu);
             // the children are walked, because a nested problem matters just as much (§11.3)
             for (const std::shared_ptr<CheckedNode>& child : node.children)
                 validate_node(*child);
+        }
+
+        void ComponentEmitter::validate_context_menu(const CheckedNode& declaration) {
+            // the flag adds the menu headers and the builder code, which every declaration needs (§8.3)
+            m_uses_context_menu = true;
+            // one element's assignments are scanned for the types and expressions the unit emits (§8.3)
+            const auto scan_assignments = [this](const CheckedNode& node) {
+                // each assignment is scanned for its type and its expressions (§11.3)
+                for (const CheckedAssignment& assignment : node.assignments) {
+                    // a record anywhere in the assigned type pulls the header that declares its struct (§11.2)
+                    collect_record_headers(assignment.type);
+                    // an image anywhere in the assigned type pulls the handle header (§6.4)
+                    m_uses_image = m_uses_image || carries_image(assignment.type);
+                    // the value type is rejected when it cannot be built (§11.3)
+                    validate_type(assignment.type, assignment.span);
+                    // the value is scanned for physical lengths, because their density is undefined (§11.3)
+                    scan_expression(*assignment.value);
+                    // the value is scanned for colour and translation use, which the includes depend on (§11.3)
+                    scan_color(*assignment.value);
+                    // an alignment assignment reaches the generated unit, so the enumerator needs its header (§8.2)
+                    m_uses_align = m_uses_align || assignment.type.is(TypeKind::Align);
+                    // a command assignment names the command type, which the implementation then defines (§18.1)
+                    m_uses_command = m_uses_command || assignment.type.is(TypeKind::Command);
+                }
+            };
+            // one element's handlers are scanned, because a local action may hold any expression (§8.3)
+            const auto scan_handlers = [this](const CheckedNode& node) {
+                // each handler body is scanned the same way, because it may hold anything (§11.3)
+                for (const CheckedHandler& handler : node.handlers) {
+                    // the raised parameters are typed here, because a conversion in the body reads them (§11.3)
+                    m_signal_parameter_types = signal_parameter_types(node.element_type, handler.name);
+                    // each statement is scanned on its own, because one problem must not hide the rest (§11.3)
+                    for (const CheckedStatement& statement : handler.body) {
+                        // an assignment carries a value, which is scanned (§11.3)
+                        if (statement.value != nullptr) {
+                            // the value is scanned for physical lengths, because their density is undefined (§11.3)
+                            scan_expression(*statement.value);
+                            // the value is scanned for colour and translation use (§11.3)
+                            scan_color(*statement.value);
+                        }
+                        // an invocation carries its arguments, which are scanned in order (§11.3)
+                        for (const SharedExpression& argument : statement.arguments) {
+                            // the argument is scanned for physical lengths (§11.3)
+                            scan_expression(*argument);
+                            // the argument is scanned for colour and translation use (§11.3)
+                            scan_color(*argument);
+                        }
+                    }
+                    // the parameters are cleared, because the next handler binds its own (§11.3)
+                    m_signal_parameter_types.clear();
+                }
+            };
+            // the declaration's card properties are scanned before the rows (§8.3)
+            scan_assignments(declaration);
+            // a handler on the declaration itself is scanned like any other (§8.3)
+            scan_handlers(declaration);
+            // every row is scanned, because its label or local action may use any expression (§8.3)
+            for (const std::shared_ptr<CheckedNode>& row : declaration.children) {
+                // the row properties are scanned first, because they name the label and the command (§8.3)
+                scan_assignments(*row);
+                // the row handler is scanned last, because its body may invoke a command (§8.3)
+                scan_handlers(*row);
+            }
         }
 
         void ComponentEmitter::reject_unsupported_in_body(const CheckedNode& node) {
@@ -2135,6 +2237,38 @@ namespace albor::compiler
                 // the position is appended, because the path is the chain of child positions (§8.1, §18.1)
                 child_path.push_back(position);
                 collect_body(*node.children.at(position), index, out, std::move(child_path));
+            }
+        }
+
+        void ComponentEmitter::collect_context_menu_slots() {
+            // every open-tree node is visited, because a field may carry a declaration at any depth (§8.3)
+            for (const NodeSlot& slot : m_nodes) {
+                // a node without a declaration contributes no rows (§8.3)
+                if (slot.node->context_menu != nullptr)
+                    collect_context_menu(*slot.node->context_menu, false);
+            }
+            // every row body is visited too, because a repeated field owns its own declaration (§8.3)
+            for (const RepeatSlot& repeat : m_repeats) {
+                // each body node is read on its own, because the row functions are a separate path (§18.1)
+                for (const NodeSlot& slot : repeat.body) {
+                    // a row field with a declaration contributes its rows under the row prefix (§8.3)
+                    if (slot.node->context_menu != nullptr)
+                        collect_context_menu(*slot.node->context_menu, true);
+                }
+            }
+        }
+
+        void ComponentEmitter::collect_context_menu(const CheckedNode& declaration, bool row_body) {
+            // each row takes the next unique index, which names its handler in the unit (§8.3)
+            for (const std::shared_ptr<CheckedNode>& child : declaration.children) {
+                // the list position is recorded before the push, because the vector may move (§8.3)
+                const std::size_t at = m_menu_slots.size();
+                // the index starts after every open and row node, so no handler name collides (§8.3)
+                const std::size_t index = m_nodes.size() + m_body_count + at;
+                // the row joins the handler list, which the declaration owns rather than the layout (§8.3)
+                m_menu_slots.push_back({.index = index, .node = child.get(), .parent = NO_PARENT, .row_path = {}, .conditional = NO_CONDITIONAL, .row_body = row_body});
+                // the row remembers its slot, which the builder uses when it wires a local action (§8.3)
+                m_menu_slot_of.emplace(child.get(), at);
             }
         }
 
@@ -2542,6 +2676,13 @@ namespace albor::compiler
                 for (const NodeSlot& slot : repeat.body)
                     // the widget info of the element names the header to include (§14.1)
                     project_headers.push_back(std::string(info_of(std::string_view(slot.node->element_type)).header));
+            // a declaration's builder names the menu and its rows, so both headers join the set (§8.3)
+            if (m_uses_context_menu) {
+                // the menu owns the card, the separators and the activation hook (§8.3)
+                project_headers.push_back("albor/widgets/menu.h");
+                // the row carries the label, the command and the local action (§8.3)
+                project_headers.push_back("albor/widgets/menu_item.h");
+            }
             // the engine type needs its header, which every widget body uses (§14.1)
             project_headers.push_back("albor/runtime/binding_engine.h");
             // the property type needs its header, which every body uses (§14.1)
@@ -3191,9 +3332,229 @@ namespace albor::compiler
                 line(2, "// wire the " + handler.name + " to the generated handler, which runs the written body (§11.3)");
                 line(2, "n" + std::to_string(slot.index) + "->" + std::string(setter) + "(" + lambda + ");");
             }
+            // a declaration is installed on the field, because the menu is not a layout child (§8.3)
+            if (slot.node->context_menu != nullptr)
+                emit_context_menu_builder(slot, "this", 2);
             // the node is adopted by its parent, which is the only place the ownership moves (§8.1)
             if (slot.parent != NO_PARENT)
                 line(2, "n" + std::to_string(slot.parent) + "->add_child(std::move(node_" + std::to_string(slot.index) + "));");
+        }
+
+        const CheckedAssignment* ComponentEmitter::context_assignment(const CheckedNode& node, std::string_view name) const {
+            // the assignments are read in written order, which is the order the builder applies (§8.3)
+            for (const CheckedAssignment& assignment : node.assignments) {
+                // the name decides, because a declaration carries one value per card property (§8.3)
+                if (assignment.name == name)
+                    return &assignment;
+            }
+            // a property the author did not write keeps the menu default (§8.3)
+            return nullptr;
+        }
+
+        std::string ComponentEmitter::context_rows_visible(const CheckedNode& declaration) {
+            // the condition accumulates the visible rows, because the separator follows them (§8.3)
+            std::string condition;
+            // each custom item is read, because a separator cannot justify the rule (§8.3)
+            for (const std::shared_ptr<CheckedNode>& child : declaration.children) {
+                // a separator has no visibility of its own in this condition (§8.3)
+                if (child->element_type != "MenuItem")
+                    continue;
+                // the row visibility is evaluated at open time, which is what the separator guard reads (§8.3)
+                const CheckedAssignment* const visible = context_assignment(*child, "visible");
+                // a row with no visible binding is always present, so the rule is unconditional (§8.3)
+                if (visible == nullptr)
+                    return "true";
+                // the earlier rows join the condition, because any visible row needs the rule (§8.3)
+                if (!condition.empty())
+                    condition += " || ";
+                // the expression is grouped, because a binding may contain an operator (§8.3)
+                condition += "(" + emit_expression(*visible->value) + ")";
+            }
+            // no custom item means no generated rule, which the caller turns into no separator (§8.3)
+            return condition.empty() ? "false" : condition;
+        }
+
+        void ComponentEmitter::emit_menu_item(const CheckedNode& item, const std::string& object, int indent) {
+            // the row slot names the local and the handler, and every row was collected (§8.3)
+            const NodeSlot& slot = m_menu_slots.at(m_menu_slot_of.at(&item));
+            // the setter map is the closed row surface, which the checker also enforces (§8.3)
+            static const std::unordered_map<std::string_view, std::string_view> row_setters = {{"text", "set_label"}, {"command", "set_command"}, {"shortcut", "set_shortcut_text"}, {"disabled", "set_disabled"}, {"visible", "set_visible"}, {"checked", "set_checked"}, {"checkable", "set_checkable"}, {"radio_group", "set_radio_group"}, {"default", "set_default"}, {"icon", "set_icon"}, {"tooltip", "set_tooltip"}};
+            // the setter lookup is exact, because the checker rejected every name outside the map (§8.3)
+            const auto setter_for = [](std::string_view property) -> std::string_view { return row_setters.at(property); };
+            // a row with no written state and no action is built directly, so no unused local is emitted (§8.3)
+            bool writes = false;
+            // the row is written when at least one assignment reaches a setter (§8.3)
+            for (const CheckedAssignment& assignment : item.assignments)
+                writes = writes || !setter_for(assignment.name).empty();
+            // the row is written when a local action runs through its activation (§8.3)
+            bool activates = false;
+            // only the activation signal belongs to the row's local action (§8.3)
+            for (const CheckedHandler& handler : item.handlers)
+                activates = activates || handler.name == "activated";
+            // a row with no state and no action is a direct call, because nothing reads the local (§8.3)
+            if (!writes && !activates) {
+                // the row is built from its authored id, which is empty when the author wrote none (§8.3)
+                line(indent, "menu.add_item(std::string{}, " + emit_string_literal(item.explicit_id) + ");");
+                return;
+            }
+            // the local name is unique, because every written row declares one in the builder (§8.3)
+            const std::string local = "item_" + std::to_string(slot.index);
+            // a braced scope keeps the row locals from colliding across rows (§8.3)
+            line(indent, "{");
+            // the row is built from its authored id, which is empty when the author wrote none (§8.3)
+            line(indent + 1, "MenuItem& " + local + " = menu.add_item(std::string{}, " + emit_string_literal(item.explicit_id) + ");");
+            // each written property is applied through the row setter, which is the declarative surface (§8.3)
+            for (const CheckedAssignment& assignment : item.assignments) {
+                // the setter map is the closed row surface, which the checker also enforces (§8.3)
+                const std::string_view setter = setter_for(assignment.name);
+                // the value is rendered against the component, which evaluates the current state (§8.3)
+                line(indent + 1, local + "." + std::string(setter) + "(" + emit_expression(*assignment.value) + ");");
+            }
+            // a local activation is the row action, which the builder wires to the generated body (§8.3)
+            for (const CheckedHandler& handler : item.handlers) {
+                // the lambda adapts the row signal to the static handler the unit emits (§8.3)
+                const std::string lambda = handler_lambda(slot, handler, object);
+                // the row stores the local action, which MenuItem::activate copies before the hook (§8.3)
+                line(indent + 1, local + ".set_on_activate(" + lambda + ");");
+            }
+            // the scope closes after the row is complete (§8.3)
+            line(indent, "}");
+        }
+
+        void ComponentEmitter::emit_menu_separator(const CheckedNode& separator, int indent) {
+            // a rule with no written state is built directly, so no unused local is emitted (§8.3)
+            const bool writes = std::any_of(separator.assignments.begin(), separator.assignments.end(), [](const CheckedAssignment& assignment) { return assignment.name == "visible"; });
+            // the direct call is the whole rule, because nothing else reads the local (§8.3)
+            if (!writes) {
+                // the rule is built between the rows it groups (§8.3)
+                line(indent, "menu.add_separator();");
+                return;
+            }
+            // the separator slot names the local, and every row was collected (§8.3)
+            const NodeSlot& slot = m_menu_slots.at(m_menu_slot_of.at(&separator));
+            // the local name is unique, because every written separator declares one in the builder (§8.3)
+            const std::string local = "separator_" + std::to_string(slot.index);
+            // a braced scope keeps the separator locals apart (§8.3)
+            line(indent, "{");
+            // the rule is built between the rows it groups (§8.3)
+            line(indent + 1, "MenuSeparator& " + local + " = menu.add_separator();");
+            // the only property a separator carries is the common visibility, which the checker enforces (§8.3)
+            for (const CheckedAssignment& assignment : separator.assignments) {
+                // the value is rendered against the component, which evaluates the current state (§8.3)
+                line(indent + 1, local + ".set_visible(" + emit_expression(*assignment.value) + ");");
+            }
+            // the scope closes after the rule is complete (§8.3)
+            line(indent, "}");
+        }
+
+        void ComponentEmitter::emit_context_menu(const CheckedNode& declaration, const std::string& access, const std::string& object, int indent) {
+            // the expressions read through the component object, which is this or the row context (§8.3)
+            const std::string previous_object = m_object;
+            // the builder body reads the current component state, so every reference names its owner (§8.3)
+            m_object = object;
+            // a hidden declaration opens nothing, which is the first check the builder makes (§8.3)
+            if (const CheckedAssignment* const visible = context_assignment(declaration, "visible")) {
+                // the false case returns before any row is added (§8.3)
+                line(indent, "if (!(" + emit_expression(*visible->value) + "))");
+                // the early return leaves the measured menu empty, so the popup stays shut (§8.3)
+                line(indent + 1, "return;");
+            }
+            // the author identity reaches the popup menu, which keeps the declaration addressable (§8.3)
+            if (!declaration.explicit_id.empty())
+                line(indent, "menu.set_explicit_id(" + emit_string_literal(declaration.explicit_id) + ");");
+            // the standard group is the default, because a plain declaration still edits text (§8.3)
+            const CheckedAssignment* const standard = context_assignment(declaration, "standard_items");
+            // the switch is evaluated at open time, so a bound property is read then (§8.3)
+            const std::string standard_condition = standard != nullptr ? emit_expression(*standard->value) : "true";
+            // a literal false removes the group entirely, so the builder emits no dead call (§8.3)
+            const bool standard_possible = standard == nullptr || standard_condition != "false";
+            // the framework group is appended before the custom rows, which is the fixed order (§8.3)
+            if (standard_possible) {
+                // a default or literal true call is unconditional, because the group is always present (§8.3)
+                if (standard == nullptr || standard_condition == "true") {
+                    // the framework group is appended without a guard (§8.3)
+                    line(indent, access + "->append_standard_context_menu(menu);");
+                }
+                else {
+                    // an authored switch is tested where it is written (§8.3)
+                    line(indent, "if (" + standard_condition + ")");
+                    // the framework group is appended only while the switch holds (§8.3)
+                    line(indent + 1, access + "->append_standard_context_menu(menu);");
+                }
+            }
+            // a rule separates the standard group from the first custom row, which the author did not write (§8.3)
+            bool custom_rows = false;
+            // a leading authored separator already separates the groups, so the generated one is skipped (§8.3)
+            bool leading_separator = false;
+            // the custom rows are inspected once, because both decisions read the same list (§8.3)
+            for (std::size_t index = 0; index < declaration.children.size(); index++) {
+                // the first custom row decides whether the author wrote the rule (§8.3)
+                if (index == 0)
+                    leading_separator = declaration.children[index]->element_type == "MenuSeparator";
+                // an item is the custom content a separator precedes (§8.3)
+                custom_rows = custom_rows || declaration.children[index]->element_type == "MenuItem";
+            }
+            // the rule is generated only when the standard group can exist and no authored rule leads (§8.3)
+            if (standard_possible && custom_rows && !leading_separator) {
+                // the rows' visibility gates the rule, because a hidden set has no group to separate (§8.3)
+                const std::string rows_visible = context_rows_visible(declaration);
+                // a switch and a visibility condition are both required when both are authored (§8.3)
+                std::string condition = rows_visible;
+                // a standard switch narrows the rule, because no group exists when the switch is off (§8.3)
+                if (standard != nullptr && standard_condition != "true")
+                    condition = "(" + standard_condition + ") && (" + rows_visible + ")";
+                // an always visible custom set needs no runtime condition (§8.3)
+                if (condition == "true") {
+                    // the rule is unconditional, because the group is always present (§8.3)
+                    line(indent, "menu.add_separator();");
+                }
+                else {
+                    // the rule appears only while the custom group is present (§8.3)
+                    line(indent, "if (" + condition + ")");
+                    // the generated rule sits between the standard group and the custom rows (§8.3)
+                    line(indent + 1, "menu.add_separator();");
+                }
+            }
+            // each card property the author wrote is applied through the menu surface (§8.3)
+            for (const CheckedAssignment& assignment : declaration.assignments) {
+                // the switch and the visibility are handled above, because they change control flow (§8.3)
+                if (assignment.name == "standard_items" || assignment.name == "visible")
+                    continue;
+                // the card setter map is the menu surface the catalog names (§8.3)
+                static const std::unordered_map<std::string_view, std::string_view> card_setters = {{"padding", "set_padding"}, {"spacing", "set_spacing"}, {"background", "set_background"}, {"corner_radius", "set_corner_radius"}, {"border_width", "set_border_width"}, {"border_color", "set_border_color"}, {"drop_shadow", "set_shadow"}, {"maximum_height", "set_maximum_height"}};
+                // the setter lookup is exact, because the catalog exposes no other card name (§8.3)
+                const std::string_view setter = card_setters.at(assignment.name);
+                // the value is rendered against the component, which evaluates the current state (§8.3)
+                line(indent, "menu." + std::string(setter) + "(" + emit_expression(*assignment.value) + ");");
+            }
+            // each row is emitted in written order, because a menu is an ordered list (§8.3)
+            for (const std::shared_ptr<CheckedNode>& child : declaration.children) {
+                // an item carries the action and its state (§8.3)
+                if (child->element_type == "MenuItem")
+                    emit_menu_item(*child, object, indent);
+                // a separator groups the rows around it (§8.3)
+                else if (child->element_type == "MenuSeparator")
+                    emit_menu_separator(*child, indent);
+            }
+            // the previous object is restored, so the surrounding builder continues unchanged (§8.3)
+            m_object = previous_object;
+        }
+
+        void ComponentEmitter::emit_context_menu_builder(const NodeSlot& slot, const std::string& object, int indent) {
+            // the field the builder is installed on is the raw pointer the block already declared (§8.3)
+            const std::string access = "n" + std::to_string(slot.index);
+            // the lambda captures the component and the field, because the builder opens after the build (§8.3)
+            line(indent, access + "->set_context_menu_builder([" + object + ", " + access + "](Menu& menu) {");
+            // the captures are marked used, because a literal-only declaration may read neither one (§8.3)
+            line(indent + 1, "(void)" + object + ";");
+            // the field pointer is marked used for the same reason, because a custom-only menu skips it (§8.3)
+            line(indent + 1, "(void)" + access + ";");
+            // the menu parameter is marked used for an empty declaration, which adds no row (§8.3)
+            line(indent + 1, "(void)menu;");
+            // the declaration body adds the standard group, the card and the custom rows (§8.3)
+            emit_context_menu(*slot.node->context_menu, access, object, indent + 1);
+            // the lambda closes after the whole declaration is emitted (§8.3)
+            line(indent, "});");
         }
 
         void ComponentEmitter::emit_row_node_block(const NodeSlot& slot) {
@@ -3273,6 +3634,9 @@ namespace albor::compiler
                 line(2, "// wire the " + handler.name + ", which runs the written handler for this row (§11.3, §18.1)");
                 line(2, "n" + std::to_string(slot.index) + "->" + std::string(setter) + "(" + lambda + ");");
             }
+            // a declaration is installed on the row field, because the menu is not a layout child (§8.3)
+            if (slot.node->context_menu != nullptr)
+                emit_context_menu_builder(slot, "self", 2);
             // the node is adopted by its row parent, which is the only place the ownership moves (§8.1, §18.1)
             if (slot.parent != NO_PARENT)
                 line(2, "n" + std::to_string(slot.parent) + "->add_child(std::move(node_" + std::to_string(slot.index) + "));");
@@ -4119,6 +4483,9 @@ namespace albor::compiler
             for (const RepeatSlot& repeat : m_repeats)
                 for (const NodeSlot& slot : repeat.body)
                     slots.push_back(&slot);
+            // each menu row contributes its local action, because the builder wires it at open time (§8.3)
+            for (const NodeSlot& slot : m_menu_slots)
+                slots.push_back(&slot);
             return slots;
         }
 
@@ -4605,9 +4972,15 @@ namespace albor::compiler
             m_conditionals.clear();
             // the body counter restarts, because body names need only be unique within one component (§18.1, AD-13)
             m_body_count = 0;
+            // the menu rows from a previous component are discarded, because each declaration is per component (§8.3)
+            m_menu_slots.clear();
+            // the row index is cleared with the rows, because it points into the same list (§8.3)
+            m_menu_slot_of.clear();
             // the walk starts at the root, which has no parent (§8.1)
             if (m_component.root != nullptr)
                 collect(*m_component.root, NO_PARENT);
+            // the menu rows are collected after the tree, because their indices follow the open and row nodes (§8.3)
+            collect_context_menu_slots();
             // the engine and the colour flags are gathered from the tree, which the headers need (§14.1)
             for (const NodeSlot& slot : m_nodes) {
                 // the widget info decides when each engine is needed, which the builder then resolves (§14.1)

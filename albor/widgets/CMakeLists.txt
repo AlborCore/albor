@@ -12,3 +12,6 @@ target_compile_features(albor-widgets PUBLIC cxx_std_20)
 
 # the widget module needs the semantic tree its actions are declared on, the text engine it measures with, the theme it resolves its paint through, the shared command it presents enablement from, and the row model a list owns its selection through (§3.2, §18.3, §18.7)
 target_link_libraries(albor-widgets PUBLIC albor-ui albor-semantics albor-text albor-style albor-commands albor-model)
+
+# the standard context menu translates its labels through the catalogue, which no public header names (§9.2)
+target_link_libraries(albor-widgets PRIVATE albor-i18n)
