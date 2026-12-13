@@ -1,9 +1,11 @@
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
+#include "albor/input/input_controller.h"
 #include "albor/model/item_key.h"
 #include "albor/model/keyed_view.h"
 #include "albor/model/scrollable_rows.h"
@@ -150,6 +152,156 @@ TEST(KeyedView, RowsRespectTheOffsetTheirRepeatWasWritten) {
     // assert the row sits after the sibling, because the offset is where the repeat was written (§8.1, §18.1)
     EXPECT_EQ(parent.child_count(), 2U);
     EXPECT_NE(parent.child_at(0), view.row_at(0));
+}
+
+TEST(KeyedView, AContentOnlyReconcileAnnouncesNoDetach) {
+    // arrange a parent whose detach notifications are counted, because a row that stays must not be told it left (§8.1)
+    UiNode parent;
+    std::size_t detaches = 0;
+    parent.set_detaching_handler([&detaches](UiNode*) { detaches++; });
+    KeyedView<Recorded> view(&parent, 0);
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}, {.key = "b", .text = "two"}}, &make_row, &update_row, &key_of);
+    writes = 0;
+    // act the items keep their keys and order while their content changes, which is the per keystroke write (§18.1)
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "changed"}, {.key = "b", .text = "second"}}, &make_row, &counting_update, &key_of);
+    // assert no row was announced as leaving, because every row stayed in the tree (§8.1, §8.3)
+    EXPECT_EQ(detaches, 0u);
+    // assert every row was rewritten in place, which is what a content update does (§18.1, AD-13)
+    EXPECT_EQ(writes, 2u);
+}
+
+TEST(KeyedView, AContentOnlyReconcileKeepsTheFocusedRow) {
+    // arrange two rows with area, which is what lets a row take the caret (§8.2, §8.3)
+    UiNode parent;
+    KeyedView<Recorded> view(&parent, 0);
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}, {.key = "b", .text = "two"}}, &make_row, &update_row, &key_of);
+    view.row_at(0)->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{10.0f, 10.0f}));
+    view.row_at(1)->arrange(Rect::from_origin_size(Point{0.0f, 10.0f}, Size{10.0f, 10.0f}));
+    // arrange the controller holds the caret in the first row, which is what typing into it means (§8.3)
+    InputController input;
+    input.attach(parent);
+    input.focus().request_focus(view.row_at(0));
+    ASSERT_EQ(input.focus().focused(), view.row_at(0));
+    // act the content changes while the key and order stay, which is the per keystroke write (§18.1)
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "changed"}, {.key = "b", .text = "two"}}, &make_row, &update_row, &key_of);
+    // assert the caret stayed with the row, because the row never left the tree (§8.1, §8.3)
+    EXPECT_EQ(input.focus().focused(), view.row_at(0));
+}
+
+TEST(KeyedView, AMoveAnnouncesNoDetach) {
+    // arrange three rows, whose detach notifications are counted (§8.1)
+    UiNode parent;
+    std::size_t detaches = 0;
+    parent.set_detaching_handler([&detaches](UiNode*) { detaches++; });
+    KeyedView<Recorded> view(&parent, 0);
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}, {.key = "b", .text = "two"}, {.key = "c", .text = "three"}}, &make_row, &update_row, &key_of);
+    UiNode* const moved = view.row_at(0);
+    detaches = 0;
+    // act the items are reversed, which is a reorder rather than a rebuild (§18.1, AD-13)
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "c", .text = "three"}, {.key = "b", .text = "two"}, {.key = "a", .text = "one"}}, &make_row, &update_row, &key_of);
+    // assert no row left the tree, because every key survived the reorder (§8.1, §8.3)
+    EXPECT_EQ(detaches, 0u);
+    // assert the recorded row moved to the last position, because identity kept it alive (§18.1, AD-13)
+    EXPECT_EQ(view.row_at(2), moved);
+}
+
+TEST(KeyedView, ARemovedItemAnnouncesOnlyItsOwnDetach) {
+    // arrange three rows, whose detach notifications are counted (§8.1)
+    UiNode parent;
+    std::size_t detaches = 0;
+    parent.set_detaching_handler([&detaches](UiNode*) { detaches++; });
+    KeyedView<Recorded> view(&parent, 0);
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}, {.key = "b", .text = "two"}, {.key = "c", .text = "three"}}, &make_row, &update_row, &key_of);
+    UiNode* const survivor = view.row_at(0);
+    detaches = 0;
+    // act the middle item is removed, which is the only row that leaves the tree (§18.1, AD-13)
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}, {.key = "c", .text = "three"}}, &make_row, &update_row, &key_of);
+    // assert exactly one row was announced as leaving, because the other two stayed (§8.1)
+    EXPECT_EQ(detaches, 1u);
+    // assert the surviving row is the same node, because its key matched it (§18.1, AD-13)
+    EXPECT_EQ(view.row_at(0), survivor);
+}
+
+TEST(KeyedView, ARemovedFocusedRowLosesTheFocus) {
+    // arrange two rows with area, which is what lets a row take the caret (§8.2, §8.3)
+    UiNode parent;
+    KeyedView<Recorded> view(&parent, 0);
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}, {.key = "b", .text = "two"}}, &make_row, &update_row, &key_of);
+    view.row_at(0)->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{10.0f, 10.0f}));
+    view.row_at(1)->arrange(Rect::from_origin_size(Point{0.0f, 10.0f}, Size{10.0f, 10.0f}));
+    // arrange the controller holds the caret in the row that is about to leave (§8.3)
+    InputController input;
+    input.attach(parent);
+    input.focus().request_focus(view.row_at(1));
+    ASSERT_EQ(input.focus().focused(), view.row_at(1));
+    // act the item that row shows is removed, which is a genuine leave (§18.1)
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}}, &make_row, &update_row, &key_of);
+    // assert the caret dropped with the row, because a removed control must not keep receiving keys (§8.3)
+    EXPECT_EQ(input.focus().focused(), nullptr);
+}
+
+TEST(KeyedView, AnInsertedItemAnnouncesNoDetach) {
+    // arrange two rows, whose detach notifications are counted (§8.1)
+    UiNode parent;
+    std::size_t detaches = 0;
+    parent.set_detaching_handler([&detaches](UiNode*) { detaches++; });
+    KeyedView<Recorded> view(&parent, 0);
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}, {.key = "c", .text = "three"}}, &make_row, &update_row, &key_of);
+    UiNode* const first = view.row_at(0);
+    UiNode* const last = view.row_at(1);
+    detaches = 0;
+    // act an item is inserted between them, which keeps both neighbours alive (§18.1, AD-13)
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}, {.key = "b", .text = "two"}, {.key = "c", .text = "three"}}, &make_row, &update_row, &key_of);
+    // assert no row left the tree, because both keys survived the insert (§8.1)
+    EXPECT_EQ(detaches, 0u);
+    // assert the neighbours kept their nodes and the fresh row took the middle (§18.1, AD-13)
+    EXPECT_EQ(view.row_at(0), first);
+    EXPECT_EQ(view.row_at(2), last);
+}
+
+TEST(KeyedView, AChangedOffsetMovesTheRowsWithoutDetach) {
+    // arrange a parent with a sibling before the repeat, which is what the offset counts (§8.1, §18.1)
+    UiNode parent;
+    parent.add_child(std::make_unique<UiNode>());
+    KeyedView<Recorded> view(&parent, 1);
+    std::size_t detaches = 0;
+    parent.set_detaching_handler([&detaches](UiNode*) { detaches++; });
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}}, &make_row, &update_row, &key_of);
+    UiNode* const row = view.row_at(0);
+    detaches = 0;
+    // act the repeat moves before its sibling, which changes the offset the view shows at (§18.1, §11.1)
+    view.set_offset(0);
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}}, &make_row, &update_row, &key_of);
+    // assert the row moved to the front without leaving the tree, because the key did not change (§8.1, §8.3)
+    EXPECT_EQ(parent.child_at(0), row);
+    EXPECT_EQ(detaches, 0u);
+}
+
+TEST(KeyedView, AContentOnlyReconcileKeepsThePointerCapture) {
+    // the row double that claims a press, which is what arms the capture (§8.3)
+    class ClaimingRow final : public UiNode
+    {
+    public:
+        [[nodiscard]] bool hit_test(Point) const override { return true; }
+
+        void dispatch_event(Event& event) override { event.handled = true; }
+    };
+    // the builder the view materializes the claiming rows through (§18.1)
+    const auto builder = +[](void*, const Recorded&, std::size_t) -> std::unique_ptr<UiNode> { return std::make_unique<ClaimingRow>(); };
+    // arrange two claiming rows, which is the subtree a drag starts in (§8.3)
+    UiNode parent;
+    KeyedView<Recorded> view(&parent, 0);
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "one"}, {.key = "b", .text = "two"}}, builder, &update_row, &key_of);
+    // arrange the controller holds a capture on the first row, which is what a live drag is (§8.3)
+    InputController input;
+    input.attach(parent);
+    Event press{.kind = EventKind::PointerDown, .position = Point{1.0f, 1.0f}};
+    input.deliver(press);
+    ASSERT_TRUE(input.capturing());
+    // act the content changes while the key and order stay, which is the per keystroke write (§18.1)
+    view.reconcile(nullptr, std::vector<Recorded>{{.key = "a", .text = "changed"}, {.key = "b", .text = "two"}}, builder, &update_row, &key_of);
+    // assert the drag kept the pointer, because the row never left the tree (§8.1, §8.3)
+    EXPECT_TRUE(input.capturing());
 }
 
 TEST(ItemKey, AnIntKeyAndItsTextSpellingNameTheSameItem) {
@@ -413,4 +565,192 @@ TEST(ScrollableRowsChecks, ARowThatEntersOnALaterScrollIsMeasuredToo) {
     ASSERT_EQ(rows.materialized(), 10u);
     EXPECT_EQ(rows.first_index(), 50u);
     EXPECT_FLOAT_EQ(rows.child_at(0)->measured_size().height, 20.0f);
+}
+
+TEST(ScrollableRowsChecks, AContentOnlyWriteAnnouncesNoDetach) {
+    // arrange a window of ten rows, whose detach notifications are counted (§8.1, §8.2)
+    std::vector<Recorded> items;
+    items.reserve(100);
+    for (std::size_t index = 0; index < 100; index++)
+        items.push_back(Recorded{.key = "row" + std::to_string(index), .text = "line " + std::to_string(index)});
+    ScrollableRows<Recorded> rows{20.0f, 64};
+    rows.set_items(items);
+    rows.set_view(&counting_row, &counting_update, &key_of, nullptr);
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 0.0f, .overscan = 0.0f});
+    std::size_t detaches = 0;
+    rows.set_detaching_handler([&detaches](UiNode*) { detaches++; });
+    UiNode* const first = rows.child_at(0);
+    builds = 0;
+    writes = 0;
+    // act the items change while every key in the window stays, which is the per keystroke write (§18.1)
+    items.at(2).text = "rewritten";
+    rows.set_items(items);
+    // assert no built row left the tree, because every row stayed in the window (§8.1, §8.2)
+    EXPECT_EQ(detaches, 0u);
+    // assert every row was rewritten in place and none was allocated (§18.1, AD-13)
+    EXPECT_EQ(builds, 0u);
+    EXPECT_EQ(writes, 10u);
+    // assert the first row is the same node, because the window did not change (§18.1, AD-13)
+    EXPECT_EQ(rows.child_at(0), first);
+}
+
+TEST(ScrollableRowsChecks, AOneRowScrollDetachesOnlyTheLeavingRow) {
+    // arrange a window of ten rows, whose detach notifications are counted (§8.1, §8.2)
+    std::vector<Recorded> items;
+    items.reserve(100);
+    for (std::size_t index = 0; index < 100; index++)
+        items.push_back(Recorded{.key = "row" + std::to_string(index), .text = "line " + std::to_string(index)});
+    ScrollableRows<Recorded> rows{20.0f, 64};
+    rows.set_items(items);
+    rows.set_view(&counting_row, &counting_update, &key_of, nullptr);
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 0.0f, .overscan = 0.0f});
+    UiNode* const leaving = rows.child_at(0);
+    UiNode* const staying = rows.child_at(1);
+    std::size_t detaches = 0;
+    UiNode* detached = nullptr;
+    rows.set_detaching_handler([&detaches, &detached](UiNode* node) {
+        detaches++;
+        detached = node;
+    });
+    builds = 0;
+    // act the viewport moves by exactly one row (§8.2, AD-13)
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 20.0f, .overscan = 0.0f});
+    // assert only the row that left the window was announced, because the rest stayed (§8.1, §8.3)
+    EXPECT_EQ(detaches, 1u);
+    EXPECT_EQ(detached, leaving);
+    // assert the row that stayed is now first and is the same node, because it moved rather than rebuilt (§18.1, AD-13)
+    EXPECT_EQ(rows.child_at(0), staying);
+    EXPECT_EQ(rows.first_index(), 1u);
+    // assert the row that entered reused the leaving row, because the pool recycled it (§8.2, AD-13)
+    EXPECT_EQ(builds, 0u);
+}
+
+TEST(ScrollableRowsChecks, AScrollKeepsTheFocusInARowThatStays) {
+    // arrange a window of ten rows with area, because a control with no area takes no focus (§8.2, §8.3)
+    std::vector<Recorded> items;
+    items.reserve(100);
+    for (std::size_t index = 0; index < 100; index++)
+        items.push_back(Recorded{.key = "row" + std::to_string(index), .text = "line " + std::to_string(index)});
+    ScrollableRows<Recorded> rows{20.0f, 64};
+    rows.set_items(items);
+    rows.set_view(&counting_row, &counting_update, &key_of, nullptr);
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 0.0f, .overscan = 0.0f});
+    rows.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    UiNode* const staying = rows.child_at(1);
+    InputController input;
+    input.attach(rows);
+    input.focus().request_focus(staying);
+    ASSERT_EQ(input.focus().focused(), staying);
+    // act the viewport moves by one row, which keeps the focused row visible (§8.2, §8.3)
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 20.0f, .overscan = 0.0f});
+    rows.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    // assert the caret stayed with the row, because the row never left the tree (§8.1, §8.3)
+    EXPECT_EQ(input.focus().focused(), staying);
+    // assert the row is now first, because the window moved rather than rebuilt (§18.1, AD-13)
+    EXPECT_EQ(rows.child_at(0), staying);
+}
+
+TEST(ScrollableRowsChecks, AScrollDropsTheFocusOfTheRowThatLeaves) {
+    // arrange a window of ten rows with area, because a control with no area takes no focus (§8.2, §8.3)
+    std::vector<Recorded> items;
+    items.reserve(100);
+    for (std::size_t index = 0; index < 100; index++)
+        items.push_back(Recorded{.key = "row" + std::to_string(index), .text = "line " + std::to_string(index)});
+    ScrollableRows<Recorded> rows{20.0f, 64};
+    rows.set_items(items);
+    rows.set_view(&counting_row, &counting_update, &key_of, nullptr);
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 0.0f, .overscan = 0.0f});
+    rows.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 200.0f}));
+    UiNode* const leaving = rows.child_at(0);
+    InputController input;
+    input.attach(rows);
+    input.focus().request_focus(leaving);
+    ASSERT_EQ(input.focus().focused(), leaving);
+    // act the row scrolls out of the window, which is a genuine leave (§18.1)
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 20.0f, .overscan = 0.0f});
+    // assert the caret dropped with the row, because a removed control must not keep receiving keys (§8.3)
+    EXPECT_EQ(input.focus().focused(), nullptr);
+}
+
+TEST(ScrollableRowsChecks, AReorderMovesTheRowsThatStay) {
+    // arrange a window of ten rows, whose detach notifications are counted (§8.1, §8.2)
+    std::vector<Recorded> items;
+    items.reserve(100);
+    for (std::size_t index = 0; index < 100; index++)
+        items.push_back(Recorded{.key = "row" + std::to_string(index), .text = "line " + std::to_string(index)});
+    ScrollableRows<Recorded> rows{20.0f, 64};
+    rows.set_items(items);
+    rows.set_view(&counting_row, &counting_update, &key_of, nullptr);
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 0.0f, .overscan = 0.0f});
+    UiNode* const first = rows.child_at(0);
+    UiNode* const second = rows.child_at(1);
+    std::size_t detaches = 0;
+    rows.set_detaching_handler([&detaches](UiNode*) { detaches++; });
+    // act the first two items swap, which is a reorder rather than a rebuild (§18.1, AD-13)
+    std::swap(items.at(0), items.at(1));
+    rows.set_items(items);
+    // assert no row left the tree, because both keys stayed in the window (§8.1, §8.3)
+    EXPECT_EQ(detaches, 0u);
+    // assert the two rows moved rather than rebuilt, because their keys matched (§18.1, AD-13)
+    EXPECT_EQ(rows.child_at(0), second);
+    EXPECT_EQ(rows.child_at(1), first);
+}
+
+TEST(ScrollableRowsChecks, ARemovedItemDetachesOnlyItsRow) {
+    // arrange a window of ten rows, whose detach notifications are counted (§8.1, §8.2)
+    std::vector<Recorded> items;
+    items.reserve(100);
+    for (std::size_t index = 0; index < 100; index++)
+        items.push_back(Recorded{.key = "row" + std::to_string(index), .text = "line " + std::to_string(index)});
+    ScrollableRows<Recorded> rows{20.0f, 64};
+    rows.set_items(items);
+    rows.set_view(&counting_row, &counting_update, &key_of, nullptr);
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 0.0f, .overscan = 0.0f});
+    UiNode* const removed = rows.child_at(2);
+    UiNode* const after = rows.child_at(3);
+    UiNode* const last = rows.child_at(9);
+    std::size_t detaches = 0;
+    UiNode* detached = nullptr;
+    rows.set_detaching_handler([&detaches, &detached](UiNode* node) {
+        detaches++;
+        detached = node;
+    });
+    builds = 0;
+    // act an item in the middle of the window is removed, which shifts the rows after it up (§18.1, AD-13)
+    items.erase(items.begin() + 2);
+    rows.set_items(items);
+    // assert only the removed row was announced, because the rows after it stayed (§8.1, §8.3)
+    EXPECT_EQ(detaches, 1u);
+    EXPECT_EQ(detached, removed);
+    // assert the rows after it kept their nodes and shifted up, because the window kept their keys (§18.1, AD-13)
+    EXPECT_EQ(rows.child_at(2), after);
+    EXPECT_EQ(rows.child_at(8), last);
+    // assert the row that entered at the end reused the pool, because the removed row was recycled (§8.2, AD-13)
+    EXPECT_EQ(builds, 0u);
+}
+
+TEST(ScrollableRowsChecks, ARowExtentChangeKeepsTheRowsThatRemain) {
+    // arrange a window of ten rows, whose detach notifications are counted (§8.2, AD-13)
+    std::vector<Recorded> items;
+    items.reserve(100);
+    for (std::size_t index = 0; index < 100; index++)
+        items.push_back(Recorded{.key = "row" + std::to_string(index), .text = "line " + std::to_string(index)});
+    ScrollableRows<Recorded> rows{20.0f, 64};
+    rows.set_items(items);
+    rows.set_view(&counting_row, &counting_update, &key_of, nullptr);
+    rows.set_scroll_viewport(ScrollViewport{.viewport = Size{200.0f, 200.0f}, .content = Size{200.0f, 2000.0f}, .offset = 0.0f, .overscan = 0.0f});
+    UiNode* const first = rows.child_at(0);
+    UiNode* const last = rows.child_at(4);
+    std::size_t detaches = 0;
+    rows.set_detaching_handler([&detaches](UiNode*) { detaches++; });
+    builds = 0;
+    // act the row extent doubles, which leaves only five rows in the window (§8.2, AD-13)
+    rows.set_row_extent(40.0f);
+    // assert the five rows that remain were not announced as leaving, because only the rest left (§8.1, §8.2)
+    EXPECT_EQ(rows.materialized(), 5u);
+    EXPECT_EQ(rows.child_at(0), first);
+    EXPECT_EQ(rows.child_at(4), last);
+    EXPECT_EQ(detaches, 5u);
+    // assert nothing was allocated, because the rows that remain stayed in the tree (§18.1, AD-13)
+    EXPECT_EQ(builds, 0u);
 }

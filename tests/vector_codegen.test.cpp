@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include "albor/input/input_controller.h"
 #include "albor/resources/embedded_image.h"
 #include "albor/runtime/binding_engine.h"
 #include "albor/text/text_engine.h"
@@ -295,6 +296,112 @@ TEST(RepeatCodegen, ARowSurvivesItsItemMoving) {
     engine.settle();
     // assert the same node now shows the last item, because the row moved rather than being rebuilt (§18.1, AD-13)
     EXPECT_EQ(static_cast<UiNode&>(list).child_at(0)->child_at(3), first);
+}
+
+TEST(RepeatCodegen, AContentWriteKeepsTheCaretInARowEditor) {
+    // arrange a panel whose rows carry editors, which is the two-way binding the dialog uses (§18.1, §8.3)
+    BindingEngine engine;
+    RepeatHandlerComponentPanel panel(&engine, nullptr);
+    panel.set_tasks(std::vector<Task>{Task{.key = "a", .title = "first", .done = false}, Task{.key = "b", .title = "second", .done = false}});
+    engine.settle();
+    // arrange the tree is measured and arranged, because a control with no area takes no focus (§8.2, §8.3)
+    Size measured{};
+    static_cast<UiNode&>(panel).measure(SizeConstraints::tight(Size{200.0f, 100.0f}), measured);
+    static_cast<UiNode&>(panel).arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 100.0f}));
+    // arrange the first row and its editor, which is the field the caret enters (§18.1)
+    UiNode* const column = static_cast<UiNode&>(panel).child_at(0);
+    ASSERT_NE(column, nullptr);
+    UiNode* const row = column->child_at(0);
+    ASSERT_NE(row, nullptr);
+    auto* const field = dynamic_cast<TextField*>(row->child_at(0));
+    ASSERT_NE(field, nullptr);
+    // arrange the controller holds the caret in that field, which is what typing into the row means (§8.3)
+    InputController input;
+    input.attach(panel);
+    input.focus().request_focus(field);
+    ASSERT_EQ(input.focus().focused(), field);
+    field->set_selection(0, 1);
+    // act the host writes the collection back with the same keys and order, which is the per keystroke write (§18.1, §7)
+    panel.set_tasks(std::vector<Task>{Task{.key = "a", .title = "edited", .done = false}, Task{.key = "b", .title = "second", .done = false}});
+    engine.settle();
+    // assert the caret stayed in the field, because a matched row is updated rather than rebuilt (§18.1, §8.3)
+    EXPECT_EQ(input.focus().focused(), field);
+    // assert the row is the same node, because identity decided the match (§18.1, AD-13)
+    EXPECT_EQ(column->child_at(0), row);
+    // assert the caret kept its place, because the row never left the tree (§8.3)
+    EXPECT_EQ(field->caret(), 1u);
+    // assert the selection survived too, because a content rewrite keeps the row's editing state (§8.3)
+    EXPECT_TRUE(field->has_selection());
+    EXPECT_EQ(field->selection_start(), 0u);
+    EXPECT_EQ(field->selection_end(), 1u);
+}
+
+TEST(RepeatCodegen, AReorderKeepsTheCaretInARowEditor) {
+    // arrange a panel whose rows carry editors, which is the two-way binding the dialog uses (§18.1, §8.3)
+    BindingEngine engine;
+    RepeatHandlerComponentPanel panel(&engine, nullptr);
+    panel.set_tasks(std::vector<Task>{Task{.key = "a", .title = "first", .done = false}, Task{.key = "b", .title = "second", .done = false}});
+    engine.settle();
+    // arrange the tree is measured and arranged, because a control with no area takes no focus (§8.2, §8.3)
+    Size measured{};
+    static_cast<UiNode&>(panel).measure(SizeConstraints::tight(Size{200.0f, 100.0f}), measured);
+    static_cast<UiNode&>(panel).arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 100.0f}));
+    // arrange the first row and its editor, which is the field the caret enters (§18.1)
+    UiNode* const column = static_cast<UiNode&>(panel).child_at(0);
+    ASSERT_NE(column, nullptr);
+    UiNode* const row = column->child_at(0);
+    ASSERT_NE(row, nullptr);
+    auto* const field = dynamic_cast<TextField*>(row->child_at(0));
+    ASSERT_NE(field, nullptr);
+    // arrange the controller holds the caret in that field, which is what typing into the row means (§8.3)
+    InputController input;
+    input.attach(panel);
+    input.focus().request_focus(field);
+    ASSERT_EQ(input.focus().focused(), field);
+    // act the collection is reversed, which moves the row rather than rebuilding it (§18.1, AD-13)
+    panel.set_tasks(std::vector<Task>{Task{.key = "b", .title = "second", .done = false}, Task{.key = "a", .title = "first", .done = false}});
+    engine.settle();
+    // assert the caret stayed in the field, because the row moved with it (§18.1, §8.3)
+    EXPECT_EQ(input.focus().focused(), field);
+    // assert the row is now last, because identity decided the move (§18.1, AD-13)
+    EXPECT_EQ(column->child_at(1), row);
+}
+
+TEST(RepeatCodegen, AContentWriteKeepsTheCaretInAVirtualizedRow) {
+    // arrange a virtualized panel whose rows carry editors, which is the windowed two-way binding (§8.2, §18.1)
+    BindingEngine engine;
+    RepeatHandlerPanel panel(&engine, nullptr);
+    panel.set_tasks(std::vector<Task>{Task{.key = "a", .title = "first", .done = false}, Task{.key = "b", .title = "second", .done = false}, Task{.key = "c", .title = "third", .done = false}});
+    engine.settle();
+    // arrange the tree is measured and arranged, because a control with no area takes no focus (§8.2, §8.3)
+    Size measured{};
+    static_cast<UiNode&>(panel).measure(SizeConstraints::tight(Size{200.0f, 100.0f}), measured);
+    static_cast<UiNode&>(panel).arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 100.0f}));
+    // arrange the first visible row and its editor, which is the field the caret enters (§8.2, §18.1)
+    UiNode* const view = static_cast<UiNode&>(panel).child_at(0);
+    ASSERT_NE(view, nullptr);
+    UiNode* const rows = view->child_at(0);
+    ASSERT_NE(rows, nullptr);
+    UiNode* const row = rows->child_at(0);
+    ASSERT_NE(row, nullptr);
+    auto* const field = dynamic_cast<TextField*>(row->child_at(0));
+    ASSERT_NE(field, nullptr);
+    // arrange the controller holds the caret in that field, which is what typing into the row means (§8.3)
+    InputController input;
+    input.attach(panel);
+    input.focus().request_focus(field);
+    ASSERT_EQ(input.focus().focused(), field);
+    field->set_caret(2);
+    // act the host writes the collection back with the same keys and order, which is the per keystroke write (§18.1, §7)
+    panel.set_tasks(std::vector<Task>{Task{.key = "a", .title = "edited", .done = false}, Task{.key = "b", .title = "second", .done = false}, Task{.key = "c", .title = "third", .done = false}});
+    engine.settle();
+    // assert the caret stayed in the field, because the visible row was updated rather than rebuilt (§8.2, §8.3)
+    EXPECT_EQ(input.focus().focused(), field);
+    // assert the row is the same node, because identity decided the match (§18.1, AD-13)
+    EXPECT_EQ(rows->child_at(0), row);
+    // assert the field shows the new content while the caret kept its place (§18.1, §8.3)
+    EXPECT_EQ(field->value(), "edited");
+    EXPECT_EQ(field->caret(), 2u);
 }
 
 TEST(ConditionalCodegen, AConditionalBodyAppearsAndDisappears) {

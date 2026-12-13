@@ -112,6 +112,26 @@ namespace albor
         return removed;
     }
 
+    UiNode& UiNode::move_child(UiNode* child, std::size_t index) {
+        // the child is located by identity, because the tree owns the pointers (§8.1)
+        const auto found = std::find_if(m_children.begin(), m_children.end(), [child](const std::unique_ptr<UiNode>& candidate) { return candidate.get() == child; });
+        // a node that is not a child has nowhere to move, so the call changes nothing (§8.1)
+        if (found == m_children.end())
+            return *this;
+        // a position past the last child clamps to the last, because the list keeps one slot per child (§8.1)
+        const std::size_t position = std::min(index, m_children.size() - 1);
+        // a child already at the position keeps its place without a move (§8.1)
+        if (static_cast<std::size_t>(found - m_children.begin()) == position)
+            return *this;
+        // the child is taken out before it is placed again, because the list holds it once (§8.1)
+        std::unique_ptr<UiNode> moved = std::move(*found);
+        m_children.erase(found);
+        m_children.insert(m_children.begin() + static_cast<std::ptrdiff_t>(position), std::move(moved));
+        // the subtree never leaves, so no observer is told, and the new order asks for a frame (§6.1, §8.1)
+        invalidate_layout();
+        return *this;
+    }
+
     const std::vector<std::unique_ptr<UiNode>>& UiNode::overlays() const {
         // the overlays are handed out in addition order, which is the paint and hit order (§8.3)
         return m_overlays;
