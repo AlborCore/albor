@@ -38,15 +38,26 @@ namespace albor::model
 
         // reconcile the rows against the given items, which matches by key and touches only what differs (§18.1, AD-13)
         void reconcile(void* context, std::span<const TItem> items, Builder builder, Updater updater, KeyReader key_reader) {
-            // the surviving rows are kept alive, because a match must not destroy the row it matches (§18.1, AD-13)
-            std::unordered_map<ItemKey, std::unique_ptr<UiNode>> survivors;
-            // every row is detached, because the parent order is rebuilt from the item order (§8.1, §18.1)
-            for (const Row& row : m_rows) {
-                // the parent hands ownership back, so the row stays alive while the reconcile runs (§8.1, §18.1)
-                std::unique_ptr<UiNode> detached = m_parent->remove_child(row.node);
-                // the row is indexed under its key, so the item that carries it finds it (§18.1, AD-13)
-                survivors.emplace(row.key, std::move(detached));
+            // a content only update keeps every row in place, so each one is rewritten where it stands (§18.1)
+            if (rows_in_place(context, items, key_reader)) {
+                // the row is updated from the item it now shows, which is what makes a keystroke cheap (§18.1, AD-13)
+                for (std::size_t index = 0; index < items.size(); index++)
+                    updater(context, *m_rows[index].node, items[index], index);
+                return;
             }
+            // the rows the items still name are matched by identity, because a match must keep its row (§18.1, AD-13)
+            std::unordered_multimap<ItemKey, UiNode*> matched;
+            matched.reserve(m_rows.size());
+            // every row the view holds joins the match, because an item may still name it (§18.1, AD-13)
+            for (const Row& row : m_rows) {
+                // a row with no node has nothing to match, because the builder returned nothing for it (§18.1)
+                if (row.node == nullptr)
+                    continue;
+                // the row is indexed under its key, so the item that carries it finds it (§18.1, AD-13)
+                matched.emplace(row.key, row.node);
+            }
+            // the fresh rows are held here until the parent adopts them, because the tree owns what it walks (§8.1)
+            std::vector<std::unique_ptr<UiNode>> fresh(items.size());
             // the order is rebuilt in item order, which is the order the view shows (§18.1)
             std::vector<Row> next;
             next.reserve(items.size());
@@ -57,43 +68,45 @@ namespace albor::model
                 // the identity decides whether the row is reused, which is the whole point of the key (§18.1, AD-13)
                 const ItemKey key = key_reader(context, item);
                 // the surviving rows are searched, because a match is what keeps the row alive (§18.1, AD-13)
-                const auto found = survivors.find(key);
+                const auto found = matched.find(key);
                 // a matched row is updated rather than rebuilt, so its state survives the reconcile (§18.1, AD-13)
-                if (found != survivors.end()) {
+                if (found != matched.end()) {
                     // the row is updated in place, which is what makes a move a move rather than a rebuild (§18.1, AD-13)
                     updater(context, *found->second, item, index);
-                    // the row joins the fresh order, and its owner stays the survivor map until adoption (§18.1)
-                    next.push_back(Row{.key = key, .node = found->second.get()});
+                    // the row joins the fresh order, and its owner stays the parent during the reconcile (§8.1, §18.1)
+                    next.push_back(Row{.key = key, .node = found->second});
+                    // the survivor is consumed, because one item owns one row (§18.1, AD-13)
+                    matched.erase(found);
                     continue;
                 }
                 // an unmatched item has no row, so one is materialized for it (§18.1)
-                std::unique_ptr<UiNode> built = builder(context, item, index);
-                // the new row joins the fresh order, and the fresh map keeps it alive (§18.1)
-                next.push_back(Row{.key = key, .node = built.get()});
-                fresh_rows.emplace(key, std::move(built));
+                fresh[index] = builder(context, item, index);
+                // the new row joins the fresh order, and the fresh vector keeps it alive (§8.1, §18.1)
+                next.push_back(Row{.key = key, .node = fresh[index].get()});
             }
-            // the fresh order replaces the old one, which is what a reconcile leaves behind (§18.1)
-            m_rows = std::move(next);
-            // the rows are adopted in item order, which is where the ownership moves to the parent (§8.1, §18.1)
-            for (std::size_t index = 0; index < m_rows.size(); index++) {
-                // the row's owner is found by key, because a surviving row lives in the survivor map (§18.1, AD-13)
-                const auto survivor = survivors.find(m_rows.at(index).key);
-                // a row the map holds is adopted from it (§8.1, §18.1)
-                if (survivor != survivors.end()) {
-                    m_parent->insert_child(m_offset + index, std::move(survivor->second));
-                    // the survivor is consumed, because one item owns one row (§18.1, AD-13)
-                    survivors.erase(survivor);
+            // the rows are placed in item order without detaching the ones that stay (§8.1, §18.1)
+            for (std::size_t index = 0; index < next.size(); index++) {
+                // a builder that returned nothing has no node to place, so the item goes unshown (§18.1)
+                if (next[index].node == nullptr)
+                    continue;
+                // the position is where the item order puts the row, which the parent shows (§8.1, §18.1)
+                const std::size_t position = m_offset + index;
+                // a row already at its position keeps it, which is the whole of a content update (§8.1)
+                if (m_parent->child_at(position) == next[index].node)
+                    continue;
+                // a fresh row is adopted at its position, because the parent owns what it shows (§8.1)
+                if (fresh[index] != nullptr) {
+                    m_parent->insert_child(position, std::move(fresh[index]));
                     continue;
                 }
-                // a row the map does not hold is a fresh one, which the fresh map owns (§18.1)
-                const auto built = fresh_rows.find(m_rows.at(index).key);
-                // the fresh row is adopted from it (§8.1, §18.1)
-                m_parent->insert_child(m_offset + index, std::move(built->second));
-                // the fresh row is consumed, because one item owns one row (§18.1)
-                fresh_rows.erase(built);
+                // a surviving row is moved rather than detached, so focus and capture stay with it (§8.1, §8.3)
+                m_parent->move_child(next[index].node, position);
             }
             // whatever the items no longer name is destroyed here, which is what removes a row (§18.1, AD-13)
-            survivors.clear();
+            for (const auto& entry : matched)
+                (void)m_parent->remove_child(entry.second);
+            // the fresh order replaces the old one, which is what a reconcile leaves behind (§18.1)
+            m_rows = std::move(next);
         }
 
         // move the position the first row occupies, because a guarded body shifts it (§18.1, §11.1)
@@ -130,6 +143,24 @@ namespace albor::model
             UiNode* node = nullptr;
         };
 
+        // report whether the items name the rows the view shows, in the order and at the positions they hold (§18.1)
+        [[nodiscard]] bool rows_in_place(void* context, std::span<const TItem> items, KeyReader key_reader) const {
+            // a different count is a row that left or arrived, so the view must place it (§18.1)
+            if (items.size() != m_rows.size())
+                return false;
+            // each item is compared with the row at its position, because order is part of a match (§18.1)
+            for (std::size_t index = 0; index < items.size(); index++) {
+                // a row with no node cannot be updated, so the item is materialized again (§18.1)
+                if (m_rows[index].node == nullptr)
+                    return false;
+                // the key must match, and the row must sit where the view shows it (§8.1, §18.1)
+                if (key_reader(context, items[index]) != m_rows[index].key || m_parent->child_at(m_offset + index) != m_rows[index].node)
+                    return false;
+            }
+            // every item names the row it already shows, so nothing has to move or be rebuilt (§18.1)
+            return true;
+        }
+
         // the parent the rows hang from, because a repeater is a child of the container that holds it (§8.1, §18.1)
         UiNode* m_parent = nullptr;
 
@@ -138,8 +169,5 @@ namespace albor::model
 
         // the rows in item order, which is the order the parent shows (§18.1)
         std::vector<Row> m_rows;
-
-        // the rows a reconcile built, which are kept alive until the parent adopts them (§18.1)
-        std::unordered_map<ItemKey, std::unique_ptr<UiNode>> fresh_rows;
     };
 } // namespace albor::model

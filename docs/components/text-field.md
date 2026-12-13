@@ -69,6 +69,11 @@ component NameForm {
 }
 ```
 
+The per-keystroke write is what keeps the caret live: inside a keyed `Repeat`, the field's row is
+updated in place, so focus, caret and selection survive the write. A virtualized `Repeat` keeps
+them too while the row stays in the window
+([Control flow](../ui-language/control-flow.md#repeat-rows-over-a-collection)).
+
 ## Multi-line fields
 
 `multiline: true` turns the field into a wrapping, scrolling editor. The value wraps at the

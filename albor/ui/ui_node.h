@@ -65,6 +65,9 @@ namespace albor
         // remove a child and hand it back to the caller, returning null when the node is not a child (§8.1)
         [[nodiscard]] std::unique_ptr<UiNode> remove_child(UiNode* child);
 
+        // move an existing child to a new index, which reorders the tree without detaching the subtree (§8.1)
+        UiNode& move_child(UiNode* child, std::size_t index);
+
         // hand out the overlay children, which paint above the ordinary tree and take input first (§8.3)
         [[nodiscard]] const std::vector<std::unique_ptr<UiNode>>& overlays() const;
 
