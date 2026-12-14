@@ -1,0 +1,14 @@
+// the compiled half of the AD-25 mixed direction corpus, which proves a bidi literal survives both engines (§16, §9.2)
+component DualEngineBidi {
+    Row {
+        spacing: 8px;
+        Label {
+            id: mixed;
+            text: "abc אבג";
+        }
+        TextField {
+            id: editor;
+            value: "אבג abc";
+        }
+    }
+}

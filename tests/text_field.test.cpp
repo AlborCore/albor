@@ -338,6 +338,54 @@ namespace
             return true;
         }
     };
+    // the right to left text engine double, whose one row carries descending clusters (§9.2)
+    class RtlTextEngine final : public TextEngine
+    {
+    public:
+        // the advance one byte contributes, in logical pixels (§9.1)
+        static constexpr float ADVANCE = 10.0f;
+
+        // the height any run reports, in logical pixels (§9.1)
+        static constexpr float HEIGHT = 16.0f;
+
+        [[nodiscard]] TextLayout measure(std::string_view text, float max_width) const override {
+            // the default size overload forwards to the explicit one, which is the whole implementation (§9.1)
+            return measure(text, max_width, DEFAULT_FONT_SIZE);
+        }
+
+        [[nodiscard]] TextLayout measure(std::string_view text, float max_width, float font_size) const override {
+            // the ceiling is read and ignored, because this double never wraps (§9.1)
+            (void)max_width;
+            // an empty run carries no glyph, so the double measures it as nothing (§9.1)
+            if (text.empty())
+                return TextLayout{};
+            // the single row every run of this double occupies, which the visual order fills (§9.2)
+            ShapedRun::Line line;
+            // the row hangs from the baseline the double reports, which places it in the plate (§9.1)
+            line.origin = Point{.x = 0.0f, .y = HEIGHT * 0.8f};
+            // the ascent and the descent the double reports for its one row (§9.1)
+            line.ascent = HEIGHT * 0.8f;
+            line.descent = HEIGHT * 0.2f;
+            // the row spans the whole text, because the double wraps nothing (§9.1)
+            line.start_byte = 0;
+            line.end_byte = text.size();
+            for (std::size_t index = 0; index < text.size(); index++) {
+                // the first byte is the rightmost character, so its glyph is the last placed one (§9.2)
+                const std::size_t position = text.size() - 1 - index;
+                // the glyph sits where the pen sits and carries the byte it came from, reading right to left (§9.2)
+                line.glyphs.push_back(ShapedGlyph{.id = static_cast<std::uint32_t>(text[position]), .position = Point{.x = static_cast<float>(index) * ADVANCE, .y = 0.0f}, .cluster = static_cast<std::uint32_t>(position), .rtl = true});
+            }
+            // the row is as wide as the pen walked, which is what a span of it is measured against (§9.1)
+            line.width = static_cast<float>(text.size()) * ADVANCE;
+            // the run holds that one row, which is the whole shaped result (§9.1)
+            return TextLayout{.run = ShapedRun::make(std::vector<ShapedRun::Line>{std::move(line)}, font_size), .size = Size{.width = static_cast<float>(text.size()) * ADVANCE, .height = HEIGHT}, .ascent = HEIGHT * 0.8f, .descent = HEIGHT * 0.2f};
+        }
+
+        [[nodiscard]] bool ready() const override {
+            // the double always measures, because its shapes are fixed (§9.1)
+            return true;
+        }
+    };
 
 } // namespace
 
@@ -625,6 +673,24 @@ TEST(TextFieldChecks, APressPlacesTheCaretOnTheByteItLandsOver) {
     // assert
     EXPECT_TRUE(event.handled);
     EXPECT_EQ(field.caret(), 3u);
+}
+
+TEST(TextFieldChecks, APressOnAnRtlRowPlacesTheCaretItShows) {
+    // arrange a field whose row reads right to left, so its first byte sits at the right edge (§9.2)
+    RtlTextEngine engine;
+    TextField field(nullptr, &engine, "abcd");
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 20.0f}));
+    // act every caret the row reports is pressed again, which is the round trip a caret move relies on (§9.2)
+    for (const std::size_t byte : {std::size_t{0}, std::size_t{1}, std::size_t{2}, std::size_t{3}, std::size_t{4}}) {
+        const float x = field.text_origin().x + field.x_at_byte(byte);
+        Event press{.kind = EventKind::PointerDown, .position = Point{x, 10.0f}};
+        field.dispatch_event(press);
+        // assert the press resolved to the byte the caret stands at, which is what a click means (§9.2)
+        EXPECT_EQ(field.caret(), byte);
+    }
+    // assert the start of the text stands at the right edge and the end at the left (§9.2)
+    EXPECT_FLOAT_EQ(field.x_at_byte(0), 4.0f * RtlTextEngine::ADVANCE);
+    EXPECT_FLOAT_EQ(field.x_at_byte(4), 0.0f);
 }
 
 TEST(TextFieldChecks, APressOutsideTheFieldIsNotClaimed) {
@@ -1343,6 +1409,22 @@ TEST(TextFieldSelectionChecks, ASelectionPaintsAHighlight) {
     // assert the highlight and the caret bar are the two rect kinds, and no caret inside a span (§6.1)
     for (const Rect& rect : rect_commands(*recorder.scene()))
         EXPECT_GE(rect.width, 1.0f);
+}
+
+TEST(TextFieldSelectionChecks, ASelectionOverAnRtlRowPaintsItsSpan) {
+    // arrange a field whose row reads right to left, with a span from the first byte to the third (§9.2)
+    RtlTextEngine engine;
+    TextField field(nullptr, &engine, "abcd");
+    field.set_selection(0, 3);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{120.0f, 20.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 40.0f}, 1.0f));
+    // act
+    field.render(recorder);
+    // assert one rect is exactly the three character band, so an rtl selection is a bar (§9.2)
+    bool covers = false;
+    for (const Rect& rect : rect_commands(*recorder.scene()))
+        covers = covers || rect.width == 3.0f * RtlTextEngine::ADVANCE;
+    EXPECT_TRUE(covers);
 }
 
 TEST(TextFieldClipboardChecks, CopyPlacesTheSelectionOnTheClipboard) {

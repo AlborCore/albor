@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 
+#include "albor/core/reading_direction.h"
 #include "albor/render/glyph_outline.h"
 #include "albor/render/text_layout.h"
 #include "albor/text/font_spec.h"
@@ -43,11 +44,18 @@ namespace albor
             return measure(text, max_width, font_size);
         }
 
-        // measure a run in a declared base direction, whose mixed-direction reordering is ICU's and deferred (§9.2, §15)
+        // measure a run in a declared base direction, whose mixed-direction runs UAX #9 resolved (§9.2)
         [[nodiscard]] virtual TextLayout measure(std::string_view text, float max_width, float font_size, const FontSpec& spec, TextDirection direction) const {
             // a backend that does not shape directionally yet measures as before, so direction is the only addition (§9.2)
             (void)direction;
             return measure(text, max_width, font_size, spec);
+        }
+
+        // measure a run in a declared direction with the engine's own selection, which a widget without a font uses (§9.2)
+        [[nodiscard]] virtual TextLayout measure(std::string_view text, float max_width, float font_size, TextDirection direction) const {
+            // a backend that does not shape directionally answers with its own face, which is its default measure (§9.2)
+            (void)direction;
+            return measure(text, max_width, font_size);
         }
 
         // report whether the engine resolves a family or weight beyond its default face (§9.1)
@@ -71,6 +79,9 @@ namespace albor
 
     // the signature a text engine implements to build itself (§9.1)
     using TextEngineFactory = std::function<std::unique_ptr<TextEngine>()>;
+
+    // the declared text direction a reading direction stands for, which a widget hands its engine (§9.2)
+    [[nodiscard]] TextDirection text_direction_for(ReadingDirection direction);
 
     // the state the installed factory lives in, heap held behind a constant initialized pointer (§9.1)
     struct TextEngineFactoryState

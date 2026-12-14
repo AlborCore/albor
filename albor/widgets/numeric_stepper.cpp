@@ -16,7 +16,7 @@ namespace albor
     void NumericStepper::measure(const SizeConstraints& constraints, Size& out_size) {
         // the value is measured at the size the hierarchy names, which is the run the plate holds (§9.1)
         if (m_text_engine != nullptr)
-            m_value_layout = m_text_engine->measure(m_value_text, TextEngine::UNBOUNDED_WIDTH, label_font_size());
+            m_value_layout = m_text_engine->measure(m_value_text, TextEngine::UNBOUNDED_WIDTH, label_font_size(), text_direction_for(reading_direction()));
         // the plate is at least the themed extent and wide enough to hold the value and both step zones (§8.2)
         const ControlMetrics& metrics = theme() != nullptr ? theme()->metrics() : default_metrics();
         // the text sits between the two zones, so both widths are part of the content (§8.2)
@@ -320,7 +320,7 @@ namespace albor
         m_value_text = format_value();
         // the run is measured again, because the plate width follows it (§9.1)
         if (m_text_engine != nullptr)
-            m_value_layout = m_text_engine->measure(m_value_text, TextEngine::UNBOUNDED_WIDTH, label_font_size());
+            m_value_layout = m_text_engine->measure(m_value_text, TextEngine::UNBOUNDED_WIDTH, label_font_size(), text_direction_for(reading_direction()));
     }
 
     std::string NumericStepper::format_value() const {

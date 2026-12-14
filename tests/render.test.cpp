@@ -761,6 +761,168 @@ TEST(ShapedRun, EqualityRejectsADifferentFontHash) {
     EXPECT_NE(*first, *second);
 }
 
+TEST(ShapedRun, ALtrCaretStandsAtTheLeadingEdgeOfEveryCharacter) {
+    // arrange a left to right row whose glyphs sit ten pixels apart, which is the shape the engine reports (§9.1)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 1, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0});
+    line.glyphs.push_back(ShapedGlyph{.id = 2, .position = Point{.x = 10.0f, .y = 0.0f}, .cluster = 1});
+    line.glyphs.push_back(ShapedGlyph{.id = 3, .position = Point{.x = 20.0f, .y = 0.0f}, .cluster = 2});
+    line.start_byte = 0;
+    line.end_byte = 3;
+    line.width = 30.0f;
+    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f);
+    // assert the caret of an offset stands at the left edge of the character it begins (§9.2)
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 0), 0.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 1), 10.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 2), 20.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 3), 30.0f);
+    // assert a press resolves to the nearest caret, so either half of a character names its own boundary (§9.2)
+    EXPECT_EQ(run->byte_at_x(0, 4.0f), 0u);
+    EXPECT_EQ(run->byte_at_x(0, 6.0f), 1u);
+    // assert every offset round-trips through its own caret, which is what a caret move relies on (§9.2)
+    for (std::size_t byte = 0; byte <= 3; byte++)
+        EXPECT_EQ(run->byte_at_x(0, run->x_at_byte(0, byte)), byte);
+}
+
+TEST(ShapedRun, ARtlCaretStandsAtTheTrailingEdgeOfTheLine) {
+    // arrange a right to left row whose clusters descend as its pens rise, which is how harfbuzz returns it (§9.2)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 3, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 4, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 2, .position = Point{.x = 10.0f, .y = 0.0f}, .cluster = 2, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 1, .position = Point{.x = 20.0f, .y = 0.0f}, .cluster = 0, .rtl = true});
+    line.start_byte = 0;
+    line.end_byte = 6;
+    line.width = 30.0f;
+    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f);
+    // assert the start of the text stands at the right edge, because a right to left row begins there (§9.2)
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 0), 30.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 2), 20.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 4), 10.0f);
+    // assert the end of the text stands at the left edge, which is where the row stops reading (§9.2)
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 6), 0.0f);
+    // assert a press maps the visual order back onto the logical offsets (§9.2)
+    EXPECT_EQ(run->byte_at_x(0, 0.0f), 6u);
+    EXPECT_EQ(run->byte_at_x(0, 30.0f), 0u);
+    // assert every offset round-trips through its own caret, which a right to left row must offer too (§9.2)
+    for (const std::size_t byte : {0u, 2u, 4u, 6u})
+        EXPECT_EQ(run->byte_at_x(0, run->x_at_byte(0, byte)), byte);
+}
+
+TEST(ShapedRun, AMixedRowRoundTripsEveryRunInternalBoundary) {
+    // arrange a right to left row carrying its hebrew run and then its latin run, which is what uax #9 reorders (§9.2)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 30, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 8, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 20, .position = Point{.x = 10.0f, .y = 0.0f}, .cluster = 6, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 10, .position = Point{.x = 20.0f, .y = 0.0f}, .cluster = 4, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 4, .position = Point{.x = 30.0f, .y = 0.0f}, .cluster = 3, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 1, .position = Point{.x = 40.0f, .y = 0.0f}, .cluster = 0});
+    line.glyphs.push_back(ShapedGlyph{.id = 2, .position = Point{.x = 50.0f, .y = 0.0f}, .cluster = 1});
+    line.glyphs.push_back(ShapedGlyph{.id = 3, .position = Point{.x = 60.0f, .y = 0.0f}, .cluster = 2});
+    line.start_byte = 0;
+    line.end_byte = 10;
+    line.width = 70.0f;
+    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f);
+    // assert the hebrew run places its caret at the right edge of each character and the latin run at the left (§9.2)
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 4), 30.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 6), 20.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 8), 10.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 0), 40.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 1), 50.0f);
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 2), 60.0f);
+    // assert the end of the text stands behind the last character of the row, which is the hebrew gimel (§9.2)
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 10), 0.0f);
+    // assert a boundary inside either run round-trips, so a caret move within a run is exact (§9.2)
+    for (const std::size_t byte : {0u, 1u, 2u, 4u, 6u, 8u, 10u})
+        EXPECT_EQ(run->byte_at_x(0, run->x_at_byte(0, byte)), byte);
+    // assert the one shared position names the forward reading character, which is the boundary a press expects (§9.2)
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 3), 40.0f);
+    EXPECT_EQ(run->byte_at_x(0, 40.0f), 0u);
+}
+
+TEST(ShapedRun, ASpanExtentCoversEveryCharacterItIntersects) {
+    // arrange a right to left row carrying its hebrew run and then its latin run, which is what uax #9 reorders (§9.2)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 30, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 8, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 20, .position = Point{.x = 10.0f, .y = 0.0f}, .cluster = 6, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 10, .position = Point{.x = 20.0f, .y = 0.0f}, .cluster = 4, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 4, .position = Point{.x = 30.0f, .y = 0.0f}, .cluster = 3, .rtl = true});
+    line.glyphs.push_back(ShapedGlyph{.id = 1, .position = Point{.x = 40.0f, .y = 0.0f}, .cluster = 0});
+    line.glyphs.push_back(ShapedGlyph{.id = 2, .position = Point{.x = 50.0f, .y = 0.0f}, .cluster = 1});
+    line.glyphs.push_back(ShapedGlyph{.id = 3, .position = Point{.x = 60.0f, .y = 0.0f}, .cluster = 2});
+    line.start_byte = 0;
+    line.end_byte = 10;
+    line.width = 70.0f;
+    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f);
+    // assert the latin span covers the latin run whole, which a band between its two carets would miss (§9.2)
+    const std::pair<float, float> latin = run->span_extent(0, 0, 3);
+    EXPECT_FLOAT_EQ(latin.first, 40.0f);
+    EXPECT_FLOAT_EQ(latin.second, 70.0f);
+    // assert the hebrew span covers the hebrew run whole, which reads back from its right edge (§9.2)
+    const std::pair<float, float> hebrew = run->span_extent(0, 4, 10);
+    EXPECT_FLOAT_EQ(hebrew.first, 0.0f);
+    EXPECT_FLOAT_EQ(hebrew.second, 30.0f);
+    // assert the whole row covers the whole extent, so no character is left out (§9.2)
+    const std::pair<float, float> all = run->span_extent(0, 0, 10);
+    EXPECT_FLOAT_EQ(all.first, 0.0f);
+    EXPECT_FLOAT_EQ(all.second, 70.0f);
+    // assert a single character covers its own box, whichever way it reads (§9.2)
+    const std::pair<float, float> space = run->span_extent(0, 3, 4);
+    EXPECT_FLOAT_EQ(space.first, 30.0f);
+    EXPECT_FLOAT_EQ(space.second, 40.0f);
+    // assert an empty span covers nothing, which a collapsed selection means (§8.3)
+    const std::pair<float, float> empty = run->span_extent(0, 3, 3);
+    EXPECT_FLOAT_EQ(empty.first, 0.0f);
+    EXPECT_FLOAT_EQ(empty.second, 0.0f);
+    // arrange a row of two byte characters, whose second byte a span may name without starting a character (§9.2)
+    ShapedRun::Line wide;
+    wide.glyphs.push_back(ShapedGlyph{.id = 5, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0, .rtl = true});
+    wide.glyphs.push_back(ShapedGlyph{.id = 6, .position = Point{.x = 10.0f, .y = 0.0f}, .cluster = 2, .rtl = true});
+    wide.glyphs.push_back(ShapedGlyph{.id = 7, .position = Point{.x = 20.0f, .y = 0.0f}, .cluster = 4, .rtl = true});
+    wide.start_byte = 0;
+    wide.end_byte = 6;
+    wide.width = 30.0f;
+    const std::shared_ptr<const ShapedRun> wide_run = ShapedRun::make({wide}, 16.0f);
+    // assert a span that begins inside a character covers that character whole, which is what a partial range means (§9.2)
+    const std::pair<float, float> partial = wide_run->span_extent(0, 1, 2);
+    EXPECT_FLOAT_EQ(partial.first, 0.0f);
+    EXPECT_FLOAT_EQ(partial.second, 10.0f);
+    // assert the partial character is kept when the same span also covers the characters after it (§9.2)
+    const std::pair<float, float> partial_and_rest = wide_run->span_extent(0, 1, 3);
+    EXPECT_FLOAT_EQ(partial_and_rest.first, 0.0f);
+    EXPECT_FLOAT_EQ(partial_and_rest.second, 20.0f);
+    // assert a span that begins past the last character covers no glyph, because it names trailing bytes (§9.2)
+    const std::pair<float, float> trailing = wide_run->span_extent(0, 5, 6);
+    EXPECT_FLOAT_EQ(trailing.first, 0.0f);
+    EXPECT_FLOAT_EQ(trailing.second, 0.0f);
+}
+
+TEST(ShapedRun, ACaretAfterALineBreakStandsBehindTheLastCharacter) {
+    // arrange a row whose span ends past a two byte break, which is how the engine reports a wrapped row (§9.1)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 1, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0});
+    line.glyphs.push_back(ShapedGlyph{.id = 2, .position = Point{.x = 10.0f, .y = 0.0f}, .cluster = 1});
+    line.glyphs.push_back(ShapedGlyph{.id = 3, .position = Point{.x = 20.0f, .y = 0.0f}, .cluster = 2});
+    line.start_byte = 0;
+    line.end_byte = 5;
+    line.width = 30.0f;
+    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f);
+    // act, assert the offset before the break stands at the row's advance, which is where the caret folds to (§9.1)
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 3), 30.0f);
+    // act, assert the offset of the last character itself still stands at its own leading edge (§9.2)
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 2), 20.0f);
+}
+
+TEST(ShapedRun, ACaretOnALineWithNoGlyphStandsAtItsStart) {
+    // arrange a blank row, which a trailing break opens and a caret may stand on (§9.1)
+    ShapedRun::Line line;
+    line.start_byte = 4;
+    line.end_byte = 4;
+    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f);
+    // assert the blank row answers the origin and its own start, because it shaped no glyph to stand beside (§9.2)
+    EXPECT_FLOAT_EQ(run->x_at_byte(0, 4), 0.0f);
+    EXPECT_EQ(run->byte_at_x(0, 12.0f), 4u);
+}
+
 TEST(TextLayout, AnUnmeasuredLayoutIsEmpty) {
     // arrange, act
     const TextLayout layout;

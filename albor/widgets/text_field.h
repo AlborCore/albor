@@ -594,6 +594,9 @@ namespace albor
         // the font selection the runs are measured with, which the declarative properties fill (§9.1, AD-34)
         FontSpec m_font_spec;
 
+        // the direction the current runs were shaped in, which a changed tree direction invalidates (§9.2)
+        TextDirection m_measure_direction = TextDirection::Ltr;
+
         // whether the field refuses edits but still takes focus (§8.3)
         bool m_read_only = false;
 

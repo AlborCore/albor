@@ -12,7 +12,7 @@ namespace albor
         Widget(engine, std::move(explicit_id)), m_text_engine(text_engine), m_label(std::move(label)), m_value(value) {
         // the label is measured at construction, because the row needs its width before the first layout (§9.1)
         if (m_text_engine != nullptr)
-            m_label_layout = m_text_engine->measure(m_label, TextEngine::UNBOUNDED_WIDTH, label_font_size());
+            m_label_layout = m_text_engine->measure(m_label, TextEngine::UNBOUNDED_WIDTH, label_font_size(), text_direction_for(reading_direction()));
     }
 
     void RadioButton::measure(const SizeConstraints& constraints, Size& out_size) {
@@ -25,7 +25,7 @@ namespace albor
             // an unbounded parent leaves the run at its natural width, while a bounded one wraps inside the row (§8.2)
             const float offered = std::isfinite(constraints.maximum.width) ? std::max(0.0f, constraints.maximum.width - metrics.radio_button_size.width - gap_hint) : TextEngine::UNBOUNDED_WIDTH;
             // the run is measured at the room the parent offered, which keeps a long label inside its row (§9.1)
-            m_label_layout = m_text_engine->measure(m_label, offered, label_font_size());
+            m_label_layout = m_text_engine->measure(m_label, offered, label_font_size(), text_direction_for(reading_direction()));
         }
         // the row is the circle, the gap and the run, and as tall as the taller of the two (§8.2)
         const float gap = m_label_layout.empty() ? 0.0f : metrics.radio_button_gap;
@@ -173,7 +173,7 @@ namespace albor
         m_label = std::move(label);
         // the run is measured again, because the row width follows the text (§9.1)
         if (m_text_engine != nullptr)
-            m_label_layout = m_text_engine->measure(m_label, TextEngine::UNBOUNDED_WIDTH, label_font_size());
+            m_label_layout = m_text_engine->measure(m_label, TextEngine::UNBOUNDED_WIDTH, label_font_size(), text_direction_for(reading_direction()));
         // a wider or narrower label changes the row, so the layout passes run (§8.2)
         invalidate_layout();
         // the label is painted, so the frame is redrawn too (§6.1)

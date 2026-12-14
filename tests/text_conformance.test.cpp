@@ -25,6 +25,8 @@
 #include "albor/text/text-harfbuzz/harfbuzz_text_engine.h"
 #include "albor/ui/frame_pipeline.h"
 #include "albor/ui/scene_builder.h"
+#include "albor/widgets/label.h"
+#include "albor/widgets/text_field.h"
 #include "albor/window/window_metrics.h"
 
 using namespace albor;
@@ -1710,6 +1712,59 @@ TEST(GoldenCorpusChecks, TheWrappedLayoutMatchesTheCheckedInCorpus) {
     resources::FontRegistry::clear();
 }
 
+TEST(GoldenCorpusChecks, TheMixedDirectionLayoutMatchesTheCheckedInCorpus) {
+    // arrange the carried hebrew face, whose layout of a mixed row is recorded here exactly (§15, §9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot record the layout, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    // one expected glyph, which carries the id, pen position, source byte and direction the shape must produce (§9.2)
+    struct GoldenGlyph
+    {
+        // the glyph index inside the font (§9.1)
+        std::uint32_t id;
+        // the pen position relative to the row baseline, in logical pixels (§9.1, AD-27)
+        float x;
+        float y;
+        // the byte offset the glyph came from, which a caret resolves against (§9.1)
+        std::uint32_t cluster;
+        // whether the run the glyph belongs to reads right to left (§9.2)
+        bool rtl;
+    };
+    // the entry recorded from the engine at twenty pixels, in the visual order the row was placed in (§15, §9.2)
+    const std::vector<GoldenGlyph> corpus = {
+        {.id = 34, .x = 0.0f, .y = 0.0f, .cluster = 8, .rtl = true}, {.id = 12, .x = 7.484375f, .y = 0.0f, .cluster = 6, .rtl = true}, {.id = 3, .x = 18.921875f, .y = 0.0f, .cluster = 4, .rtl = true}, {.id = 106, .x = 31.5625f, .y = 0.0f, .cluster = 3, .rtl = true}, {.id = 259, .x = 36.96875f, .y = 0.0f, .cluster = 0, .rtl = false}, {.id = 277, .x = 48.03125f, .y = 0.0f, .cluster = 1, .rtl = false}, {.id = 287, .x = 60.15625f, .y = 0.0f, .cluster = 2, .rtl = false},
+    };
+    // act the recorded paragraph is measured at the size and direction it was recorded in (§9.2)
+    const TextLayout layout = engine->measure("abc \xD7\x90\xD7\x91\xD7\x92", 0.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    ASSERT_NE(layout.run, nullptr);
+    // assert the metrics match the checked-in values exactly, because layout identity carries no tolerance (§15)
+    EXPECT_EQ(layout.size.width, 70.09375f);
+    EXPECT_EQ(layout.size.height, 27.19999885559082f);
+    EXPECT_EQ(layout.ascent, 21.35999870300293f);
+    EXPECT_EQ(layout.descent, 5.8400001525878906f);
+    ASSERT_EQ(layout.run->lines().size(), 1u);
+    EXPECT_EQ(layout.run->lines().front().start_byte, 0u);
+    EXPECT_EQ(layout.run->lines().front().end_byte, 10u);
+    EXPECT_EQ(layout.run->lines().front().width, 70.09375f);
+    const std::vector<ShapedGlyph>& shaped = layout.run->lines().front().glyphs;
+    ASSERT_EQ(shaped.size(), corpus.size());
+    for (std::size_t index = 0; index < shaped.size(); index++) {
+        // each glyph's id, pen position, source byte and direction are the layout, so each matches exactly (§9.1, §9.2)
+        EXPECT_EQ(shaped[index].id, corpus[index].id);
+        EXPECT_EQ(shaped[index].position.x, corpus[index].x);
+        EXPECT_EQ(shaped[index].position.y, corpus[index].y);
+        EXPECT_EQ(shaped[index].cluster, corpus[index].cluster);
+        EXPECT_EQ(shaped[index].rtl, corpus[index].rtl);
+    }
+    // exit
+    resources::FontRegistry::clear();
+}
+
 TEST(DualEngineConformanceChecks, AnEmbeddedEngineIsDrawableWithoutATypeface) {
     // arrange the carried fixture, whose engine draws outlines and owns no platform typeface (§15, AD-34)
     resources::FontRegistry::clear();
@@ -1894,7 +1949,7 @@ TEST(GlyphOutlineChecks, AnOutlineKeepsTheContoursItWasBuiltFrom) {
     EXPECT_NE(larger.path()->id(), outline.path()->id());
 }
 
-TEST(RtlChecks, AnRtlRunShapesInTheDeclaredDirection) {
+TEST(RtlChecks, APureHebrewRunReadsRightToLeftUnderEitherBase) {
     // arrange a host hebrew face, which is the only way to shape a real rtl script on this build (§9.2)
     std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
     // a host without an rtl face cannot exercise the direction, which is reported rather than passing (§9.2)
@@ -1915,8 +1970,11 @@ TEST(RtlChecks, AnRtlRunShapesInTheDeclaredDirection) {
     EXPECT_NE(rtl.run->lines().front().glyphs.front().id, 0u);
     // assert the run is visual order, which its descending clusters prove rather than merely differing (§9.2)
     EXPECT_GT(rtl.run->lines().front().glyphs.front().cluster, rtl.run->lines().front().glyphs.back().cluster);
-    // assert a declared direction changed the run from the content-shaped one, which the ltr run is (§9.2)
-    EXPECT_NE(*rtl.run, *ltr.run);
+    // assert every glyph records that its run reads right to left, which is what places the caret (§9.2)
+    for (const ShapedGlyph& glyph : rtl.run->lines().front().glyphs)
+        EXPECT_TRUE(glyph.rtl);
+    // assert a declared base does not reverse a single script run, because a strong character keeps its way (§9.2)
+    EXPECT_EQ(*rtl.run, *ltr.run);
     // exit
     resources::FontRegistry::clear();
 }
@@ -1989,6 +2047,412 @@ TEST(RtlChecks, AWrappedRtlRunKeepsItsDirectionOnEveryRow) {
         // the row is in visual order, which its descending clusters prove (§9.2)
         EXPECT_GT(line.glyphs.front().cluster, line.glyphs.back().cluster);
     }
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, AMixedParagraphPlacesEachRunInItsOwnDirection) {
+    // arrange the carried hebrew face, which covers both scripts so a mixed row shapes real glyphs (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the reordering, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    // act a latin first paragraph declared right to left is reordered per uax #9 (§9.2)
+    const TextLayout layout = engine->measure("abc \xD7\x90\xD7\x91\xD7\x92", 0.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    ASSERT_NE(layout.run, nullptr);
+    ASSERT_EQ(layout.run->lines().size(), 1u);
+    const std::vector<ShapedGlyph>& glyphs = layout.run->lines().front().glyphs;
+    ASSERT_EQ(glyphs.size(), 7u);
+    // assert the hebrew run sits on the left and the latin run on the right, which is the visual order (§9.2)
+    EXPECT_EQ(glyphs[0].cluster, 8u);
+    EXPECT_EQ(glyphs[1].cluster, 6u);
+    EXPECT_EQ(glyphs[2].cluster, 4u);
+    EXPECT_EQ(glyphs[3].cluster, 3u);
+    EXPECT_EQ(glyphs[4].cluster, 0u);
+    EXPECT_EQ(glyphs[5].cluster, 1u);
+    EXPECT_EQ(glyphs[6].cluster, 2u);
+    // assert each run reads its own way, which the per glyph direction records (§9.2)
+    EXPECT_TRUE(glyphs[0].rtl);
+    EXPECT_TRUE(glyphs[2].rtl);
+    EXPECT_TRUE(glyphs[3].rtl);
+    EXPECT_FALSE(glyphs[4].rtl);
+    EXPECT_FALSE(glyphs[6].rtl);
+    // assert every glyph carries a real index, because the carried face covers both scripts (§9.2)
+    for (const ShapedGlyph& glyph : glyphs)
+        EXPECT_NE(glyph.id, 0u);
+    // assert the glyphs are placed left to right, which is what the render stage replays (§9.1)
+    for (std::size_t index = 1; index < glyphs.size(); index++)
+        EXPECT_GE(glyphs[index].position.x, glyphs[index - 1].position.x);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, ADeclaredBaseDirectionOrdersTheRunsWithoutReshapingThem) {
+    // arrange the carried hebrew face and one mixed paragraph, measured under each declared base (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the reordering, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    const std::string text = "abc \xD7\x90\xD7\x91\xD7\x92";
+    // act the same paragraph is measured in both declared directions (§9.2)
+    const TextLayout ltr = engine->measure(text, 0.0f, 20.0f, FontSpec{}, TextDirection::Ltr);
+    const TextLayout rtl = engine->measure(text, 0.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    ASSERT_NE(ltr.run, nullptr);
+    ASSERT_NE(rtl.run, nullptr);
+    // assert the paragraph base decides which run is left of the other (§9.2)
+    EXPECT_EQ(ltr.run->lines().front().glyphs.front().cluster, 0u);
+    EXPECT_EQ(rtl.run->lines().front().glyphs.front().cluster, 8u);
+    // assert both bases carry the same glyphs at the same advances, so the base never reshapes a run (§9.2)
+    EXPECT_EQ(ltr.run->glyph_count(), rtl.run->glyph_count());
+    EXPECT_EQ(ltr.size.width, rtl.size.width);
+    // assert each byte maps to the same glyph under both bases, which is what a reorder and not a reversal means (§9.2)
+    for (const ShapedGlyph& glyph : ltr.run->lines().front().glyphs) {
+        // every glyph of one base is found in the other, because the runs hold the same characters (§9.2)
+        bool matched = false;
+        for (const ShapedGlyph& other : rtl.run->lines().front().glyphs)
+            matched = matched || (other.cluster == glyph.cluster && other.id == glyph.id);
+        EXPECT_TRUE(matched);
+    }
+    // assert the neutral space takes the paragraph level, which is the one thing the base direction changes (§9.2)
+    for (const ShapedGlyph& glyph : ltr.run->lines().front().glyphs)
+        if (glyph.cluster == 3)
+            EXPECT_FALSE(glyph.rtl);
+    for (const ShapedGlyph& glyph : rtl.run->lines().front().glyphs)
+        if (glyph.cluster == 3)
+            EXPECT_TRUE(glyph.rtl);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, AMixedRunIsReproducible) {
+    // arrange the carried hebrew face and a mixed paragraph declared right to left (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the reordering, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    // act the same paragraph is measured twice, which a total function of its inputs answers identically (§15)
+    const TextLayout first = engine->measure("abc \xD7\x90\xD7\x91\xD7\x92", 0.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    const TextLayout second = engine->measure("abc \xD7\x90\xD7\x91\xD7\x92", 0.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    // assert the two runs are equal, so the bidi pass does not make the layout jitter (§15)
+    ASSERT_NE(first.run, nullptr);
+    ASSERT_NE(second.run, nullptr);
+    EXPECT_EQ(*first.run, *second.run);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, TheCaretRoundTripsOverAnRtlRow) {
+    // arrange a hebrew row shaped right to left, which is one run with descending clusters (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the caret, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    const TextLayout layout = engine->measure("\u05E9\u05DC\u05D5\u05DD", 0.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    ASSERT_NE(layout.run, nullptr);
+    const ShapedRun::Line& line = layout.run->lines().front();
+    ASSERT_GE(line.glyphs.size(), 2u);
+    // assert the start of the text stands at the right edge and the end at the left, which is the reading order (§9.2)
+    EXPECT_FLOAT_EQ(layout.run->x_at_byte(0, 0), line.width);
+    EXPECT_FLOAT_EQ(layout.run->x_at_byte(0, line.end_byte), 0.0f);
+    // act every character boundary is mapped to a caret and back again (§9.2)
+    std::vector<std::size_t> boundaries;
+    for (const ShapedGlyph& glyph : line.glyphs)
+        if (boundaries.empty() || boundaries.back() != glyph.cluster)
+            boundaries.push_back(glyph.cluster);
+    boundaries.push_back(line.end_byte);
+    // assert every boundary round-trips, which is what a caret move over rtl text relies on (§9.2)
+    for (const std::size_t boundary : boundaries)
+        EXPECT_EQ(layout.run->byte_at_x(0, layout.run->x_at_byte(0, boundary)), boundary);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, TheCaretRoundTripsOverEveryRunInternalBoundaryOfAMixedRow) {
+    // arrange a mixed row declared right to left, whose hebrew run then latin run is the visual order (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the caret, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    const TextLayout layout = engine->measure("abc \xD7\x90\xD7\x91\xD7\x92", 0.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    ASSERT_NE(layout.run, nullptr);
+    const ShapedRun::Line& line = layout.run->lines().front();
+    ASSERT_GE(line.glyphs.size(), 7u);
+    // assert each boundary inside a run round-trips, so a caret move within either script is exact (§9.2)
+    for (const std::size_t boundary : {std::size_t{0}, std::size_t{1}, std::size_t{2}, std::size_t{4}, std::size_t{6}, std::size_t{8}, line.end_byte})
+        EXPECT_EQ(layout.run->byte_at_x(0, layout.run->x_at_byte(0, boundary)), boundary);
+    // assert the junction shares one position with the start of the latin run, which is the one ambiguous stop (§9.2)
+    EXPECT_FLOAT_EQ(layout.run->x_at_byte(0, 3), layout.run->x_at_byte(0, 0));
+    // assert a press at that position names the character reading forward, which is the boundary a user expects (§9.2)
+    EXPECT_EQ(layout.run->byte_at_x(0, layout.run->x_at_byte(0, 3)), 0u);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, AnInheritedBaseFollowsTheFirstStrongCharacter) {
+    // arrange the carried hebrew face and a paragraph that starts with latin, which is its first strong script (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the direction, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    // act the same paragraph is measured once inheriting its base and once declaring left to right (§9.2)
+    const TextLayout inherited = engine->measure("abc \xD7\x90\xD7\x91\xD7\x92", 0.0f, 20.0f, FontSpec{}, TextDirection::Inherit);
+    const TextLayout declared = engine->measure("abc \xD7\x90\xD7\x91\xD7\x92", 0.0f, 20.0f, FontSpec{}, TextDirection::Ltr);
+    // assert an inherited base resolves to the first strong character, which is the latin one here (§9.2)
+    ASSERT_NE(inherited.run, nullptr);
+    ASSERT_NE(declared.run, nullptr);
+    EXPECT_EQ(*inherited.run, *declared.run);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, AWrappedMixedParagraphKeepsEachRowInVisualOrder) {
+    // arrange the carried hebrew face and a mixed paragraph wrapped against a ceiling that forces rows (§8.2, §9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the reordering, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    const std::string text = "abc \xD7\x90\xD7\x91\xD7\x92 abc \xD7\x90\xD7\x91\xD7\x92";
+    // act the paragraph is wrapped in a declared rtl direction (§8.2, §9.2)
+    const TextLayout layout = engine->measure(text, 60.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    ASSERT_NE(layout.run, nullptr);
+    ASSERT_GT(layout.run->lines().size(), 1u);
+    for (const ShapedRun::Line& line : layout.run->lines()) {
+        // a row that shaped nothing defeats the purpose of the wrap, so every row carries glyphs (§8.2)
+        ASSERT_FALSE(line.glyphs.empty());
+        // the row is placed left to right, which is what the render stage replays (§9.1)
+        for (std::size_t index = 1; index < line.glyphs.size(); index++)
+            EXPECT_GE(line.glyphs[index].position.x, line.glyphs[index - 1].position.x);
+        for (const ShapedGlyph& glyph : line.glyphs) {
+            // a space resolves at its row's edges, so its direction is the base's rather than a script's (§9.2)
+            if (text[glyph.cluster] == ' ')
+                continue;
+            // every hebrew character reads right to left and every latin one reads left to right (§9.2)
+            const bool hebrew = static_cast<unsigned char>(text[glyph.cluster]) >= 0xD7;
+            EXPECT_EQ(glyph.rtl, hebrew);
+        }
+    }
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, AHardBreakStartsANewParagraphWithItsOwnBase) {
+    // arrange the carried hebrew face and a latin paragraph followed by a hebrew first one (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the paragraphs, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    // act the two paragraphs inherit their own base from their own first strong character (§9.2)
+    const TextLayout layout = engine->measure("abc\n\xD7\x90\xD7\x91\xD7\x92 abc", 0.0f, 20.0f, FontSpec{}, TextDirection::Inherit);
+    ASSERT_NE(layout.run, nullptr);
+    ASSERT_EQ(layout.run->lines().size(), 2u);
+    const ShapedRun::Line& first = layout.run->lines()[0];
+    const ShapedRun::Line& second = layout.run->lines()[1];
+    // assert the latin paragraph reads left to right, because its first strong character is latin (§9.2)
+    ASSERT_FALSE(first.glyphs.empty());
+    EXPECT_EQ(first.start_byte, 0u);
+    EXPECT_EQ(first.glyphs.front().cluster, 0u);
+    EXPECT_FALSE(first.glyphs.front().rtl);
+    // assert the second paragraph begins at its own first strong character, so its base is right to left (§9.2)
+    ASSERT_FALSE(second.glyphs.empty());
+    EXPECT_EQ(second.start_byte, 4u);
+    EXPECT_EQ(second.glyphs.front().cluster, 11u);
+    EXPECT_FALSE(second.glyphs.front().rtl);
+    // assert its hebrew run reads back at the right of the row, which is the visual order of an rtl base (§9.2)
+    EXPECT_EQ(second.glyphs.back().cluster, 4u);
+    EXPECT_TRUE(second.glyphs.back().rtl);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, TheCacheKeepsEachDeclaredDirectionApart) {
+    // arrange the carried hebrew face, measured under each declared base after the cache was warmed (§9.1, §9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the cache, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    const std::string text = "abc \xD7\x90\xD7\x91\xD7\x92";
+    const std::size_t warmed = engine->shaped_run_count();
+    // act the same paragraph is measured in both declared directions, which are two different runs (§9.2)
+    const TextLayout ltr = engine->measure(text, 0.0f, 20.0f, FontSpec{}, TextDirection::Ltr);
+    const TextLayout rtl = engine->measure(text, 0.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    // assert each base was shaped once, because the direction is part of the run's identity (§9.1, §9.2)
+    EXPECT_EQ(engine->shaped_run_count(), warmed + 2);
+    EXPECT_NE(*ltr.run, *rtl.run);
+    // act each direction is measured again, which the cache must serve (§9.1)
+    const TextLayout ltr_again = engine->measure(text, 0.0f, 20.0f, FontSpec{}, TextDirection::Ltr);
+    const TextLayout rtl_again = engine->measure(text, 0.0f, 20.0f, FontSpec{}, TextDirection::Rtl);
+    // assert both repeats were hits, so a steady state frame pays no shaping (§9.1)
+    EXPECT_EQ(engine->shaped_run_count(), warmed + 2);
+    EXPECT_EQ(*ltr.run, *ltr_again.run);
+    EXPECT_EQ(*rtl.run, *rtl_again.run);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(MixedDirectionChecks, TheCaretOfAnLtrBaseMixedRowStandsBehindItsLastCharacter) {
+    // arrange a mixed row declared left to right, whose last logical character is hebrew (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the caret, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    const TextLayout layout = engine->measure("abc \xD7\x90\xD7\x91\xD7\x92", 0.0f, 20.0f, FontSpec{}, TextDirection::Ltr);
+    ASSERT_NE(layout.run, nullptr);
+    const ShapedRun::Line& line = layout.run->lines().front();
+    // assert the end caret stands at the trailing edge of the hebrew gimel, which is its left edge (§9.2)
+    EXPECT_FLOAT_EQ(layout.run->x_at_byte(0, line.end_byte), 38.53125f);
+    // assert the end caret round-trips, so a press behind the last character resolves to the end (§9.2)
+    EXPECT_EQ(layout.run->byte_at_x(0, layout.run->x_at_byte(0, line.end_byte)), line.end_byte);
+    // assert a step stays logical across the run junction, because stepping follows reading order (§9.2)
+    EXPECT_EQ(layout.run->next_boundary_byte(0, 3), 4u);
+    EXPECT_EQ(layout.run->previous_boundary_byte(0, 8), 6u);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(WidgetDirectionChecks, ALabelMeasuresInTheTreesReadingDirection) {
+    // arrange the carried hebrew face and a label whose text mixes both scripts (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the direction, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    Label label(nullptr, engine.get(), "abc \xD7\x90\xD7\x91\xD7\x92");
+    Size measured{};
+    // act the label is measured under a left to right tree and then under a right to left one (§9.2)
+    label.set_reading_direction(ReadingDirection::LeftToRight);
+    label.measure(SizeConstraints::unconstrained(), measured);
+    const TextLayout ltr = label.layout();
+    label.set_reading_direction(ReadingDirection::RightToLeft);
+    label.measure(SizeConstraints::unconstrained(), measured);
+    const TextLayout rtl = label.layout();
+    // assert the tree direction is the paragraph base the label declares to its engine (§9.2)
+    ASSERT_NE(ltr.run, nullptr);
+    ASSERT_NE(rtl.run, nullptr);
+    EXPECT_EQ(ltr.run->lines().front().glyphs.front().cluster, 0u);
+    EXPECT_EQ(rtl.run->lines().front().glyphs.front().cluster, 8u);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(WidgetDirectionChecks, ATextFieldReshapesItsRunWhenTheTreeDirectionChanges) {
+    // arrange the carried hebrew face and a single line field whose value mixes both scripts (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the direction, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    TextField field(nullptr, engine.get(), "abc \xD7\x90\xD7\x91\xD7\x92");
+    Size measured{};
+    // act the field is measured under a right to left tree, which reshapes its single line run (§9.2)
+    field.set_reading_direction(ReadingDirection::RightToLeft);
+    field.measure(SizeConstraints::unconstrained(), measured);
+    // assert the tree direction decided the paragraph base, so the hebrew run starts the row (§9.2)
+    ASSERT_NE(field.layout().run, nullptr);
+    EXPECT_EQ(field.layout().run->lines().front().glyphs.front().cluster, 8u);
+    // act the direction returns to left to right, which reshapes the same run again (§9.2)
+    field.set_reading_direction(ReadingDirection::LeftToRight);
+    field.measure(SizeConstraints::unconstrained(), measured);
+    // assert the latin run starts the row, which proves the cached run was reshaped (§9.2)
+    EXPECT_EQ(field.layout().run->lines().front().glyphs.front().cluster, 0u);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(WidgetDirectionChecks, AFieldPaintsTheWholeSpanOfAMixedRow) {
+    // arrange the carried hebrew face and a field whose row mixes both scripts (§9.2)
+    std::ifstream probe(RTL_FONT_PATH, std::ios::binary);
+    // a host without the carried face cannot exercise the paint, which is reported rather than passing (§9.2)
+    if (!probe.good())
+        GTEST_SKIP() << "no rtl font on this host";
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(RTL_FONT_FAMILY, RTL_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(RTL_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    TextField field(nullptr, engine.get(), "abc \xD7\x90\xD7\x91\xD7\x92");
+    field.set_font_size(20.0f);
+    field.set_reading_direction(ReadingDirection::RightToLeft);
+    // the frame measures the field, which is what reshapes it in the direction the tree declares (§9.2)
+    Size measured{};
+    field.measure(SizeConstraints::unconstrained(), measured);
+    field.set_selection(0, 3);
+    field.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{200.0f, 40.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{240.0f, 60.0f}, 1.0f));
+    // act the latin half of the row is painted as the selected span (§9.2)
+    field.render(recorder);
+    // the scene is held, because its command list lives in the scene rather than in the recorder (§6.1)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    // assert one band covers the latin run whole, which a band between its two carets would collapse (§9.2)
+    bool latin = false;
+    for (const DrawCommand& command : scene->commands()) {
+        // a band is the rect at the run's own origin, so the inset and the line origin are part of the check (§9.2)
+        if (command.kind() != DrawCommandKind::Rect)
+            continue;
+        const Rect band = command.rect_geometry().rect;
+        latin = latin || (std::abs(band.width - 33.125f) < 0.01f && std::abs(band.x - (field.text_origin().x + 36.96875f)) < 0.01f);
+    }
+    EXPECT_TRUE(latin);
+    // act the whole row is selected, which crosses the direction change (§9.2)
+    field.set_selection(0, 10);
+    SceneRecorder all(WindowMetrics::from_logical(Size{240.0f, 60.0f}, 1.0f));
+    field.render(all);
+    // the second scene is held for the same reason as the first (§6.1)
+    const std::shared_ptr<const FrameScene> whole_scene = all.scene();
+    // assert the band covers the whole row from the text origin, so no selected character is left out (§9.2)
+    bool whole = false;
+    for (const DrawCommand& command : whole_scene->commands()) {
+        // the row starts at the text origin, so the whole band begins there and spans every character (§9.2)
+        if (command.kind() != DrawCommandKind::Rect)
+            continue;
+        const Rect band = command.rect_geometry().rect;
+        whole = whole || (std::abs(band.width - 70.09375f) < 0.01f && std::abs(band.x - field.text_origin().x) < 0.01f);
+    }
+    EXPECT_TRUE(whole);
     // exit
     resources::FontRegistry::clear();
 }

@@ -95,6 +95,9 @@ target_compile_definitions(albor-tests PRIVATE ALBOR_DUAL_ENGINE_GRID_UI="${CMAK
 # the dialog corpus proves the two dialog key roles resolve the same way through both paths (§8.3, §16)
 target_compile_definitions(albor-tests PRIVATE ALBOR_DUAL_ENGINE_DIALOG_UI="${CMAKE_CURRENT_SOURCE_DIR}/vectors/dual_engine_dialog.ui")
 
+# the mixed direction corpus proves a bidi literal resolves the same way through both paths (§9.2, §16)
+target_compile_definitions(albor-tests PRIVATE ALBOR_DUAL_ENGINE_BIDI_UI="${CMAKE_CURRENT_SOURCE_DIR}/vectors/dual_engine_bidi.ui")
+
 # the asset fixtures live together, so a generator suite resolves an embedded image from a carried png (§6.4)
 target_compile_definitions(albor-tests PRIVATE ALBOR_TEST_VECTORS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/vectors")
 

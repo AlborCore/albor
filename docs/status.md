@@ -7,13 +7,12 @@ and acceptance contract is [`framework-design.md`](framework-design.md).
 
 ## Pre-release scope
 
-The current external target is a **pre-release**. A stable tag is deliberately withheld while
-the stable-tag blockers below remain open. An accepted item is a documented limitation of the
-pre-release, not a defect that may be raised by a change.
+The current external target is a **pre-release**. The stable-tag blockers below are closed, so a
+stable tag is now a release decision rather than a contract gap. An accepted item is a documented
+limitation of the pre-release, not a defect that may be raised by a change.
 
 | Contract gap | Pre-release | Rationale |
 | --- | --- | --- |
-| GAP-02 (#99) RTL text bidi and caret navigation | blocks stable | layout mirroring ships in every container; the text-level bidi and caret work remains |
 | GAP-03 out-of-process dev service | accepted | Dev-only reload path, independent of the shipped application |
 | GAP-04 full LSP component-aware completion | accepted | Dev tooling; standard definition, symbols and tokens ship |
 | GAP-05 input coalescing, touch/pen, focus scopes | accepted | mouse/keyboard normalization and focus are complete |
@@ -187,7 +186,7 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | Standard widgets | Full | thirty layout elements, including Panel, ComboBox, Image, TextField, ListBox, ScrollView, TabView, RadioGroup, NumericStepper, Menu, MenuItem, MenuBar and ToolBar, plus the declaration-only `ContextMenu`; ComboBox prefers a native `WindowRole::Popup` list and falls back to the in-tree overlay for detached trees |
 | Menu | Full | the shared in-tree card: check, radio, icon, default and accelerator rows; nested submenus with Right/Left/Escape traversal and hover delay; scrolling with `maximum_height`; outside press, trigger toggle and wheel dismissal; the D3D popup surface and its work-area placement stay the ones the platform suite proves (§8, §18.2) |
 | TextField context menu | Full | the standard editing group (undo, redo, cut, copy, paste, select all) and the declarative `ContextMenu` surface compile to a native open-time builder; every request opens a fresh popup at a 1x1 owner-space anchor, closes before the action, and closes on outside press, Escape, hide, disable and teardown; keyboard traversal, `Menu`/`MenuItem` semantics, popup accessibility and automation are the shared #292 substrate (#331, #332, #333), so the feature is portable and adds no platform-specific source (§8.3, §10.1) |
-| Text measurement and shaping | Full | HarfBuzz with DirectWrite resolution; 8 font tests and 4 shaped-run parity tests |
+| Text measurement and shaping | Full | HarfBuzz with DirectWrite resolution over ICU bidi paragraphs: a mixed paragraph is split into level runs, each shaped in its own direction and placed in visual order, and the caret follows the same levels; 8 font tests, 4 shaped-run parity tests and the mixed-direction corpus |
 | `.ui` compiler, parser and typed IR | Full | platform-neutral compiler, built and tested on Windows |
 | Manifest, glue generator and C++ codegen | Full | generated facades build on Windows |
 | Dev runtime and hot swap | Dev/Test | excluded from Release at link time |
@@ -217,7 +216,7 @@ under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov 
 | Semantic tree, explicit/implicit keys | `semantics/` | shipped |
 | Input normalization, focus | `input/`, `focus/` | shipped; event coalescing is an open gap |
 | Layout: measure & arrange, containers | `layout/` | shipped — every container mirrors in the tree's reading direction, and Start/End follow it |
-| Text, measurement, shaping | `text/` | shipped — HarfBuzz shaping, embedded faces and platform font resolvers on all three platforms |
+| Text, measurement, shaping | `text/` | shipped — HarfBuzz shaping over ICU bidi paragraphs, embedded faces, platform font resolvers and the direction-aware caret on all three platforms |
 | Standard widgets | `widgets/` | shipped — thirty layout elements plus the declaration-only `ContextMenu` |
 | Animation core | `animation/` | baseline |
 | Compiler frontend, `.ui` parser, typed IR | `compiler/` | shipped |
