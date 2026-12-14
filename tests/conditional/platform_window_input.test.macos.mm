@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 
 #include <memory>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -26,6 +27,8 @@ namespace
         void on_platform_frame() override {}
 
         void on_platform_event(const Event& event) override {
+            // the event is kept in arrival order, which a sequence of keys is read through (§8.3)
+            recorded.push_back(event);
             // the last event is kept for the ordinary assertions, while the count proves the adapter raised one (§8.3)
             last_event = event;
             events++;
@@ -39,6 +42,9 @@ namespace
 
         // the last normalized event the window raised, which the motion test reads (§8.3)
         Event last_event{};
+
+        // every normalized event in arrival order, which a sequence of keys is read through (§8.3)
+        std::vector<Event> recorded;
 
         // how many normalized events the window raised, which a move raises exactly once (§8.3)
         int events = 0;
@@ -148,4 +154,77 @@ TEST(MacosWindowInput, APointerExitReachesTheFramework) {
     EXPECT_EQ(window.listener.pointer_exits, 1);
     // assert the exit is not a normalized event of its own, because the controller synthesizes a node's leave (§8.3)
     EXPECT_EQ(window.listener.events, 0);
+}
+
+TEST(MacosWindowInput, ATypedKeyReachesTheTree) {
+    // arrange a shown window whose content view receives the key (§5.3, §8.3)
+    InputWindow window = shown_input_window();
+    ASSERT_NE(window.platform, nullptr);
+    ASSERT_NE(window.content, nil);
+    // act press the letter key whose ansi code names A (§8.3)
+    NSEvent* press = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0.0, 0.0) modifierFlags:0 timestamp:0.0 windowNumber:window.window.windowNumber context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
+    ASSERT_NE(press, nil);
+    [window.content keyDown:press];
+    // assert the press reached the tree first, before any commit a live input context appends (§8.3)
+    ASSERT_GE(window.listener.recorded.size(), 1u);
+    EXPECT_EQ(window.listener.recorded[0].kind, EventKind::KeyDown);
+    EXPECT_EQ(window.listener.recorded[0].key, Key::A);
+}
+
+TEST(MacosWindowInput, ACommittedTextReachesTheTree) {
+    // arrange a shown window whose content view is the text input client appkit commits through (§5.3, §8.3)
+    InputWindow window = shown_input_window();
+    ASSERT_NE(window.platform, nullptr);
+    ASSERT_NE(window.content, nil);
+    // act commit the text a focused input context hands the client, which is the method the protocol names (§8.3)
+    [(id<NSTextInputClient>)window.content insertText:@"a" replacementRange:NSMakeRange(NSNotFound, 0)];
+    // assert the committed text reached the tree as the text a field inserts (§8.3)
+    ASSERT_EQ(window.listener.events, 1);
+    EXPECT_EQ(window.listener.last_event.kind, EventKind::TextInput);
+    EXPECT_EQ(window.listener.last_event.text, "a");
+}
+
+TEST(MacosWindowInput, ANamedKeysCommitNoText) {
+    // arrange a shown window whose content view receives the named keys a field never types (§5.3, §8.3)
+    InputWindow window = shown_input_window();
+    ASSERT_NE(window.platform, nullptr);
+    ASSERT_NE(window.content, nil);
+    // act press tab, return, escape and the forward delete key, which appkit routes as editing commands (§8.3)
+    NSEvent* tab = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0.0, 0.0) modifierFlags:0 timestamp:0.0 windowNumber:window.window.windowNumber context:nil characters:@"\t" charactersIgnoringModifiers:@"\t" isARepeat:NO keyCode:48];
+    NSEvent* enter = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0.0, 0.0) modifierFlags:0 timestamp:0.0 windowNumber:window.window.windowNumber context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36];
+    NSEvent* escape = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0.0, 0.0) modifierFlags:0 timestamp:0.0 windowNumber:window.window.windowNumber context:nil characters:@"\x1b" charactersIgnoringModifiers:@"\x1b" isARepeat:NO keyCode:53];
+    NSEvent* forward_delete = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0.0, 0.0) modifierFlags:0 timestamp:0.0 windowNumber:window.window.windowNumber context:nil characters:@"\x7f" charactersIgnoringModifiers:@"\x7f" isARepeat:NO keyCode:117];
+    ASSERT_NE(tab, nil);
+    ASSERT_NE(enter, nil);
+    ASSERT_NE(escape, nil);
+    ASSERT_NE(forward_delete, nil);
+    [window.content keyDown:tab];
+    [window.content keyDown:enter];
+    [window.content keyDown:escape];
+    [window.content keyDown:forward_delete];
+    // assert every named key arrived as its own key event and none of them committed text (§8.3)
+    ASSERT_EQ(window.listener.recorded.size(), 4u);
+    EXPECT_EQ(window.listener.recorded[0].kind, EventKind::KeyDown);
+    EXPECT_EQ(window.listener.recorded[0].key, Key::Tab);
+    EXPECT_EQ(window.listener.recorded[1].kind, EventKind::KeyDown);
+    EXPECT_EQ(window.listener.recorded[1].key, Key::Return);
+    EXPECT_EQ(window.listener.recorded[2].kind, EventKind::KeyDown);
+    EXPECT_EQ(window.listener.recorded[2].key, Key::Escape);
+    EXPECT_EQ(window.listener.recorded[3].kind, EventKind::KeyDown);
+    EXPECT_EQ(window.listener.recorded[3].key, Key::Delete);
+}
+
+TEST(MacosWindowInput, ABackspaceKeyCommitsNoText) {
+    // arrange a shown window whose content view receives the key (§5.3, §8.3)
+    InputWindow window = shown_input_window();
+    ASSERT_NE(window.platform, nullptr);
+    ASSERT_NE(window.content, nil);
+    // act press the backspace key, which appkit routes as an editing command rather than as text (§8.3)
+    NSEvent* press = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSMakePoint(0.0, 0.0) modifierFlags:0 timestamp:0.0 windowNumber:window.window.windowNumber context:nil characters:@"\x7f" charactersIgnoringModifiers:@"\x7f" isARepeat:NO keyCode:51];
+    ASSERT_NE(press, nil);
+    [window.content keyDown:press];
+    // assert the key reached the tree and the command it carries committed no text (§8.3)
+    ASSERT_EQ(window.listener.events, 1);
+    EXPECT_EQ(window.listener.last_event.kind, EventKind::KeyDown);
+    EXPECT_EQ(window.listener.last_event.key, Key::Backspace);
 }

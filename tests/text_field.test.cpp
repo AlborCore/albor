@@ -6740,3 +6740,97 @@ TEST(TextFieldContextMenuChecks, AFieldWithoutABindingEngineDoesNotBuildMenus) {
     EXPECT_TRUE(claimed);
     EXPECT_EQ(host.opens, 0U);
 }
+
+TEST(TextFieldCommitChecks, AControlCodeCommitIsRefused) {
+    // arrange a field holding text whose caret sits at the end (§8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "abc");
+    field.set_caret(3);
+    std::size_t changes = 0;
+    field.set_on_change([&changes](const std::string&) { changes++; });
+    Event commit{.kind = EventKind::TextInput, .text = "\x08"};
+    // act deliver the backspace code a win32 character message carries (§8.3)
+    field.dispatch_event(commit);
+    // assert the field refused a code that names a key, so the value and the caret stay (§8.3)
+    EXPECT_EQ(field.value(), "abc");
+    EXPECT_EQ(field.caret(), 3u);
+    EXPECT_EQ(changes, 0u);
+    // assert a refused commit is no edit to answer, which leaves the event unclaimed (§8.3)
+    EXPECT_FALSE(commit.handled);
+}
+
+TEST(TextFieldCommitChecks, AControlCodeInsideATextIsRefused) {
+    // arrange a field holding text whose caret sits at the end (§8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "abc");
+    field.set_caret(3);
+    Event commit{.kind = EventKind::TextInput, .text = std::string("a\bb")};
+    // act deliver a commit that mixes text with a code no field holds (§8.3)
+    field.dispatch_event(commit);
+    // assert the whole commit is refused, because a field inserts its text or nothing at all (§8.3)
+    EXPECT_EQ(field.value(), "abc");
+    EXPECT_EQ(field.caret(), 3u);
+}
+
+TEST(TextFieldCommitChecks, AControlCodeCommitKeepsTheSelection) {
+    // arrange a field whose whole text is selected, which a commit would replace (§8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "abc");
+    field.set_selection(0, 3);
+    Event commit{.kind = EventKind::TextInput, .text = "\x08"};
+    // act deliver the backspace code a win32 character message carries (§8.3)
+    field.dispatch_event(commit);
+    // assert the refused commit kept the selection, because a strip would have deleted the whole span (§8.3)
+    EXPECT_EQ(field.value(), "abc");
+    EXPECT_EQ(field.selection_start(), 0u);
+    EXPECT_EQ(field.selection_end(), 3u);
+    EXPECT_TRUE(field.has_selection());
+}
+
+TEST(TextFieldCommitChecks, ADeleteControlCommitIsRefused) {
+    // arrange a field holding text whose caret sits at the end (§8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "abc");
+    field.set_caret(3);
+    Event commit{.kind = EventKind::TextInput, .text = "\x7f"};
+    // act deliver the delete control a win32 character message carries for the forward delete key (§8.3)
+    field.dispatch_event(commit);
+    // assert the delete control is a code no field holds, so the value and the caret stay (§8.3)
+    EXPECT_EQ(field.value(), "abc");
+    EXPECT_EQ(field.caret(), 3u);
+}
+
+TEST(TextFieldCommitChecks, ATabCommitIsText) {
+    // arrange a field holding text whose caret sits at the end (§8.3)
+    EditingTextEngine engine;
+    TextField field(nullptr, &engine, "ab");
+    field.set_caret(2);
+    Event commit{.kind = EventKind::TextInput, .text = "\t"};
+    // act commit the tab a paste or an input method may carry (§8.3)
+    field.dispatch_event(commit);
+    // assert a tab is text a field holds, which the control rule does not refuse (§8.3)
+    EXPECT_EQ(field.value(), "ab\t");
+    EXPECT_EQ(field.caret(), 3u);
+    EXPECT_TRUE(commit.handled);
+}
+
+TEST(TextFieldCommitChecks, ABackspaceIsOneEditAfterTheLegacyCommit) {
+    // arrange a field holding the name a form collected, with its history bound and a caret at the end (§8.3, §18)
+    EditingTextEngine engine;
+    UndoStack stack;
+    TextField field(nullptr, &engine, "John");
+    field.bind_undo_stack(&stack);
+    field.set_caret(4);
+    std::size_t changes = 0;
+    field.set_on_change([&changes](const std::string&) { changes++; });
+    Event backspace{.kind = EventKind::KeyDown, .key = Key::Backspace};
+    Event legacy{.kind = EventKind::TextInput, .text = "\x08"};
+    // act remove the last character and then deliver the character message win32 posts for the same key (§8.3)
+    field.dispatch_event(backspace);
+    field.dispatch_event(legacy);
+    // assert one backspace is one removal and one change, not a removal followed by a code (§8.3, §18)
+    EXPECT_EQ(field.value(), "Joh");
+    EXPECT_EQ(field.caret(), 3u);
+    EXPECT_EQ(changes, 1u);
+    EXPECT_EQ(stack.depth(), 1u);
+}

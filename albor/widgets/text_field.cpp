@@ -50,6 +50,21 @@ namespace albor
 
         // report whether a byte is whitespace, the fallback word boundary of §8.3
         bool is_space_byte(char value) { return value == ' ' || value == '\t' || value == '\n' || value == '\r' || value == '\v' || value == '\f'; }
+
+        // report whether a byte is a control code a field cannot hold, where a tab and the hard breaks are text (§8.3)
+        bool is_unholdable_control(unsigned char byte) { return byte == 0x7F || (byte < 0x20 && byte != '\t' && byte != '\n' && byte != '\v' && byte != '\f' && byte != '\r'); }
+
+        // report whether a committed text carries such a byte, which names a key rather than a character (§8.3)
+        bool holds_control_code(std::string_view text) {
+            // a control byte stands for a code point of its own, because no utf8 continuation byte is (§9.1)
+            for (const char byte : text) {
+                // one unholdable code refuses the whole commit, because a field inserts text or nothing at all (§8.3)
+                if (is_unholdable_control(static_cast<unsigned char>(byte)))
+                    return true;
+            }
+            // every byte belongs to text the field holds, which is what a commit carries (§9.1)
+            return false;
+        }
     } // namespace
 
     TextField::TextField(BindingEngine* engine, TextEngine* text_engine, std::string value, std::string explicit_id) :
@@ -735,6 +750,9 @@ namespace albor
                 return;
             // an empty commit inserts nothing, which is not an edit to answer (§8.3)
             if (event.text.empty())
+                return;
+            // a commit that carries a control code names a key rather than text, which no field holds (§8.3)
+            if (holds_control_code(event.text))
                 return;
             // the event is claimed, so no ancestor reacts to the same text (§8.3)
             event.handled = true;

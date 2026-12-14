@@ -299,6 +299,13 @@ text and is not claimed.
 refused. A single-line field strips every hard-break sequence of a pasted run; a multi-line field
 keeps them and records one undo step for the paste.
 
+A commit carries text, not key codes. A named key's character and a C0 control code other than a
+tab or a line break never become text: a `TextInput` that holds one is refused, so the value, the
+caret, the selection and the undo history stay as they were. A printable character is text whatever
+chord produced it, which keeps an `option`/`alt` accent and an AltGr layout working. The Win32
+adapter drops the character the system posts for a named key and the control code it posts for a Ctrl
+chord, which is the rule the Wayland and X11 adapters already apply through `text_from_key`.
+
 From C++:
 
 ```cpp
