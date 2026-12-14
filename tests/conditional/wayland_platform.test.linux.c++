@@ -1333,6 +1333,7 @@ TEST(WaylandPlatform, AKeyCommitsTheTextItTypes) {
     // act, assert a named key and an accelerator chord commit no text (§8.3)
     EXPECT_TRUE(linux_platform::text_from_key(plain, "\r", 1).empty());
     EXPECT_TRUE(linux_platform::text_from_key(plain, "\t", 1).empty());
+    EXPECT_TRUE(linux_platform::text_from_key(plain, "\b", 1).empty());
     EXPECT_TRUE(linux_platform::text_from_key(plain, "\x7f", 1).empty());
     EXPECT_TRUE(linux_platform::text_from_key(chorded, "c", 1).empty());
     EXPECT_TRUE(linux_platform::text_from_key(plain, nullptr, 0).empty());
