@@ -14,8 +14,11 @@
 
 #include <hb-ot.h>
 #include <hb.h>
+#include <unicode/ubidi.h>
 #include <unicode/ubrk.h>
 #include <unicode/utext.h>
+#include <unicode/utf16.h>
+#include <unicode/utf8.h>
 
 #include "albor/core/file_bytes.h"
 #include "albor/render/font_handle.h"
@@ -462,7 +465,244 @@ namespace albor::harfbuzz
 
     namespace
     {
-        ShapedRun::Line shape_range(const ResolvedFace& face, bool draws_platform, std::string_view text, std::size_t start, std::size_t end, float font_size, TextDirection direction) {
+        // one uax #9 paragraph, which resolves the levels a row's visual runs are read from (§9.2)
+        class BidiParagraph
+        {
+        public:
+            // the byte span of one visual run and the direction it reads in (§9.2)
+            struct VisualRun
+            {
+                // the first byte of the run and the byte past its last character (§9.2)
+                std::size_t start = 0;
+                std::size_t end = 0;
+
+                // whether the run reads right to left, which sets its buffer direction (§9.2)
+                bool rtl = false;
+            };
+
+            // resolve the base direction and levels over a paragraph span of the text (§9.2)
+            BidiParagraph(std::string_view text, std::size_t start, std::size_t end, TextDirection direction);
+            // the icu object belongs to the paragraph, so it is released here (§9.2)
+            ~BidiParagraph();
+            // a paragraph owns its icu object, so copying it would release the same one twice (§9.2)
+            BidiParagraph(const BidiParagraph&) = delete;
+            // the same ownership is why a copy assignment is refused (§9.2)
+            BidiParagraph& operator=(const BidiParagraph&) = delete;
+            // a paragraph moves into the list the measure builds, which transfers the owned object (§9.2)
+            BidiParagraph(BidiParagraph&& other) noexcept;
+            // the same transfer is what a vector reallocation calls (§9.2)
+            BidiParagraph& operator=(BidiParagraph&& other) noexcept;
+
+            // report whether uax #9 resolved the paragraph, because an unresolved one falls back to a single run (§9.2)
+            [[nodiscard]] bool resolved() const { return m_paragraph != nullptr; }
+
+            // the first byte of the paragraph, which a row is looked up by (§9.2)
+            [[nodiscard]] std::size_t start() const { return m_start; }
+
+            // the byte past the paragraph, which a row is looked up by (§9.2)
+            [[nodiscard]] std::size_t end() const { return m_end; }
+
+            // the visual runs of a row in visual order, which is the order the runs are placed in (§9.2)
+            [[nodiscard]] std::vector<VisualRun> visual_runs(std::size_t start, std::size_t end) const;
+
+        private:
+            // the utf16 index a paragraph byte offset stands at, which a run boundary is converted with (§9.2)
+            [[nodiscard]] std::int32_t index_for_byte(std::size_t byte) const;
+
+            // the first byte of the paragraph (§9.2)
+            std::size_t m_start = 0;
+
+            // the byte past the paragraph (§9.2)
+            std::size_t m_end = 0;
+
+            // the utf16 form of the paragraph, which icu reads the levels from (§9.2)
+            std::vector<UChar> m_units;
+
+            // the byte each utf16 index starts at, which turns a run boundary back into a byte (§9.2)
+            std::vector<std::size_t> m_byte_for_index;
+
+            // the icu object that resolved the levels, and null when uax #9 refused the text (§9.2)
+            UBiDi* m_paragraph = nullptr;
+        };
+
+        BidiParagraph::BidiParagraph(std::string_view text, std::size_t start, std::size_t end, TextDirection direction) :
+            m_start(start), m_end(end) {
+            // the utf16 form and its byte map are built together, because a run boundary needs both (§9.2)
+            std::int32_t index = static_cast<std::int32_t>(start);
+            while (index < static_cast<std::int32_t>(end)) {
+                // the character begins at the byte the decoder starts at, which a run boundary may name (§9.2)
+                const std::size_t byte = static_cast<std::size_t>(index);
+                UChar32 code_point = 0;
+                // the decoder reads one whole character, which is the unit both encodings agree on (§9.2)
+                U8_NEXT(text.data(), index, static_cast<std::int32_t>(text.size()), code_point);
+                // a byte that opens no character becomes the replacement, so the levels stay aligned with the bytes (§9.2)
+                if (code_point < 0)
+                    code_point = 0xFFFD;
+                // the character begins at the byte the decoder started at (§9.2)
+                m_byte_for_index.push_back(byte);
+                // an astral character occupies two utf16 units, which both start at the same byte (§9.2)
+                if (code_point > 0xFFFF) {
+                    m_byte_for_index.push_back(byte);
+                    m_units.push_back(U16_LEAD(code_point));
+                    m_units.push_back(U16_TRAIL(code_point));
+                    continue;
+                }
+                m_units.push_back(static_cast<UChar>(code_point));
+            }
+            // the end of the paragraph is the byte past its last character, which a run boundary may name (§9.2)
+            m_byte_for_index.push_back(end);
+            // the paragraph opens once, so the levels are resolved a single time for every row it holds (§9.2)
+            m_paragraph = ubidi_open();
+            // a paragraph that would not open leaves the text unresolved, which falls back to a single run (§9.2)
+            if (m_paragraph == nullptr)
+                return;
+            // the declared direction is the paragraph level, while an inherited one reads the first strong one (§9.2)
+            UBiDiLevel level = UBIDI_DEFAULT_LTR;
+            if (direction == TextDirection::Ltr)
+                level = UBIDI_LTR;
+            else if (direction == TextDirection::Rtl)
+                level = UBIDI_RTL;
+            UErrorCode status = U_ZERO_ERROR;
+            // the levels are resolved over the whole paragraph, because a row's runs depend on its context (§9.2)
+            ubidi_setPara(m_paragraph, m_units.data(), static_cast<std::int32_t>(m_units.size()), level, nullptr, &status);
+            // a paragraph uax #9 refused is released, so an unresolved paragraph owns nothing (§9.2)
+            if (U_FAILURE(status)) {
+                ubidi_close(m_paragraph);
+                m_paragraph = nullptr;
+            }
+        }
+
+        BidiParagraph::BidiParagraph(BidiParagraph&& other) noexcept :
+            m_start(other.m_start), m_end(other.m_end), m_units(std::move(other.m_units)), m_byte_for_index(std::move(other.m_byte_for_index)), m_paragraph(other.m_paragraph) {
+            // the moved from paragraph owns no icu object, so releasing it twice is impossible (§9.2)
+            other.m_paragraph = nullptr;
+        }
+
+        BidiParagraph& BidiParagraph::operator=(BidiParagraph&& other) noexcept {
+            // a paragraph assigned over itself has nothing to transfer (§9.2)
+            if (this == &other)
+                return *this;
+            // the object this paragraph owned is released before another replaces it (§9.2)
+            if (m_paragraph != nullptr)
+                ubidi_close(m_paragraph);
+            m_start = other.m_start;
+            m_end = other.m_end;
+            m_units = std::move(other.m_units);
+            m_byte_for_index = std::move(other.m_byte_for_index);
+            m_paragraph = other.m_paragraph;
+            // the moved from paragraph owns no icu object, so releasing it twice is impossible (§9.2)
+            other.m_paragraph = nullptr;
+            return *this;
+        }
+
+        BidiParagraph::~BidiParagraph() {
+            // the icu object is released when it was opened, which an unresolved paragraph never did (§9.2)
+            if (m_paragraph != nullptr)
+                ubidi_close(m_paragraph);
+        }
+
+        std::int32_t BidiParagraph::index_for_byte(std::size_t byte) const {
+            // the map is ordered, so the first index the byte reaches is the one it stands at (§9.2)
+            const auto found = std::lower_bound(m_byte_for_index.begin(), m_byte_for_index.end(), byte);
+            // an offset past the paragraph clamps to its end, which is the only index that may stand there (§9.2)
+            const std::size_t index = static_cast<std::size_t>(found - m_byte_for_index.begin());
+            return static_cast<std::int32_t>(std::min(index, m_byte_for_index.size() - 1));
+        }
+
+        std::vector<BidiParagraph::VisualRun> BidiParagraph::visual_runs(std::size_t start, std::size_t end) const {
+            // a paragraph uax #9 refused offers no runs, which is what falls back to a single guessed run (§9.2)
+            if (m_paragraph == nullptr)
+                return {};
+            // the row is converted into the indices the paragraph resolved its levels at (§9.2)
+            const std::int32_t first = index_for_byte(start);
+            const std::int32_t limit = index_for_byte(end);
+            // a row with no character has no run to shape (§9.2)
+            if (first >= limit)
+                return {};
+            // the line object reorders the paragraph's levels for this row, which is uax #9 L1 and L2 per row (§9.2)
+            std::unique_ptr<UBiDi, decltype(&ubidi_close)> line(ubidi_open(), &ubidi_close);
+            // a line that would not open leaves the row unresolved, which falls back to a single run (§9.2)
+            if (line == nullptr)
+                return {};
+            UErrorCode status = U_ZERO_ERROR;
+            // the row is attached to the paragraph, which does not copy the text (§9.2)
+            ubidi_setLine(m_paragraph, first, limit, line.get(), &status);
+            // a refused row leaves the runs empty, which the caller fills with a single run (§9.2)
+            if (U_FAILURE(status))
+                return {};
+            // the runs are counted once, because the walk below reads each of them (§9.2)
+            const std::int32_t count = ubidi_countRuns(line.get(), &status);
+            // a refused count reports no run, which the caller falls back on (§9.2)
+            if (U_FAILURE(status))
+                return {};
+            // every visual run carries the byte span and the direction it is shaped in (§9.2)
+            std::vector<VisualRun> runs;
+            runs.reserve(static_cast<std::size_t>(count));
+            for (std::int32_t index = 0; index < count; index++) {
+                // the start and length are line relative indices, which the paragraph map turns back into bytes (§9.2)
+                std::int32_t run_start = 0;
+                std::int32_t run_length = 0;
+                const UBiDiDirection direction = ubidi_getVisualRun(line.get(), index, &run_start, &run_length);
+                // a run with no byte has nothing to shape, because an empty run cannot be shaped at all (§9.2)
+                if (run_length <= 0)
+                    continue;
+                // the run joins the row in visual order, which is the order the line object returned it in (§9.2)
+                runs.push_back(VisualRun{.start = m_byte_for_index[static_cast<std::size_t>(first + run_start)], .end = m_byte_for_index[static_cast<std::size_t>(first + run_start + run_length)], .rtl = direction == UBIDI_RTL});
+            }
+            return runs;
+        }
+    } // namespace
+
+    namespace
+    {
+        // shape one level run in its own direction, which the row places in visual order (§9.2)
+        void shape_run(const ResolvedFace& face, std::string_view text, std::size_t start, std::size_t end, float font_size, TextDirection direction, ShapedRun::Line& line) {
+            // the buffer carries the run and its properties, and is destroyed by the unique pointer (§9.1)
+            std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)> buffer(hb_buffer_create(), &hb_buffer_destroy);
+            // the run's bytes are added as utf8, so every cluster stays a byte offset into the text (§9.1)
+            hb_buffer_add_utf8(buffer.get(), text.data() + start, static_cast<int>(end - start), 0, -1);
+            // the language is pinned to the fixed locale, because an ambient language would break identity (§15, AD-34)
+            hb_buffer_set_language(buffer.get(), hb_language_from_string(LINE_BREAK_LOCALE, -1));
+            // the guess fills in the script from the run's contents, which is what selects the right features (§9.1)
+            hb_buffer_guess_segment_properties(buffer.get());
+            // a declared direction overrides the guess, while an inherited one leaves the content its say (§9.2)
+            if (direction != TextDirection::Inherit)
+                hb_buffer_set_direction(buffer.get(), direction == TextDirection::Rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
+            // the size is set in points because the font scales its own positions to it (§9.1, AD-27)
+            hb_font_set_scale(face.font, static_cast<int>(font_size * 64.0f), static_cast<int>(font_size * 64.0f));
+            // the shaping pass itself, which produces the glyph ids and their positions (§9.1)
+            hb_shape(face.font, buffer.get(), nullptr, 0);
+            // the shaped output, which carries one entry per glyph (§9.1)
+            unsigned glyph_count = 0;
+            hb_glyph_info_t* glyphs = hb_buffer_get_glyph_infos(buffer.get(), &glyph_count);
+            // the positions are read beside the glyphs, because one position describes one glyph (§9.1)
+            hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer.get(), &glyph_count);
+            // the direction the buffer was shaped in is what each glyph records, because a caret reads it (§9.2)
+            const bool rtl = hb_buffer_get_direction(buffer.get()) == HB_DIRECTION_RTL;
+            // the advance starts where the runs before this one left the pen, which places the run in the row (§9.2)
+            float advance = line.width;
+            // the glyphs are reserved, because the shaped output reports how many there are (§9.1)
+            line.glyphs.reserve(line.glyphs.size() + static_cast<std::size_t>(glyph_count));
+            for (unsigned index = 0; index < glyph_count; index++) {
+                // each glyph contributes its index and its offset from the accumulated pen (§9.1)
+                const hb_glyph_position_t& position = positions[index];
+                // the offset is scaled into logical pixels, because the run is measured in them (§9.1, AD-27)
+                const float offset_x = static_cast<float>(position.x_offset) / 64.0f;
+                // the vertical offset is the same scale, and is rare but a diacritic needs it (§9.1)
+                const float offset_y = static_cast<float>(position.y_offset) / 64.0f;
+                // the glyph carries the absolute byte it came from, which the run's start restores (§9.1)
+                const std::uint32_t cluster = glyphs[index].cluster + static_cast<std::uint32_t>(start);
+                // the glyph is recorded where the pen sits, carrying the byte it came from and its direction (§9.1, §9.2)
+                line.glyphs.push_back(ShapedGlyph{.id = glyphs[index].codepoint, .position = Point{.x = advance + offset_x, .y = -offset_y}, .cluster = cluster, .rtl = rtl});
+                // the pen advances by this glyph's advance, which is what lays the next one out (§9.1)
+                advance += static_cast<float>(position.x_advance) / 64.0f;
+            }
+            // the line's advance is where the run ended, which the next run starts at (§9.2)
+            line.width = advance;
+        }
+
+        // shape one row, splitting it into level runs shaped in their own direction and placed visually (§9.2)
+        ShapedRun::Line shape_row(const ResolvedFace& face, bool draws_platform, std::string_view text, const BidiParagraph* paragraph, std::size_t start, std::size_t end, float font_size, TextDirection direction) {
             // the row carries the metrics of its line even when it holds no glyph, which a blank row needs (§9.1)
             ShapedRun::Line line;
             // an embedded run carries no font, because the renderer draws its glyphs as outlines (§15, AD-34)
@@ -480,46 +720,17 @@ namespace albor::harfbuzz
             // a range that holds no byte shapes no glyph, so the empty row is returned with its metrics (§9.1)
             if (end <= start)
                 return line;
-            // the buffer carries the row and its properties, and is destroyed by the unique pointer (§9.1)
-            std::unique_ptr<hb_buffer_t, decltype(&hb_buffer_destroy)> buffer(hb_buffer_create(), &hb_buffer_destroy);
-            // the row's bytes are added as utf8, and the script and direction are guessed from them (§9.1)
-            hb_buffer_add_utf8(buffer.get(), text.data() + start, static_cast<int>(end - start), 0, -1);
-            // the language is pinned to the fixed locale, because an ambient language would break identity (§15, AD-34)
-            hb_buffer_set_language(buffer.get(), hb_language_from_string(LINE_BREAK_LOCALE, -1));
-            // the guess fills in script, language and direction from the buffer's contents (§9.1)
-            hb_buffer_guess_segment_properties(buffer.get());
-            // a declared direction overrides the guess, while an inherited one leaves the content-derived direction (§9.2)
-            if (direction != TextDirection::Inherit)
-                hb_buffer_set_direction(buffer.get(), direction == TextDirection::Rtl ? HB_DIRECTION_RTL : HB_DIRECTION_LTR);
-            // the size is set in points because the font scales its own positions to it (§9.1, AD-27)
-            hb_font_set_scale(face.font, static_cast<int>(font_size * 64.0f), static_cast<int>(font_size * 64.0f));
-            // the shaping pass itself, which produces the glyph ids and their positions (§9.1)
-            hb_shape(face.font, buffer.get(), nullptr, 0);
-            // the shaped output, which carries one entry per glyph (§9.1)
-            unsigned glyph_count = 0;
-            hb_glyph_info_t* glyphs = hb_buffer_get_glyph_infos(buffer.get(), &glyph_count);
-            // the positions are read beside the glyphs, because one position describes one glyph (§9.1)
-            hb_glyph_position_t* positions = hb_buffer_get_glyph_positions(buffer.get(), &glyph_count);
-            // the advance is accumulated in design units, because harfbuzz reports positions in them (§9.1)
-            float advance = 0.0f;
-            // the glyphs are reserved, because the shaped output reports how many there are (§9.1)
-            line.glyphs.reserve(static_cast<std::size_t>(glyph_count));
-            for (unsigned index = 0; index < glyph_count; index++) {
-                // each glyph contributes its index and its offset from the accumulated pen (§9.1)
-                const hb_glyph_position_t& position = positions[index];
-                // the offset is scaled into logical pixels, because the run is measured in them (§9.1, AD-27)
-                const float offset_x = static_cast<float>(position.x_offset) / 64.0f;
-                // the vertical offset is the same scale, and is rare but a diacritic needs it (§9.1)
-                const float offset_y = static_cast<float>(position.y_offset) / 64.0f;
-                // the glyph carries the absolute byte it came from, which the row's start restores (§9.1)
-                const std::uint32_t cluster = glyphs[index].cluster + static_cast<std::uint32_t>(start);
-                // the glyph is recorded where the pen currently sits, carrying the byte it came from (§9.1)
-                line.glyphs.push_back(ShapedGlyph{.id = glyphs[index].codepoint, .position = Point{.x = advance + offset_x, .y = -offset_y}, .cluster = cluster});
-                // the pen advances by this glyph's advance, which is what lays the next one out (§9.1)
-                advance += static_cast<float>(position.x_advance) / 64.0f;
+            // the visual runs of the row are what the shaper shapes one at a time, in the order they are placed (§9.2)
+            const std::vector<BidiParagraph::VisualRun> runs = paragraph != nullptr ? paragraph->visual_runs(start, end) : std::vector<BidiParagraph::VisualRun>{};
+            // a row uax #9 could not split is shaped as one run, which is the fallback that never loses text (§9.2)
+            if (runs.empty()) {
+                // the fallback knows only the declared direction, while an inherited one defers to the shaper (§9.2)
+                shape_run(face, text, start, end, font_size, direction, line);
+                return line;
             }
-            // the line's advance is where a caret stands past its last glyph (§9.1)
-            line.width = advance;
+            // every run is shaped in its own direction and placed after the runs before it, which is visual order (§9.2)
+            for (const BidiParagraph::VisualRun& run : runs)
+                shape_run(face, text, run.start, run.end, font_size, run.rtl ? TextDirection::Rtl : TextDirection::Ltr, line);
             return line;
         }
     } // namespace
@@ -540,6 +751,11 @@ namespace albor::harfbuzz
     TextLayout HarfbuzzTextEngine::measure(std::string_view text, float max_width, float font_size, const FontSpec& spec) const {
         // the family and size overload lets the text pick its direction, which a call site that names none gets (§9.2)
         return measure(text, max_width, font_size, spec, TextDirection::Inherit);
+    }
+
+    TextLayout HarfbuzzTextEngine::measure(std::string_view text, float max_width, float font_size, TextDirection direction) const {
+        // the engine's own selection carries the weight it was built with, which a call naming no family means (§9.1)
+        return measure(text, max_width, font_size, m_state->default_selection, direction);
     }
 
     TextLayout HarfbuzzTextEngine::measure(std::string_view text, float max_width, float font_size, const FontSpec& spec, TextDirection direction) const {
@@ -615,6 +831,24 @@ namespace albor::harfbuzz
         const bool bounded = max_width > 0.0f && max_width < UNBOUNDED_WIDTH;
         // the byte offsets a line may break at and whether each is mandatory, which ICU answers over the text (§9.1)
         const std::vector<std::pair<std::size_t, bool>> offsets = line_break_offsets(text);
+        // the uax #9 paragraphs of the text, which a hard break ends and a row's runs are read from (§9.2)
+        std::vector<BidiParagraph> paragraphs;
+        // the first byte of the paragraph being collected, which a hard break moves past itself (§9.2)
+        std::size_t paragraph_start = 0;
+        for (const std::pair<std::size_t, bool>& offset : offsets) {
+            // a soft break stays inside its paragraph, so only a mandatory one ends it (§9.2)
+            if (!offset.second)
+                continue;
+            // the paragraph ends where the break starts, because the break byte shapes no glyph (§9.1)
+            const std::size_t break_start = hard_line_break_start_before(text, offset.first);
+            paragraphs.emplace_back(text, paragraph_start, break_start, direction);
+            // the next paragraph begins past the whole break sequence (§9.2)
+            paragraph_start = offset.first;
+        }
+        // the text past the last hard break is a paragraph of its own, which may hold the final row (§9.2)
+        paragraphs.emplace_back(text, paragraph_start, text.size(), direction);
+        // the paragraph the current row belongs to, which advances with the rows because both are ordered (§9.2)
+        std::size_t paragraph_index = 0;
         // the offset from the run origin the next row's baseline sits at, which stacks the rows (§8.2)
         float pen_y = 0.0f;
         // the greedy walk starts at the first byte and lays one row at a time until the text ends (§8.2)
@@ -622,6 +856,11 @@ namespace albor::harfbuzz
         while (line_start < text.size()) {
             // the furthest break that ends this row, which the walk below settles (§8.2)
             std::size_t line_end = line_start;
+            // the paragraph the row starts in, which advances because the rows are in text order (§9.2)
+            while (paragraph_index + 1 < paragraphs.size() && paragraphs[paragraph_index].end() <= line_start)
+                paragraph_index++;
+            // the paragraph that holds the row, which a row that is only a break does not need (§9.2)
+            const BidiParagraph* paragraph = paragraph_index < paragraphs.size() ? &paragraphs[paragraph_index] : nullptr;
             if (!bounded) {
                 // an unbounded run ends only at a mandatory break, because no ceiling forces a soft one (§9.1)
                 for (const std::pair<std::size_t, bool>& offset : offsets) {
@@ -644,7 +883,7 @@ namespace albor::harfbuzz
                     // the candidate is measured over the glyphs it would draw, which drop its break byte (§8.2)
                     const std::size_t probe_end = trim_row_end(text, line_start, offset.first, true);
                     // the probe is the row the candidate would produce (§8.2)
-                    const ShapedRun::Line probe = shape_range(*face, typeface != nullptr, text, line_start, probe_end, font_size, direction);
+                    const ShapedRun::Line probe = shape_row(*face, typeface != nullptr, text, paragraph, line_start, probe_end, font_size, direction);
                     // a probe that fits is kept, and the first is always kept so the walk always advances (§8.2)
                     if (probe.width <= max_width || line_end == line_start) {
                         line_end = offset.first;
@@ -664,7 +903,7 @@ namespace albor::harfbuzz
             // the row draws the glyphs before its break, which keeps a newline out of the run (§9.1)
             const std::size_t content_end = trim_row_end(text, line_start, line_end, bounded);
             // the settled row is shaped over its glyph range, because the break byte is not a glyph (§9.1)
-            ShapedRun::Line row = shape_range(*face, typeface != nullptr, text, line_start, content_end, font_size, direction);
+            ShapedRun::Line row = shape_row(*face, typeface != nullptr, text, paragraph, line_start, content_end, font_size, direction);
             // the span ends at the break, so the next row starts where this one broke (§9.1)
             row.end_byte = line_end;
             // the row's baseline sits under every row before it, which stacks the rows down the run (§8.2)

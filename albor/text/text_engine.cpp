@@ -18,6 +18,11 @@ namespace albor
         }
     } // namespace
 
+    TextDirection text_direction_for(ReadingDirection direction) {
+        // a right-to-left tree declares its paragraphs right to left, which is what reorders a mixed row (§9.2)
+        return direction == ReadingDirection::RightToLeft ? TextDirection::Rtl : TextDirection::Ltr;
+    }
+
     void set_text_engine_factory(TextEngineFactory factory) {
         // the factory replaces the previous one, because the framework measures through exactly one engine (§9.1)
         state().factory = std::move(factory);

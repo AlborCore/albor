@@ -45,6 +45,7 @@
 #include "albor/widgets/tab_view.h"
 #include "albor/widgets/text_field.h"
 #include "albor/window/popup_host.h"
+#include "dual_engine_bidi.h"
 #include "dual_engine_choices.h"
 #include "dual_engine_controls.h"
 #include "dual_engine_dialog.h"
@@ -1504,6 +1505,45 @@ TEST(DevReloadChecks, ACompiledDialogFormAndTheDevIrAgreeOnTheSameUi) {
     EXPECT_TRUE(ir_default->is_default());
     EXPECT_FALSE(compiled_default->is_cancel());
     EXPECT_FALSE(ir_default->is_cancel());
+}
+
+TEST(DevReloadChecks, ACompiledMixedDirectionFormAndTheDevIrAgreeOnTheSameUi) {
+    // arrange the same mixed direction ui source compiled into a facade and serialized into the dev ir (§16, AD-25)
+    std::ifstream file(ALBOR_DUAL_ENGINE_BIDI_UI, std::ios::binary);
+    ASSERT_TRUE(file.good());
+    const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    albor::compiler::DiagnosticList diagnostics;
+    const std::vector<albor::compiler::Token> tokens = albor::compiler::Lexer(source, diagnostics).tokenize();
+    const albor::compiler::SourceFile parsed = albor::compiler::Parser(tokens, diagnostics).parse();
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const std::optional<IrNode> definition = albor::compiler::serialize_component(parsed.components.front());
+    ASSERT_TRUE(definition.has_value());
+    // the compiled path builds the facade, which is the production output (§11.3)
+    BindingEngine engine;
+    TestTextEngine text;
+    DualEngineBidi bidi(&engine, &text);
+    // the dev path applies the serialized definition onto a matching root (§12.1)
+    RowLayout root;
+    ReloadFixture fixture;
+    const ReloadReport report = apply_reload(root, *definition, fixture.context);
+    EXPECT_EQ(report.added, 2U);
+    // assert both trees carry the same mixed direction label, which is what AD-25 claims (§16)
+    const UiNode& compiled_row = *static_cast<UiNode&>(bidi).child_at(0);
+    ASSERT_EQ(compiled_row.child_count(), root.child_count());
+    const auto* compiled_label = dynamic_cast<const Label*>(compiled_row.child_at(0));
+    const auto* ir_label = dynamic_cast<const Label*>(root.child_at(0));
+    ASSERT_NE(compiled_label, nullptr);
+    ASSERT_NE(ir_label, nullptr);
+    EXPECT_EQ(compiled_label->text(), ir_label->text());
+    // assert the hebrew run reached both engines byte for byte, so the literal crossed compiler and ir intact (§9.2)
+    EXPECT_EQ(compiled_label->text(), std::string("abc \xD7\x90\xD7\x91\xD7\x92"));
+    // assert both trees carry the same mixed direction value, which the text field holds (§9.2)
+    const auto* compiled_field = dynamic_cast<const TextField*>(compiled_row.child_at(1));
+    const auto* ir_field = dynamic_cast<const TextField*>(root.child_at(1));
+    ASSERT_NE(compiled_field, nullptr);
+    ASSERT_NE(ir_field, nullptr);
+    EXPECT_EQ(compiled_field->value(), ir_field->value());
+    EXPECT_EQ(compiled_field->value(), std::string("\xD7\x90\xD7\x91\xD7\x92 abc"));
 }
 
 TEST(DevReloadChecks, ATextFieldScrollbarPolicyReachesTheRuntime) {

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "albor/core/geometry.h"
@@ -32,6 +33,9 @@ namespace albor
 
         // the byte offset into the shaped text this glyph carries, which is what maps a glyph to a character (§9.1)
         std::uint32_t cluster = 0;
+
+        // whether the run this glyph belongs to reads right to left, which is what places a caret (§9.2)
+        bool rtl = false;
 
         // compare two glyphs component wise (§9.1)
         friend bool operator==(const ShapedGlyph& lhs, const ShapedGlyph& rhs) = default;
@@ -108,11 +112,14 @@ namespace albor
         // the line a byte offset falls on, clamped to the last line, which resolves a caret to a row (§9.1)
         [[nodiscard]] std::size_t line_at_byte(std::size_t byte) const;
 
-        // the horizontal offset within a line where a byte offset sits, which is where a caret is drawn (§9.1)
+        // the horizontal offset a byte offset sits at, which is the leading edge of its character in reading order (§9.2)
         [[nodiscard]] float x_at_byte(std::size_t line_index, std::size_t byte) const;
 
-        // the byte offset in a line nearest a horizontal position, which is what a press resolves to (§9.1)
+        // the byte offset nearest a horizontal position, which is the caret a press resolves to in reading order (§9.2)
         [[nodiscard]] std::size_t byte_at_x(std::size_t line_index, float x) const;
+
+        // the visual extents a byte span covers on a line, which a highlight or an underline spans (§9.2)
+        [[nodiscard]] std::pair<float, float> span_extent(std::size_t line_index, std::size_t start, std::size_t end) const;
 
         // the byte offset after the one given, which steps a caret to the next character of the line (§9.1)
         [[nodiscard]] std::size_t next_boundary_byte(std::size_t line_index, std::size_t byte) const;

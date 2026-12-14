@@ -24,7 +24,7 @@ namespace albor
         if (m_text_engine == nullptr)
             return;
         // the label is measured once up front, so the plate is sized before the first layout pass reaches it (§9.1, AD-14)
-        m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size());
+        m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), text_direction_for(reading_direction()));
     }
 
     float Button::label_font_size() const {
@@ -41,7 +41,7 @@ namespace albor
             // the offered width bounds the run, because a narrow parent wraps the plate's label (§8.2, §9.1)
             const float offered_width = constraints.maximum.width > 0.0f ? constraints.maximum.width : 0.0f;
             // the run is measured at the hierarchy size the button carries (§9.1)
-            m_label_layout = m_text_engine->measure(m_label, offered_width, label_font_size());
+            m_label_layout = m_text_engine->measure(m_label, offered_width, label_font_size(), text_direction_for(reading_direction()));
         }
         // the minimum comes from the theme when one is installed, so a sizing decision is configured in one place (§8.2)
         const ControlMetrics& metrics = theme() != nullptr ? theme()->metrics() : default_metrics();
@@ -236,7 +236,7 @@ namespace albor
         // a button with no engine has nothing to remeasure, because it cannot measure at all (§9.1, AD-14)
         if (m_text_engine != nullptr)
             // the run is measured eagerly, because the plate is as wide as the text it carries (§9.1, AD-14)
-            m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size());
+            m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), text_direction_for(reading_direction()));
         // a new label resizes the plate, so the layout passes must run again (§8.2)
         invalidate_layout();
     }

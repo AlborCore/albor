@@ -51,6 +51,33 @@ namespace
 
         [[nodiscard]] bool ready() const override { return true; }
     };
+    // the text double that records the direction its caller declares, which the wiring of a tooltip is about (§9.2)
+    class DirectionTextEngine final : public TextEngine
+    {
+    public:
+        // the direction the last measure declared, which a test reads back (§9.2)
+        mutable TextDirection declared = TextDirection::Inherit;
+
+        [[nodiscard]] TextLayout measure(std::string_view text, float max_width) const override {
+            // the default size overload forwards to the explicit one, which is the whole implementation (§9.1)
+            return measure(text, max_width, DEFAULT_FONT_SIZE);
+        }
+
+        [[nodiscard]] TextLayout measure(std::string_view text, float max_width, float font_size) const override {
+            // the extent is fixed, because the check is about the declared direction rather than the shape (§9.2)
+            (void)text;
+            (void)max_width;
+            return TextLayout{.size = Size{.width = 40.0f, .height = font_size}};
+        }
+
+        [[nodiscard]] TextLayout measure(std::string_view text, float max_width, float font_size, TextDirection direction) const override {
+            // the declared base is recorded, because it is what the controller hands its engine (§9.2)
+            declared = direction;
+            return measure(text, max_width, font_size);
+        }
+
+        [[nodiscard]] bool ready() const override { return true; }
+    };
 } // namespace
 
 TEST(TooltipLifecycle, AHoveredTargetShowsAfterTheArmDelay) {
@@ -76,6 +103,30 @@ TEST(TooltipLifecycle, AHoveredTargetShowsAfterTheArmDelay) {
     ASSERT_NE(view, nullptr);
     EXPECT_EQ(view->text(), "Save the document");
     EXPECT_EQ(tips.phase(), TooltipPhase::Visible);
+}
+
+TEST(TooltipLifecycle, AMixedTooltipMeasuresInTheTreesReadingDirection) {
+    // arrange a target inside a right to left tree, whose tooltip mixes both scripts (§9.2)
+    UiNode root;
+    root.set_reading_direction(ReadingDirection::RightToLeft);
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{400.0f, 300.0f}));
+    auto target = std::make_unique<UiNode>();
+    UiNode* target_ptr = target.get();
+    target->set_tooltip("abc \xD7\x90\xD7\x91\xD7\x92");
+    root.add_child(std::move(target));
+    target_ptr->arrange(Rect::from_origin_size(Point{100.0f, 100.0f}, Size{80.0f, 24.0f}));
+    DirectionTextEngine text;
+    TooltipController tips(root, text);
+    // act the bubble is armed and shown, which measures the tooltip text (§8.3)
+    tips.set_target(target_ptr);
+    tips.advance(TooltipController::ARM_DELAY * 2.0f);
+    // assert the tree's direction reached the engine, which is what orders a mixed tooltip (§9.2)
+    EXPECT_EQ(text.declared, TextDirection::Rtl);
+    // assert the bubble carries the text, so the measure was the one the paint reads (§8.3)
+    ASSERT_EQ(root.overlays().size(), 1U);
+    const auto* view = dynamic_cast<const TooltipView*>(root.overlays().front().get());
+    ASSERT_NE(view, nullptr);
+    EXPECT_EQ(view->text(), "abc \xD7\x90\xD7\x91\xD7\x92");
 }
 
 TEST(TooltipLifecycle, AnAdjacentTargetShowsAfterTheWarmDelay) {

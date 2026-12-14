@@ -126,7 +126,7 @@ namespace albor
         if (m_text_engine == nullptr)
             return {};
         // the run is measured unbounded, because a draw block places each run itself (§9.1)
-        return m_text_engine->measure(text, TextEngine::UNBOUNDED_WIDTH, font_size);
+        return m_text_engine->measure(text, TextEngine::UNBOUNDED_WIDTH, font_size, text_direction_for(reading_direction()));
     }
 
     std::uint64_t Canvas::draw_count() const {

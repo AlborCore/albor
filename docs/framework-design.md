@@ -437,6 +437,13 @@ locale itself (§9). Standard containers include `Column`, `Row`, `Stack`, `Grid
 - `ShapedRun` is the replayable unit: glyph ids, positions, baselines and resolved faces.
   `TextLayout` is a shared immutable handle to it. Stage two draws those glyphs at those positions;
   it never reshapes or re-measures.
+- A paragraph is resolved by UAX #9: ICU `ubidi` resolves its levels, the paragraph is split into
+  level runs, each run is shaped in its own direction, and the runs are concatenated in visual
+  order. `ShapedRun` records the direction of every glyph, and the caret of a byte offset stands at
+  the leading edge of the character at that offset, so an RTL row places the start of the text at
+  the right edge and the end at the left. The base direction is a declared input: a widget declares
+  the tree's reading direction, and a call site that declares none inherits the first strong
+  character's direction.
 - The shape cache is keyed by text, wrapping width, font size, face content hash and direction. A
   cache hit must not allocate.
 - Platform font resolvers exist for all three platforms. Embedded text does not depend on them.
@@ -587,8 +594,6 @@ derived from measurement, not guessed. A suite that cannot run is recorded, not 
 These are not part of the current contract. A change that closes one must update this section and
 `docs/status.md` in the same change.
 
-- **GAP-02** Text-level bidi reordering and RTL caret navigation (#99). The layout containers mirror
-  in the tree's reading direction (#98).
 - **GAP-03** Out-of-process dev service that delivers reload definitions to `devrt`.
 - **GAP-04** Full LSP component-aware completion, hover, references and rename (#126–#129).
 - **GAP-05** Input coalescing, touch/pen event model and focus scopes.
@@ -649,3 +654,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.7 | 2026-12-04 | §5.2 replaces the derived minimize/maximize policy with the explicit `WindowChrome` flags and role defaults, resolves unset dependent flags on a fixed frame, rejects maximize without resize and any popup chrome override, and records the per-platform mapping (#304). |
 | 1.8 | 2026-12-11 | §8.3 records the declarative context-menu contract, the standard `TextField` editing group and the one-owner rule; §11 records the declaration's open-time builder and its build-scope boundary. The change is portable, so no platform clause changes (#330). |
 | 1.9 | 2026-12-13 | §8.2 makes the reading direction a declared tree input and records that every container mirrors for it, with the locale sourced by the composition root; §14 narrows GAP-02 to text-level bidi and caret navigation (#98, #99). |
+| 1.10 | 2026-12-13 | §9 records UAX #9 level runs, the per-glyph direction and the direction-aware caret geometry, and names the tree's reading direction as the base direction a widget declares; GAP-02 (#99) is closed. |
