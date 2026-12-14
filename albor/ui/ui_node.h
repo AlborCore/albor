@@ -11,6 +11,7 @@
 #include "albor/core/constraints.h"
 #include "albor/core/geometry.h"
 #include "albor/core/paint.h"
+#include "albor/core/reading_direction.h"
 #include "albor/render/render_context.h"
 #include "albor/ui/ui_event.h"
 
@@ -157,6 +158,12 @@ namespace albor
 
         // hand out how the node sits on the vertical axis, which is inherited until an author sets it (§8.2)
         [[nodiscard]] Align vertical_align() const;
+
+        // set the reading direction the layout mirrors for, which the composition root installs (§8.2, §9.2)
+        void set_reading_direction(ReadingDirection direction);
+
+        // hand out the reading direction this node and its subtree arrange in (§8.2)
+        [[nodiscard]] ReadingDirection reading_direction() const;
 
         // request a redraw of this node and of everything above it (§6.1)
         void invalidate();
@@ -385,6 +392,9 @@ namespace albor
 
         // how the node sits on the vertical axis, which a parent reads when it arranges (§8.2)
         Align m_vertical_align = Align::Inherit;
+
+        // how the node and its subtree arrange horizontally, which the composition root installs (§8.2, §9.2)
+        ReadingDirection m_reading_direction = ReadingDirection::LeftToRight;
 
         // how a pointer press treats the focus, where take is the default of a focusable control (§8.3)
         PointerFocusPolicy m_pointer_focus_policy = PointerFocusPolicy::Take;

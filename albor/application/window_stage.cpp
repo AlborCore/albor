@@ -1,9 +1,11 @@
 #include "albor/application/window_stage.h"
 
+#include <atomic>
 #include <chrono>
 
 #include "albor/application/tooltip_controller.h"
 #include "albor/core/dev_hook.h"
+#include "albor/i18n/locale.h"
 #include "albor/input/input_controller.h"
 #include "albor/layout/padding_layout.h"
 #include "albor/render/frame_profile.h"
@@ -17,6 +19,18 @@
 
 namespace albor
 {
+    namespace
+    {
+        // the count a locale change increments, which a frame reads instead of the locale itself (§9.2)
+        std::atomic<std::uint64_t> g_locale_generation{0};
+
+        // the listener that marks a locale change, which holds no stage and touches no tree (§9.2)
+        void note_locale_change() {
+            // the count is the only state the listener writes, because a stage may come and go (§9.2)
+            g_locale_generation.fetch_add(1, std::memory_order_relaxed);
+        }
+    } // namespace
+
     WindowStage::WindowStage(Window& window, RendererBackend& renderer, TextEngine& text, RootBuilder builder, const MainWindowConfig& config) :
         m_renderer(&renderer), m_window(&window), m_text(&text), m_always_render(config.always_render), m_scene_source(std::move(config.scene_source)) {
         // the tree is built once over the engines, because the widgets read them for the whole run (§8.1)
@@ -25,6 +39,18 @@ namespace albor
         m_has_tree = root != nullptr;
         // stage one owns the tree and the record pass, and an empty root is a window that draws by hand (§6.1)
         m_pipeline = std::make_unique<FramePipeline>(m_engine, root ? std::move(root) : std::make_unique<UiNode>());
+        // the locale listener is registered once, because i18n keeps it for the process (§9.2)
+        static const bool listening = [] {
+            i18n::on_locale_changed(&note_locale_change);
+            return true;
+        }();
+        (void)listening;
+        // the generation is read before the direction, so a change between the two reaches the next frame (§9.2)
+        m_locale_generation = g_locale_generation.load(std::memory_order_relaxed);
+        // the locale is the declared input every container reads, which the composition root installs (§8.2, §9.2)
+        m_reading_direction = i18n::direction();
+        // the tree is mirrored before its first frame when the reader writes right to left (§8.2)
+        m_pipeline->root().set_reading_direction(m_reading_direction);
         // the configured colour is kept, because a translucent surface has to clear transparent instead (§6.1)
         m_background = config.background;
         m_clear = m_background;
@@ -65,6 +91,25 @@ namespace albor
         dev::bind_root(automation_binding(window.visible()));
     }
 
+    void WindowStage::sync_reading_direction() {
+        // the generation is read first, so a change after it is seen by the next frame (§9.2)
+        const std::uint64_t generation = g_locale_generation.load(std::memory_order_relaxed);
+        // an unchanged locale leaves the tree alone, because a walk per frame would be wasted work (§8.2)
+        if (generation == m_locale_generation)
+            return;
+        // the generation is recorded first, so a change during the walk reaches the next frame (§9.2)
+        m_locale_generation = generation;
+        // the locale decides the direction, which the composition root reads for the containers (§9.2)
+        const ReadingDirection direction = i18n::direction();
+        // an unchanged direction leaves the arranged tree alone, because only a mirror moves children (§8.2)
+        if (direction == m_reading_direction)
+            return;
+        // the direction is stored first, so the invalidation walks a tree that already knows the new one (§8.2)
+        m_reading_direction = direction;
+        // the whole tree receives the direction, which invalidates layout and relayouts the next build (§8.2)
+        m_pipeline->root().set_reading_direction(direction);
+    }
+
     WindowStage::~WindowStage() {
         // the release hook names the tooltip controller, which the member teardown releases before the tree (§8.3)
         if (m_input)
@@ -83,6 +128,8 @@ namespace albor
         // an unwired stage has nothing to build, which the window betrayed at creation time (§6.1)
         if (!wired())
             return;
+        // a locale change reaches the tree at this frame boundary, because the composition root owns the direction (§9.2)
+        sync_reading_direction();
         // the tick interval is recorded before the frame work, because a stalled ui thread shows there first (§6.1)
         profile_ui_tick();
         // both flags are taken every tick, because a short circuit would leave the other to a later tick (§6.1)

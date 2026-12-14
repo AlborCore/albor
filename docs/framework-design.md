@@ -389,8 +389,11 @@ Layout is logical pixels, measured then arranged. It runs when a node is layout-
 metrics changed; a clean node reuses its bounds. Any write that can change a measured extent must
 invalidate layout, not only repaint. A `Row`/`Column` shares overflow only among children that
 declare stretch on the main axis. A self-scrolling content passes its viewport height as the measure
-ceiling; a virtualising content keeps an unbounded ceiling. Standard containers include `Column`,
-`Row`, `Stack`, `Grid`, `ScrollView`, `Padding`, `SizedBox` and the widget-level containers.
+ceiling; a virtualising content keeps an unbounded ceiling. The reading direction is a declared input
+on the tree, sourced from the locale by the composition root: every container arranges start-to-end
+in it, and `Align::Start`/`Align::End` are its leading and trailing edges. No container reads the
+locale itself (§9). Standard containers include `Column`, `Row`, `Stack`, `Grid`, `ScrollView`,
+`Padding`, `SizedBox` and the widget-level containers.
 
 ### 8.3 Input and focus
 
@@ -584,7 +587,8 @@ derived from measurement, not guessed. A suite that cannot run is recorded, not 
 These are not part of the current contract. A change that closes one must update this section and
 `docs/status.md` in the same change.
 
-- **GAP-02** RTL layout mirroring and text-level bidi/caret navigation (#98, #99).
+- **GAP-02** Text-level bidi reordering and RTL caret navigation (#99). The layout containers mirror
+  in the tree's reading direction (#98).
 - **GAP-03** Out-of-process dev service that delivers reload definitions to `devrt`.
 - **GAP-04** Full LSP component-aware completion, hover, references and rename (#126–#129).
 - **GAP-05** Input coalescing, touch/pen event model and focus scopes.
@@ -644,3 +648,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.6 | 2026-12-02 | §5.2 defines `resizable = false` as a fixed frame on every platform, names the derived minimize/maximize policy every adapter maps, and records the residual where the window manager owns the chrome (#298). |
 | 1.7 | 2026-12-04 | §5.2 replaces the derived minimize/maximize policy with the explicit `WindowChrome` flags and role defaults, resolves unset dependent flags on a fixed frame, rejects maximize without resize and any popup chrome override, and records the per-platform mapping (#304). |
 | 1.8 | 2026-12-11 | §8.3 records the declarative context-menu contract, the standard `TextField` editing group and the one-owner rule; §11 records the declaration's open-time builder and its build-scope boundary. The change is portable, so no platform clause changes (#330). |
+| 1.9 | 2026-12-13 | §8.2 makes the reading direction a declared tree input and records that every container mirrors for it, with the locale sourced by the composition root; §14 narrows GAP-02 to text-level bidi and caret navigation (#98, #99). |

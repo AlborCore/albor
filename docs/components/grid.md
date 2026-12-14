@@ -54,6 +54,10 @@ Grid {
 Each cell measures its child against the cell's share of the offered extent, and the grid
 takes the largest child's measure — a short child does not shrink its cell.
 
+In a right-to-left tree the columns fill from the right edge, so the first child occupies the
+top-right cell and the row wraps leftward. A span keeps its extent and starts at the leading
+(right) edge of the cells it claims ([Reading direction](../concepts/layout.md#reading-direction)).
+
 ## Spans
 
 A child that covers several cells is a C++ concern today: `GridLayout::set_span(index,

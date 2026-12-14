@@ -4,7 +4,7 @@
 
 namespace albor
 {
-    // the container that places its children left to right with a configurable gap, which is a linear layout (§8.2)
+    // the container that places its children start to end in the reading direction, which is a linear layout (§8.2)
     class RowLayout final : public UiNode
     {
     public:

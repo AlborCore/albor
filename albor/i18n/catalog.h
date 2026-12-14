@@ -9,16 +9,6 @@
 
 namespace albor::i18n
 {
-    // the reading direction a locale writes in, which is what layout rearranges for (§9.2)
-    enum class ReadingDirection
-    {
-        // the locale reads left to right, which is most of them (§9.2)
-        LeftToRight,
-
-        // the locale reads right to left, which is what layout mirrors (§9.2)
-        RightToLeft
-    };
-
     // one locale's catalogue, keyed by the source string rather than an identifier to keep in step (§9.2, AD-11)
     class Catalog
     {

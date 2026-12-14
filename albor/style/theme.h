@@ -179,7 +179,7 @@ namespace albor
         // the width an overlay bar takes while it is hovered or dragged, where zero keeps the resting extent (§6.1)
         float scrollbar_hover_extent = 0.0f;
 
-        // the gap an overlay bar leaves at the trailing edge, which is what keeps it off the window frame (§8.2)
+        // the gap an overlay bar leaves at the edge it sits on, which is what keeps it off the window frame (§8.2)
         float scrollbar_overlay_inset = 0.0f;
 
         // the smallest thumb a scrollbar draws, which is what keeps a very long content grabbable (§6.1)
@@ -702,7 +702,7 @@ namespace albor
         // replace the width an overlay bar takes while hovered or dragged, where zero keeps the resting extent (§6.1)
         void set_scrollbar_hover_extent(float value);
 
-        // replace the gap an overlay bar leaves at the trailing edge (§8.2)
+        // replace the gap an overlay bar leaves at the edge it sits on (§8.2)
         void set_scrollbar_overlay_inset(float value);
 
         // replace the smallest thumb a scrollbar draws (§6.1)

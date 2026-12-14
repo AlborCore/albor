@@ -9,6 +9,7 @@
 #include "albor/application/main_window_config.h"
 #include "albor/core/dev_hook.h"
 #include "albor/core/paint.h"
+#include "albor/core/reading_direction.h"
 #include "albor/focus/focus_manager.h"
 #include "albor/runtime/binding_engine.h"
 #include "albor/text/text_engine.h"
@@ -136,6 +137,9 @@ namespace albor
         // focus the first control of a dialog once its tree is arranged (§8.3)
         void apply_initial_focus();
 
+        // install the locale's reading direction when the generation moved, which is the frame boundary of §9.2
+        void sync_reading_direction();
+
         // build the binding the dev observers read, which carries the current handles and visibility (§10.3)
         [[nodiscard]] dev::WindowBinding automation_binding(bool visible);
 
@@ -189,6 +193,12 @@ namespace albor
 
         // whether a dialog still owes its tree the first focus, which is placed after the first arrange (§8.3)
         bool m_pending_initial_focus = true;
+
+        // the direction the tree was last installed with, which a locale change moves (§8.2, §9.2)
+        ReadingDirection m_reading_direction = ReadingDirection::LeftToRight;
+
+        // the locale generation the tree was last synced with, which a change moves (§9.2)
+        std::uint64_t m_locale_generation = 0;
 
         // the wiring, declared so the destructor releases the pipeline first and the surface last (§6.1)
         std::unique_ptr<RenderSurface> m_surface;

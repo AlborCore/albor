@@ -109,8 +109,10 @@ namespace albor
         const float inner_width = std::max(0.0f, header.width - tab_padding() * 2.0f);
         // a title taller than the header is clipped, which keeps the strip one thickness (§8.2)
         const float title_height = std::min(title_size.height, header.height);
+        // the box is symmetric, so its children carry the reading direction rather than the box (§8.2)
+        const float x = header.x + tab_padding();
         // the title is centred in the header, which is where a tab title reads (§8.2)
-        return Rect::from_origin_size(Point{.x = header.x + tab_padding(), .y = header.y + (header.height - title_height) * 0.5f}, Size{.width = inner_width, .height = title_height});
+        return Rect::from_origin_size(Point{.x = x, .y = header.y + (header.height - title_height) * 0.5f}, Size{.width = inner_width, .height = title_height});
     }
 
     void TabView::raise_structure_selection() {
@@ -193,15 +195,23 @@ namespace albor
         }
         // the hidden extent is clipped to the bounds, because a strip never draws outside its view (§8.2)
         const float strip_height = m_vertical ? std::min(thickness * static_cast<float>(m_tabs.size()), bounds.height) : std::min(thickness, bounds.height);
-        // the page sits beside a left strip or under a top strip, which is the only difference (§8.2)
-        const Rect content = m_vertical ? Rect::from_origin_size(Point{.x = bounds.x + strip_width, .y = bounds.y}, Size{.width = std::max(0.0f, bounds.width - strip_width), .height = bounds.height}) : Rect::from_origin_size(Point{.x = bounds.x, .y = bounds.y + strip_height}, Size{.width = bounds.width, .height = std::max(0.0f, bounds.height - strip_height)});
-        // the tabs are laid left to right or top to bottom, in the order their pages were adopted (§8.2)
-        float x = bounds.x;
+        // a vertical strip sits on the leading side, so a right to left view puts it on the right (§8.2)
+        const float strip_x = leading_x(bounds, 0.0f, strip_width, reading_direction());
+        // the content width is what the strip leaves, which is the page the tabs show (§8.2)
+        const float content_width = std::max(0.0f, bounds.width - strip_width);
+        // the page sits beside the strip in reading order, so the two swap sides with the direction (§8.2)
+        const float content_x = leading_x(bounds, strip_width, content_width, reading_direction());
+        // the page sits beside the leading strip or under a top strip, which is the only difference (§8.2)
+        const Rect content = m_vertical ? Rect::from_origin_size(Point{.x = content_x, .y = bounds.y}, Size{.width = content_width, .height = bounds.height}) : Rect::from_origin_size(Point{.x = bounds.x, .y = bounds.y + strip_height}, Size{.width = bounds.width, .height = std::max(0.0f, bounds.height - strip_height)});
+        // the offsets place each tab from the leading edge or the top edge, which is the strip order (§8.2)
+        float offset = 0.0f;
         float y = bounds.y;
         for (std::size_t index = 0; index < m_tabs.size(); index++) {
-            // a vertical header is one strip width and row tall; a horizontal one is label width and strip height (§8.2)
-            const Rect header = m_vertical ? Rect::from_origin_size(Point{.x = bounds.x, .y = y}, Size{.width = strip_width, .height = thickness}) : Rect::from_origin_size(Point{.x = x, .y = bounds.y}, Size{.width = m_tab_widths[index], .height = strip_height});
+            // a vertical header is the strip width and row tall; a horizontal one is label width and strip height (§8.2)
+            const float header_x = m_vertical ? strip_x : leading_x(bounds, offset, m_tab_widths[index], reading_direction());
             // the header is the strip slice this tab owns, which a press aims at (§8.3)
+            const Rect header = m_vertical ? Rect::from_origin_size(Point{.x = header_x, .y = y}, Size{.width = strip_width, .height = thickness}) : Rect::from_origin_size(Point{.x = header_x, .y = bounds.y}, Size{.width = m_tab_widths[index], .height = strip_height});
+            // the header is recorded so a press and a paint read the same slice (§8.3)
             m_tabs[index]->set_header_bounds(header);
             // a visible title is placed with the header, which keeps layout out of the paint pass (§8.2)
             if (TabTitle* title = m_tabs[index]->title(); title != nullptr && title->visible())
@@ -209,7 +219,7 @@ namespace albor
             // the page body sits beside or under the strip, whether or not this page is the shown one (§8.2)
             m_tabs[index]->arrange(content);
             // the next tab starts where this one ends, which is what makes the strip contiguous (§8.2)
-            x += m_vertical ? 0.0f : m_tab_widths[index];
+            offset += m_vertical ? 0.0f : m_tab_widths[index];
             y += m_vertical ? thickness : 0.0f;
         }
         // the arranged extent is the preferred one, because the parent has now decided (§8.2)
@@ -240,8 +250,10 @@ namespace albor
             // a left strip never grows past the view, which keeps its content inside the clip (§8.2)
             strip_width = std::min(strip_width, bounds().width);
         }
+        // a vertical strip sits on the leading side, so a right to left view puts it on the right (§8.2)
+        const float strip_x = leading_x(bounds(), 0.0f, strip_width, reading_direction());
         // the strip is clipped to the bounds, because a long strip never draws outside its view (§8.2)
-        const Rect strip_rect = m_vertical ? Rect::from_origin_size(Point{.x = bounds().x, .y = bounds().y}, Size{.width = strip_width, .height = std::min(thickness * static_cast<float>(m_tabs.size()), bounds().height)}) : Rect::from_origin_size(Point{.x = bounds().x, .y = bounds().y}, Size{.width = bounds().width, .height = std::min(thickness, bounds().height)});
+        const Rect strip_rect = m_vertical ? Rect::from_origin_size(Point{.x = strip_x, .y = bounds().y}, Size{.width = strip_width, .height = std::min(thickness * static_cast<float>(m_tabs.size()), bounds().height)}) : Rect::from_origin_size(Point{.x = bounds().x, .y = bounds().y}, Size{.width = bounds().width, .height = std::min(thickness, bounds().height)});
         // a strip with no area has nothing to draw (§6.2)
         if (strip_rect.empty())
             return;
@@ -273,9 +285,11 @@ namespace albor
                     context.draw_rounded_rect(row, row_radius(), {.fill = selection_plate_color()});
                 }
                 else {
-                    // the indicator sits on the bottom of a top strip or the left edge of a left strip (§6.1)
+                    // the indicator sits on the bottom of a top strip or the leading edge of a vertical strip (§6.1)
                     const float indicator = indicator_height();
-                    const Rect marker = m_vertical ? Rect::from_origin_size(Point{.x = header.x, .y = header.y + tab_padding()}, Size{.width = indicator, .height = std::max(0.0f, header.height - tab_padding() * 2.0f)}) : Rect::from_origin_size(Point{.x = header.x + tab_padding(), .y = header.y + header.height - indicator}, Size{.width = std::max(0.0f, header.width - tab_padding() * 2.0f), .height = indicator});
+                    // the header's leading edge places the vertical strip marker, which mirrors with the direction (§6.1)
+                    const float marker_x = leading_x(header, 0.0f, indicator, reading_direction());
+                    const Rect marker = m_vertical ? Rect::from_origin_size(Point{.x = marker_x, .y = header.y + tab_padding()}, Size{.width = indicator, .height = std::max(0.0f, header.height - tab_padding() * 2.0f)}) : Rect::from_origin_size(Point{.x = header.x + tab_padding(), .y = header.y + header.height - indicator}, Size{.width = std::max(0.0f, header.width - tab_padding() * 2.0f), .height = indicator});
                     context.draw_rect(marker, {.fill = tab_indicator_color()});
                 }
             }
@@ -290,7 +304,8 @@ namespace albor
             if (layout.empty())
                 continue;
             // the label is centred vertically in the header, which is where a tab title reads (§9.1)
-            const Point origin{.x = header.x + tab_padding(), .y = header.y + (header.height - layout.size.height) * 0.5f};
+            const float label_x = leading_x(header, tab_padding(), layout.size.width, reading_direction());
+            const Point origin{.x = label_x, .y = header.y + (header.height - layout.size.height) * 0.5f};
             context.draw_text(layout, origin, {.fill = tab_label_color(static_cast<int>(index) == selected)});
         }
         // the clip comes off, so a sibling draws at the state the view found (§6.2)
@@ -336,9 +351,16 @@ namespace albor
         // a modified key belongs to the application, so the view only answers an unmodified key down (§8.3)
         if (event.kind != EventKind::KeyDown || !event.modifiers.none())
             return;
+        // a horizontal strip in a right to left tree reads leftward, so its left and right keys swap (§8.3)
+        const bool right_to_left = !m_vertical && reading_direction() == ReadingDirection::RightToLeft;
         // the arrows move one tab, which is the selection the strip owns (§8.3)
         switch (event.key) {
         case Key::ArrowLeft:
+            // the event is claimed, so no ancestor moves with the same key (§8.3)
+            event.handled = true;
+            // a right to left strip reads leftward, so left names the next page and right the previous one (§8.3)
+            set_selected(effective_selected() + (right_to_left ? 1 : -1));
+            return;
         case Key::ArrowUp:
             // the event is claimed, so no ancestor moves with the same key (§8.3)
             event.handled = true;
@@ -346,6 +368,11 @@ namespace albor
             set_selected(effective_selected() - 1);
             return;
         case Key::ArrowRight:
+            // the event is claimed, so no ancestor moves with the same key (§8.3)
+            event.handled = true;
+            // a right to left strip reads leftward, so right names the previous page and left the next one (§8.3)
+            set_selected(effective_selected() + (right_to_left ? -1 : 1));
+            return;
         case Key::ArrowDown:
             // the event is claimed, so no ancestor moves with the same key (§8.3)
             event.handled = true;

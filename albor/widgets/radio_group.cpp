@@ -155,13 +155,17 @@ namespace albor
             }
         }
         // the main axis advance is the width of a row or the height of a column (§8.2)
-        float x = bounds.x;
+        float offset = 0.0f;
         float y = bounds.y;
         for (std::size_t index = 0; index < m_buttons.size(); index++) {
+            // a horizontal row advances from the leading edge, while a vertical group pins each choice to it (§8.2)
+            const float child_offset = m_vertical ? 0.0f : offset;
+            // the leading edge of the group decides the origin, so a right to left group starts at its right edge (§8.2)
+            const float x = leading_x(bounds, child_offset, sizes[index].width, reading_direction());
             // the choice takes its divided extent, which keeps the label and circle inside the group (§8.2)
             m_buttons[index]->arrange(Rect::from_origin_size(Point{.x = x, .y = y}, sizes[index]));
             // the next choice starts after the gap, which is what separates the group (§8.2)
-            x += m_vertical ? 0.0f : sizes[index].width + spacing();
+            offset += m_vertical ? 0.0f : sizes[index].width + spacing();
             y += m_vertical ? sizes[index].height + spacing() : 0.0f;
         }
         // the arranged extent is the preferred one, because the parent has now decided (§8.2)

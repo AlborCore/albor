@@ -49,12 +49,10 @@ namespace albor
         const float top = std::min(m_padding, bounds.height);
         const float right = std::min(m_padding, std::max(0.0f, bounds.width - left));
         const float bottom = std::min(m_padding, std::max(0.0f, bounds.height - top));
-        // the children are placed left to right inside the inset frame (§8.2)
-        float x = bounds.x + left;
-        // the height is what both insets leave (§8.2)
-        const float height = std::max(0.0f, bounds.height - top - bottom);
-        // the right inset bounds the run, which keeps a child from painting past the strip (§8.2)
-        const float right_edge = bounds.x + bounds.width - right;
+        // the content rectangle is the frame the strip flows inside, which the reading direction mirrors (§8.2)
+        const Rect content = Rect::from_origin_size(Point{.x = bounds.x + left, .y = bounds.y + top}, Size{.width = std::max(0.0f, bounds.width - left - right), .height = std::max(0.0f, bounds.height - top - bottom)});
+        // the offset is measured from the leading edge, so a right to left strip starts at its right edge (§8.2)
+        float offset = 0.0f;
         // the first visible child takes the leading edge, while a gap precedes every later one (§8.2)
         bool first = true;
         for (const auto& child : children()) {
@@ -63,16 +61,18 @@ namespace albor
                 continue;
             // a gap separates this child from the previous visible one (§8.2)
             if (!first)
-                x += m_spacing;
+                offset += m_spacing;
             // the child keeps its measured width, because a strip does not stretch its controls (§8.2)
-            const float width = std::min(child->measured_size().width, std::max(0.0f, right_edge - x));
+            const float width = std::min(child->measured_size().width, std::max(0.0f, content.width - offset));
             // the child sits at the vertical centre, which is what a strip of controls does (§8.2)
-            const float child_height = std::min(child->measured_size().height, height);
-            const float y = bounds.y + top + (height - child_height) * 0.5f;
+            const float child_height = std::min(child->measured_size().height, content.height);
+            const float y = content.y + (content.height - child_height) * 0.5f;
+            // the leading edge of the strip decides the origin, so a right to left strip starts at its right edge (§8.2)
+            const float x = leading_x(content, offset, width, reading_direction());
             // the child takes its measured extent, which is the row contract (§8.2)
             arrange_if_changed(*child, Rect::from_origin_size(Point{.x = x, .y = y}, Size{.width = width, .height = child_height}));
             // the next child starts after this one (§8.2)
-            x += width;
+            offset += width;
             // the first visible child is recorded, so the next one takes a gap (§8.2)
             first = false;
         }

@@ -61,5 +61,8 @@ component SettingsPage {
 - The semantic tree announces a `Group`, carrying the author `id` and the panel bounds. The
   controls inside remain the children a reader walks.
 - A panel is a container, so it does not take focus; the first focusable child does.
+- In a right-to-left tree the stack keeps its top-to-bottom order while the children's
+  `horizontal_align: Align.start` sits on the right and `Align.end` on the left
+  ([Reading direction](../concepts/layout.md#reading-direction)).
 - `Card` is an alias for the same class, so a `.ui` file can choose the name that reads better
   without adding a second implementation.

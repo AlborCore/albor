@@ -22,7 +22,7 @@ Plus the [common properties](index.md#common-properties).
 - An exact `width` sets both the minimum and maximum width to that value, taking precedence over `min_width` and `max_width`.
 - An exact `height` sets both the minimum and maximum height to that value, taking precedence over `min_height` and `max_height`.
 - When `width` is unset, `min_width` establishes the floor while `max_width` establishes the ceiling.
-- Child alignment inside the box respects the child's own `horizontal_align` and `vertical_align` properties (`Align.start`, `Align.center`, `Align.end`, `Align.stretch`).
+- Child alignment inside the box respects the child's own `horizontal_align` and `vertical_align` properties (`Align.start`, `Align.center`, `Align.end`, `Align.stretch`). In a right-to-left tree `Align.start` is the right edge ([Reading direction](../concepts/layout.md#reading-direction)).
 
 ## Signals
 

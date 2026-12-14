@@ -281,7 +281,7 @@ popup placement are the same ones documented above.
 ## MenuBar and ToolBar
 
 Horizontal strips that host controls. Both expose `padding`, `spacing`, `background` and
-`corner_radius`, and place visible children left to right. `MenuBar` announces `SemanticRole::MenuBar`
+`corner_radius`, and place visible children start to end in the reading direction. `MenuBar` announces `SemanticRole::MenuBar`
 and is the shell's top strip; `ToolBar` announces a semantic group and is the same container for
 ordinary controls.
 

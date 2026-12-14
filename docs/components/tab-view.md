@@ -1,15 +1,15 @@
 # TabView
 
 A container that shows one page at a time and owns the single selection of its tabs. The strip
-sits above the page, or down its left side when `vertical` is set, and the selected page fills the
-rest of the control.
+sits above the page, or down its leading side when `vertical` is set, and the selected page fills
+the rest of the control.
 
 ## Properties
 
 | property | type | notes |
 | --- | --- | --- |
 | `selected` | `int` | the index of the page the view shows; clamped to the pages it holds |
-| `vertical` | `bool` | `true` stacks the tabs down the left side; `false` (the default) lays them across the top |
+| `vertical` | `bool` | `true` stacks the tabs down the leading side; `false` (the default) lays them across the top |
 
 Plus the [common properties](index.md#common-properties).
 
@@ -90,8 +90,11 @@ pages are arranged beside or under the same strip but hidden.
 
 A horizontal strip is one tab thickness tall and as wide as its tabs put together, with the
 indicator on the bottom edge of the selected header. A vertical strip is as wide as its widest
-tab and as tall as its tabs stacked, with the indicator on the left edge of the selected header.
-A strip longer than the view is clipped, not scrolled.
+tab and as tall as its tabs stacked, with the indicator on the leading edge of the selected
+header. In a right-to-left tree the horizontal strip flows from the right and a vertical strip
+sits on the right, with the page on the left
+([Reading direction](../concepts/layout.md#reading-direction)). A strip longer than the view is
+clipped, not scrolled.
 
 A preset may paint the sidebar plate and fill the selection row instead of the indicator. When
 `tab_strip_background` carries a colour, a **vertical** strip paints it behind its rows, which is
@@ -144,4 +147,6 @@ Windows UI Automation mapping is `UIA_TabControlTypeId` and `UIA_TabItemControlT
 
 A pointer press on a header selects that page. When the view holds the keyboard focus, the left
 and up arrows select the previous page, the right and down arrows select the next one, and Home
-and End select the first and last page.
+and End select the first and last page. In a right-to-left tree the horizontal arrows swap, so
+the left arrow selects the next page and the right arrow the previous one
+([Reading direction](../concepts/layout.md#reading-direction)).

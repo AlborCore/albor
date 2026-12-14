@@ -13,7 +13,7 @@ pre-release, not a defect that may be raised by a change.
 
 | Contract gap | Pre-release | Rationale |
 | --- | --- | --- |
-| GAP-02 (#98, #99) RTL mirroring and bidi | blocks stable | i18n is described as shipped; the limitation must be closed before a stable claim |
+| GAP-02 (#99) RTL text bidi and caret navigation | blocks stable | layout mirroring ships in every container; the text-level bidi and caret work remains |
 | GAP-03 out-of-process dev service | accepted | Dev-only reload path, independent of the shipped application |
 | GAP-04 full LSP component-aware completion | accepted | Dev tooling; standard definition, symbols and tokens ship |
 | GAP-05 input coalescing, touch/pen, focus scopes | accepted | mouse/keyboard normalization and focus are complete |
@@ -216,7 +216,7 @@ under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov 
 | UI tree, components, event routing | `ui/` | shipped |
 | Semantic tree, explicit/implicit keys | `semantics/` | shipped |
 | Input normalization, focus | `input/`, `focus/` | shipped; event coalescing is an open gap |
-| Layout: measure & arrange, containers | `layout/` | shipped |
+| Layout: measure & arrange, containers | `layout/` | shipped — every container mirrors in the tree's reading direction, and Start/End follow it |
 | Text, measurement, shaping | `text/` | shipped — HarfBuzz shaping, embedded faces and platform font resolvers on all three platforms |
 | Standard widgets | `widgets/` | shipped — thirty layout elements plus the declaration-only `ContextMenu` |
 | Animation core | `animation/` | baseline |

@@ -152,7 +152,7 @@ The non-render half is shared by `albor` and `albor-blend2d`:
 | `albor-text-auto` | HarfBuzz shaping and font resolution |
 | `albor-layout`, `albor-widgets` | containers and the standard widget set |
 | `albor-accessibility` | the platform semantic/accessibility bridge |
-| `albor-i18n` | translation catalogs and locale reading-direction reporting (RTL layout mirroring is a pre-release limitation, GAP-02 in [Status](status.md#pre-release-scope)) |
+| `albor-i18n` | translation catalogs and locale reading-direction reporting (RTL text bidi and caret navigation remain GAP-02 in [Status](status.md#pre-release-scope)) |
 | `albor-resources` | image and font resource registries |
 | `albor-application`, `albor-ui`, `albor-runtime`, `albor-render` | the runtime closure those modules need |
 
@@ -175,7 +175,7 @@ underlying targets directly. The framework's public building blocks are:
 | `albor-layout` | the measure/arrange contract and containers |
 | `albor-widgets` | Button, Label, TextField, Slider, CheckBox, RadioButton, RadioGroup, NumericStepper, Canvas, Image, ListBox, ScrollView, ProgressBar, TabView and the containers |
 | `albor-accessibility` | the semantic/accessibility bridge |
-| `albor-i18n` | translation catalogs and locale reading-direction reporting (RTL layout mirroring is a gap) |
+| `albor-i18n` | translation catalogs and locale reading-direction reporting (RTL text bidi and caret navigation remain a gap) |
 | `albor-resources` | image decoding, the image registry and the font registry |
 | `albor-application` | application lifecycle, tasks, timers and window wiring |
 | `albor-ui` | the UI tree, components, event routing and scene build |

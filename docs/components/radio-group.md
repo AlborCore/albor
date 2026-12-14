@@ -69,6 +69,10 @@ The circle extent, the outline width and the circle-to-label gap come from
 `ControlMetrics::radio_button_size`, `radio_button_outline` and `radio_button_gap`. The default
 group gap comes from `radio_group_spacing`; writing `spacing` overrides it for that group.
 
+A horizontal group flows from the leading edge, so its first choice is on the right in a
+right-to-left tree. A vertical group keeps its top-to-bottom order and pins each choice to the
+leading edge ([Reading direction](../concepts/layout.md#reading-direction)).
+
 ## Input
 
 A direct `RadioButton` claims a pointer press over its whole row, including the label. A focused
