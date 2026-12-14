@@ -127,16 +127,18 @@ namespace albor
             const Align horizontal = resolve_align(child->horizontal_align(), Align::Start);
             // the width the child asked for, which every alignment except stretching keeps (§8.2)
             const float child_width = child->measured_size().width;
-            // the origin is where the horizontal alignment puts this child inside the row (§8.2)
-            float child_x = offset;
+            // the offset of this child from the content's leading edge, which the pen and the leftover resolve (§8.2)
+            float child_offset = offset - content.x;
             // a centred child sits half the leftover in, which is what centring means on the main axis (§8.2)
             if (horizontal == Align::Center)
-                child_x += leftover * 0.5f;
+                child_offset += leftover * 0.5f;
             // an end aligned child sits the whole leftover in, which pushes it to the trailing edge (§8.2)
             else if (horizontal == Align::End)
-                child_x += leftover;
+                child_offset += leftover;
             // a stretching child takes its share on top of what it asked for, which is the spacer idiom (§8.2)
             const float width = horizontal == Align::Stretch ? child_width + share : child_width;
+            // the leading edge of the content decides the origin, so a right to left row starts at its right edge (§8.2)
+            const float child_x = leading_x(content, child_offset, width, reading_direction());
             // the vertical alignment is resolved against the default a row implies, which is the full height (§8.2)
             const Align vertical = resolve_align(child->vertical_align(), Align::Stretch);
             // the height the child asked for, which every alignment except stretching keeps (§8.2)

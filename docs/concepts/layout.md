@@ -37,7 +37,7 @@ refuses it today, so a 1-pixel hairline is authored in `px` and scaled by the su
 | container | arranges its children | notes |
 | --- | --- | --- |
 | [Column](../components/column.md) | top to bottom | `spacing`, `padding` |
-| [Row](../components/row.md) | left to right | `spacing` |
+| [Row](../components/row.md) | start to end in the reading direction | `spacing` |
 | [Stack](../components/stack.md) | on top of each other | overlays; no properties |
 | [Grid](../components/grid.md) | in cells | `spacing`, `columns`, `rows`; a table layout |
 | [Padding](../components/padding.md) | one child, inset | `padding` (uniform `px` or asymmetric `Insets`) |
@@ -53,11 +53,28 @@ vertical_align: Align.center;
 visible: armed;                    // hide in place, keep state ([control flow](../ui-language/control-flow.md#visible-hide-in-place))
 ```
 
-The alignment axes are **screen axes**. In a `Row`, `horizontal_align` places a child on the
-main axis and `vertical_align` on the cross axis; in a `Column` the two swap. On the main
-axis, `Align.stretch` is also the declaration that a child is **flexible**: it absorbs spare
-space, and when the fixed children overflow it is measured against the space they leave. On
-the cross axis, `Align.stretch` fills the parent's content extent.
+The alignment axes are **screen axes**. `start` and `end` are the **leading** and **trailing** edges
+of the tree's reading direction, so `end` is the left edge in a right-to-left tree. In a `Row`,
+`horizontal_align` places a child on the main axis and `vertical_align` on the cross axis; in a
+`Column` the two swap. On the main axis, `Align.stretch` is also the declaration that a child is
+**flexible**: it absorbs spare space, and when the fixed children overflow it is measured against
+the space they leave. On the cross axis, `Align.stretch` fills the parent's content extent.
+
+## Reading direction
+
+The tree carries one reading direction, which the window composition root installs from
+`i18n::direction()` when it builds the tree. `Row`, `Column`, `Grid`, `SizedBox`, `Panel`,
+`ScrollView`, `ToolBar`, `MenuBar`, `RadioGroup` and `TabView` arrange their children in it: the
+first child sits at the leading edge, `Align.start` means that edge and `Align.end` the trailing
+one. A `Column` keeps its vertical order while its cross-axis alignment swaps; a `Grid` fills its
+columns from the right; a `SizedBox` places its child against the leading edge; a `ScrollView`
+keeps its bar on the trailing edge, which a right-to-left tree puts on the left; a horizontal
+`TabView` strip flows from the right and a vertical one moves to the leading side. `Center` and
+`Stretch` are unchanged, and no container reads the locale itself.
+
+The default is left to right. A locale change re-installs the direction at the next frame boundary,
+so the tree mirrors without a rebuild. In hand-written C++, `UiNode::set_reading_direction` carries
+the same input, and a subtree added later inherits it from the node that adopts it.
 
 ## Patterns
 

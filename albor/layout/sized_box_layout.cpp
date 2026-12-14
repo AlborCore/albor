@@ -111,14 +111,18 @@ namespace albor
         const Align vertical = resolve_align(child->vertical_align(), Align::Stretch);
         // the width the child asked for is capped at the bounds, which keeps the child inside the box (§8.2)
         const float child_width = std::min(child->measured_size().width, bounds.width);
-        // the horizontal origin starts at the leading edge (§8.2)
-        float child_x = bounds.x;
+        // the width the child takes, which is the full bounds for a stretching child and what it measured otherwise (§8.2)
+        const float width = horizontal == Align::Stretch ? bounds.width : child_width;
+        // the offset from the leading edge is what Start, Center and End resolve to (§8.2)
+        float child_offset = 0.0f;
         // a centred child sits half the leftover in, which is centring on the horizontal axis (§8.2)
         if (horizontal == Align::Center)
-            child_x += (bounds.width - child_width) * 0.5f;
-        // an end aligned child sits the whole leftover in, which pushes it to the right edge (§8.2)
+            child_offset = (bounds.width - child_width) * 0.5f;
+        // an end aligned child sits the whole leftover in, which pushes it to the trailing edge (§8.2)
         else if (horizontal == Align::End)
-            child_x += bounds.width - child_width;
+            child_offset = bounds.width - child_width;
+        // the leading edge of the box decides the origin, so a right to left box starts at its right edge (§8.2)
+        const float child_x = leading_x(bounds, child_offset, width, reading_direction());
         // the height the child asked for is capped at the bounds, which keeps the child inside the box (§8.2)
         const float child_height = std::min(child->measured_size().height, bounds.height);
         // the vertical origin starts at the top edge (§8.2)
@@ -129,8 +133,6 @@ namespace albor
         // a vertically end aligned child sits the whole leftover in, which pushes it to the bottom edge (§8.2)
         else if (vertical == Align::End)
             child_y += bounds.height - child_height;
-        // a stretching child takes the full bounds width, while another alignment keeps what it measured (§8.2)
-        const float width = horizontal == Align::Stretch ? bounds.width : child_width;
         // a stretching child takes the full bounds height, while another alignment keeps what it measured (§8.2)
         const float height = vertical == Align::Stretch ? bounds.height : child_height;
         // the child receives the arranged rectangle, which respects its alignments (§8.2)

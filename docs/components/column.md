@@ -55,6 +55,8 @@ component Greeting {
 
 - `vertical_align` on a child is its position on the column's **main axis**;
   `horizontal_align` is the cross axis ([Layout](../concepts/layout.md#containers)).
+- In a right-to-left tree the stack keeps its top-to-bottom order while `horizontal_align: Align.start`
+  becomes the right edge and `Align.end` the left edge ([Reading direction](../concepts/layout.md#reading-direction)).
 - `Align.stretch` on the main axis marks a child **flexible**: it absorbs spare height and,
   when the fixed children overflow, it is measured against the height they leave. A fixed
   child keeps its authored height even if the column then overflows.

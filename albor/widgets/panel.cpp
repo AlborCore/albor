@@ -77,6 +77,8 @@ namespace albor
         float y = bounds.y + top;
         // the content width is what both insets leave (§8.2)
         const float width = std::max(0.0f, bounds.width - left - right);
+        // the content rectangle is the frame the children align inside, which the reading direction mirrors (§8.2)
+        const Rect content = Rect::from_origin_size(Point{.x = bounds.x + left, .y = bounds.y + top}, Size{.width = width, .height = std::max(0.0f, bounds.height - top - bottom)});
         // the bottom inset bounds the stack, which keeps a child from painting past the panel (§8.2)
         const float bottom_edge = bounds.y + bounds.height - bottom;
         // the first visible child takes the top edge, while a gap precedes every later one (§8.2)
@@ -94,12 +96,16 @@ namespace albor
             const Align horizontal = resolve_align(child->horizontal_align(), Align::Stretch);
             // the child width is the full inner width for a stretching child and its measured width otherwise (§8.2)
             const float child_width = horizontal == Align::Stretch ? width : std::min(child->measured_size().width, width);
-            // the origin shifts a centred or end aligned child across the content width (§8.2)
-            float child_x = bounds.x + left;
+            // the offset from the leading edge is what Start, Center and End resolve to (§8.2)
+            float child_offset = 0.0f;
+            // a centred child sits half the leftover in, which is centring on the cross axis (§8.2)
             if (horizontal == Align::Center)
-                child_x += (width - child_width) * 0.5f;
+                child_offset = (width - child_width) * 0.5f;
+            // an end aligned child sits the whole leftover in, which pushes it to the trailing edge (§8.2)
             else if (horizontal == Align::End)
-                child_x += width - child_width;
+                child_offset = width - child_width;
+            // the leading edge of the panel decides the origin, so a right to left panel starts at its right edge (§8.2)
+            const float child_x = leading_x(content, child_offset, child_width, reading_direction());
             // the child takes its aligned width and its measured height, which is the column contract (§8.2)
             arrange_if_changed(*child, Rect::from_origin_size(Point{.x = child_x, .y = y}, Size{.width = child_width, .height = height}));
             // the next child starts below this one (§8.2)

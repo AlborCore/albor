@@ -1,6 +1,7 @@
 # Row
 
-A container that lays its children out left to right.
+A container that lays its children out start to end in the tree's reading direction, which is left
+to right by default.
 
 ## Properties
 

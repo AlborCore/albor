@@ -55,6 +55,8 @@ namespace albor
         child->m_parent = this;
         // the child learns the engine this subtree already holds, because it joined after the tree was wired (§7.3)
         child->set_animation_engine(m_animations);
+        // the child adopts the reading direction this subtree arranges in, because it joined late (§8.2)
+        child->set_reading_direction(m_reading_direction);
         // a child joining a subtree takes its parent's window server cast rule (§5.2)
         child->set_shadow_suppressed(m_shadow_suppressed);
         // a fresh child has never drawn, so it starts dirty (§6.1)
@@ -78,6 +80,8 @@ namespace albor
         child->m_parent = this;
         // the child learns the engine this subtree already holds, because it joined after the tree was wired (§7.3)
         child->set_animation_engine(m_animations);
+        // the child adopts the reading direction this subtree arranges in, because it joined late (§8.2)
+        child->set_reading_direction(m_reading_direction);
         // a child joining a subtree takes its parent's window server cast rule (§5.2)
         child->set_shadow_suppressed(m_shadow_suppressed);
         child->m_render_dirty = true;
@@ -145,6 +149,8 @@ namespace albor
         overlay->m_parent = this;
         // the overlay borrows the engine of the subtree it joined, because it may animate a dismissal (§7.3)
         overlay->set_animation_engine(m_animations);
+        // the overlay adopts the reading direction too, because a popup faces the same reader (§8.2, §8.3)
+        overlay->set_reading_direction(m_reading_direction);
         // an overlay joining a subtree takes its parent's window server cast rule (§5.2)
         overlay->set_shadow_suppressed(m_shadow_suppressed);
         // a fresh overlay has never drawn, so it starts dirty (§6.1)
@@ -464,6 +470,24 @@ namespace albor
     }
 
     Align UiNode::vertical_align() const { return m_vertical_align; }
+
+    void UiNode::set_reading_direction(ReadingDirection direction) {
+        // the change is recorded before the walk, because only a move asks for a new pass (§8.2)
+        const bool changed = m_reading_direction != direction;
+        // the direction is stored first, so a child that reads it during the walk sees the adopted value (§8.2)
+        m_reading_direction = direction;
+        // a changed direction moves children, so the measure and arrange passes run again (§8.2)
+        if (changed)
+            invalidate_layout();
+        // every child adopts the direction, so a detached subtree cannot keep a stale one (§8.2)
+        for (const std::unique_ptr<UiNode>& child : m_children)
+            child->set_reading_direction(direction);
+        // every overlay adopts it too, because a popup is placed against the same reading direction (§8.3)
+        for (const std::unique_ptr<UiNode>& overlay : m_overlays)
+            overlay->set_reading_direction(direction);
+    }
+
+    ReadingDirection UiNode::reading_direction() const { return m_reading_direction; }
 
     void UiNode::invalidate() {
         // the node asks for its own visual area, which is what a focus ring, a hover state or a caret changes (§6.1)

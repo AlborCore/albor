@@ -87,8 +87,8 @@ namespace albor
         // the size of the cell at an index, which is the assigned extent divided by the count (§8.2)
         [[nodiscard]] Size cell_size(const Rect& bounds) const;
 
-        // the position of a cell at a column and row, which is the origin the gaps move (§8.2)
-        [[nodiscard]] Point cell_origin(const Rect& bounds, std::size_t column, std::size_t row) const;
+        // the position of a cell at a column and row, which the gaps move and the reading direction mirrors (§8.2)
+        [[nodiscard]] Point cell_origin(const Rect& bounds, std::size_t column, std::size_t row, float extent_width) const;
 
         // the span of the child at an index, which clamps the index because arrange walks every child (§8.2)
         [[nodiscard]] GridSpan effective_span(std::size_t index) const;

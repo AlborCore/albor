@@ -139,7 +139,7 @@ namespace albor
         // report whether the bar paints over the content instead of reserving a gutter, which is the overlay policy (§8.2)
         [[nodiscard]] bool bar_overlay() const;
 
-        // hand out the gap an overlay bar leaves at the trailing edge, which keeps it off the window frame (§8.2)
+        // hand out the gap an overlay bar leaves at the edge it sits on, which keeps it off the window frame (§8.2)
         [[nodiscard]] float bar_inset() const;
 
         // measure the content against a width and a height ceiling, and hand back the extent it reports (§8.2, AD-13)

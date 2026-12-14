@@ -160,16 +160,18 @@ namespace albor
             const Align horizontal = resolve_align(child->horizontal_align(), Align::Stretch);
             // the width the child asked for, which every alignment except stretching keeps (§8.2)
             const float child_width = child->measured_size().width;
-            // the origin is where the horizontal alignment puts this child inside the column (§8.2)
-            float child_x = inner.x;
-            // a horizontally centred child sits half the leftover in, which is centring on the cross axis (§8.2)
-            if (horizontal == Align::Center)
-                child_x += (inner.width - child_width) * 0.5f;
-            // a horizontally end aligned child sits the whole leftover in, which pushes it to the right (§8.2)
-            else if (horizontal == Align::End)
-                child_x += inner.width - child_width;
             // the horizontal extent is the whole column for a stretching child and what it asked for otherwise (§8.2)
             const float width = horizontal == Align::Stretch ? inner.width : child_width;
+            // the offset from the inner leading edge is what Start, Center and End resolve to (§8.2)
+            float child_offset = 0.0f;
+            // a horizontally centred child sits half the leftover in, which is centring on the cross axis (§8.2)
+            if (horizontal == Align::Center)
+                child_offset = (inner.width - child_width) * 0.5f;
+            // a horizontally end aligned child sits the whole leftover in, which pushes it to the trailing edge (§8.2)
+            else if (horizontal == Align::End)
+                child_offset = inner.width - child_width;
+            // the leading edge of the column decides the origin, so a right to left column starts at its right edge (§8.2)
+            const float child_x = leading_x(inner, child_offset, width, reading_direction());
             // the child receives the rectangle its two alignments resolved to (§8.2)
             arrange_if_changed(*child, Rect::from_origin_size(Point{.x = child_x, .y = child_y}, Size{.width = width, .height = height}));
             // the pen moves past the child just placed, so the next one starts after it (§8.2)
