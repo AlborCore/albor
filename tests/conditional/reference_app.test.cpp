@@ -17,11 +17,14 @@
 #include "albor/commands/command_registry.h"
 #include "albor/commands/shortcut.h"
 #include "albor/core/json.h"
+#include "albor/layout/column_layout.h"
 #include "albor/platform/headless/headless_event_loop.h"
 #include "albor/render/render-software/software_renderer_backend.h"
 #include "albor/text/text_engine.h"
 #include "albor/ui/semantic_tree_builder.h"
 #include "albor/ui/ui_node.h"
+#include "albor/widgets/menu.h"
+#include "albor/widgets/menu_item.h"
 #include "albor/window/platform_window_factory.h"
 #include "todo/todo.h"
 #include "widget_form.h"
@@ -285,4 +288,50 @@ TEST(ReferenceApplication, TheAutomationSurfaceDrivesTheSampleForm) {
 
     // cleanup the window, which owns the sample tree and the command the test declared (§8.1)
     EXPECT_TRUE(application.destroy_window(handle));
+}
+
+TEST(ReferenceApplication, AnAutomationClientFindsAndInvokesAnOpenMenuRow) {
+    // arrange a headless owner window and a menu popup with one command row (§5.1, §18.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, [](albor::BindingEngine&, albor::TextEngine&) { return std::make_unique<albor::ColumnLayout>(); });
+    ASSERT_TRUE(owner.valid());
+    application.pump();
+    // the command is the action a semantic invocation must run (§18.3)
+    const std::unique_ptr<albor::Command> command = application.commands().declare("reference.menu", "Copy");
+    std::size_t invocations = 0;
+    command->set_action([&invocations](const albor::CommandInvocation&) { invocations++; });
+    // the menu is the popup card a client sees while it is open (§18.2)
+    const albor::PopupRootBuilder builder = [&command](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+        // the menu is the card whose row carries the author id automation selects by (AD-11)
+        auto menu = std::make_unique<albor::Menu>(&engine, &text);
+        // the row presents the command and the identity a client addresses (§18.2, AD-11)
+        albor::MenuItem& row = menu->add_item(*command);
+        row.set_explicit_id("menu_copy");
+        return menu;
+    };
+    const albor::WindowHandle popup = application.open_popup(*application.root(owner), albor::Rect::from_origin_size(albor::Point{10.0f, 10.0f}, albor::Size{120.0f, 30.0f}), albor::Size{160.0f, 80.0f}, builder, albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    application.pump();
+    // the semantic tree is built from the popup card, which is the open menu a client drives (§10.1, §10.3)
+    albor::UiNode* card = application.popup_card(popup);
+    ASSERT_NE(card, nullptr);
+    albor::SemanticTree tree = albor::build_semantic_tree(*card);
+    albor::automation::AutomationRegistry registry;
+    albor::automation::register_semantic_commands(registry, [&tree] { return &tree; });
+    registry.allow("semantic.find");
+    registry.allow("semantic.invoke");
+    albor::automation::AutomationSession session(registry);
+    (void)session.handle(albor::automation::encode_handshake(session.token()));
+    // act the client finds the row by its author id and invokes its semantic action (§10.3, AD-11)
+    const albor::automation::AutomationResult found = session.handle("semantic.find menu_copy");
+    ASSERT_TRUE(found.ok);
+    EXPECT_EQ(found.payload, "menu_item Copy");
+    const albor::automation::AutomationResult invoked = session.handle("semantic.invoke menu_copy activate");
+    // assert the open menu row ran the same command a pointer would run (§10.1, §18.3)
+    ASSERT_TRUE(invoked.ok);
+    EXPECT_EQ(invocations, 1u);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
 }

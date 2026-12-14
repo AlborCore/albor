@@ -180,94 +180,157 @@ namespace albor::model
             return {first, std::min(m_items->size(), std::max(first, reach))};
         }
 
+        // report whether the window names the rows the view shows, in order and at their positions (§8.2, AD-13)
+        [[nodiscard]] bool window_in_place(const std::vector<ItemKey>& wanted, std::size_t first) const {
+            // a different count is a row that entered or left, so the window must be placed (§18.1)
+            if (wanted.size() != m_slots.size())
+                return false;
+            // each wanted identity is compared with the slot at its position, because order is part of the window (§18.1)
+            for (std::size_t index = 0; index < wanted.size(); index++) {
+                // the row must show the same identity and index, and it must still be a child (§8.1, §18.1)
+                if (m_slots[index].key != wanted[index] || m_slots[index].index != first + index || child_at(index) == nullptr)
+                    return false;
+            }
+            // every item names the row it already shows, so nothing has to move or be built (§18.1)
+            return true;
+        }
+
         // rebuild the window, keeping the rows that survived and recycling the rest (§8.2, AD-13)
         void rebuild() {
-            // the previous slots are copied first, because the detach below empties the children they describe (§8.2)
-            const std::vector<Slot> previous = m_slots;
-            // every built row is detached back into this view, which is the only owner a row ever has (§8.1)
-            std::vector<std::unique_ptr<UiNode>> detached;
-            // the detach runs until no child is left, because the window is rebuilt from nothing (§8.1)
-            while (child_count() > 0)
-                detached.push_back(remove_child(child_at(0)));
-            // the detached rows are indexed by the identity they were built for, so a match is not rebuilt (§18.1, AD-13)
-            std::unordered_map<ItemKey, std::unique_ptr<UiNode>> survivors;
-            // each detached row joins under its own key, which is what a later window matches against (§18.1, AD-13)
-            for (std::size_t built = 0; built < detached.size() && built < previous.size(); built++)
-                if (detached[built] != nullptr)
-                    survivors.emplace(previous[built].key, std::move(detached[built]));
             // the window decides which items are built, which is the whole of virtualization (§8.2, AD-13)
             const auto [first, last] = window_range();
             // the first index is remembered, because a row's place in the content follows from it (§8.2)
             m_first = first;
-            // the fresh slots replace the old ones, which is what a rebuild leaves behind (§18.1)
-            std::vector<Slot> slots;
             // without the three plain functions no row can be built, so the window stays empty (§13.3)
             if (m_items == nullptr || m_builder == nullptr || m_updater == nullptr || m_key_reader == nullptr) {
+                // every built row leaves the tree, because no row can be shown without the functions (§18.1)
+                while (child_count() > 0)
+                    (void)remove_child(child_at(0));
                 // the slots are emptied, because no row stands behind them any more (§18.1)
                 m_slots.clear();
                 return;
             }
-            // the identities the window wants, which is what decides which detached rows survive (§18.1, AD-13)
+            // the identities the window wants, which is what decides which built rows survive (§18.1, AD-13)
             std::vector<ItemKey> wanted;
+            wanted.reserve(last - first);
             // each item in the window names the row it would show, which is what the match reads (§18.1, AD-13)
             for (std::size_t index = first; index < last; index++)
                 wanted.push_back(m_key_reader(m_context, (*m_items)[index]));
-            // the survivors the window does not name are recycled rather than destroyed (§8.2, AD-13)
-            for (auto entry = survivors.begin(); entry != survivors.end();) {
-                // a row the window wants stays in the map, because a match is not rebuilt (§18.1, AD-13)
-                if (std::find(wanted.begin(), wanted.end(), entry->first) != wanted.end()) {
-                    ++entry;
+            // a window that did not change is rewritten where it stands, so no row leaves and focus stays (§18.1, AD-13)
+            if (window_in_place(wanted, first)) {
+                // each row is updated from its item and measured again, because a content change moved it (§18.1)
+                for (std::size_t index = 0; index < wanted.size(); index++) {
+                    // the row is the one the slot names, which is the child at its position (§8.1, AD-13)
+                    UiNode* const row = child_at(index);
+                    // the row is rewritten from the item it now shows, which is what a content change is (§18.1)
+                    m_updater(m_context, *row, (*m_items)[first + index], first + index);
+                    // the row is measured as it stands, because the frame that changed it has no later measure (§8.2)
+                    Size measured{};
+                    row->measure(SizeConstraints::tight(Size{.width = m_window.viewport.width, .height = m_row_extent}), measured);
+                }
+                return;
+            }
+            // the built rows are indexed by the identity they were built for, so a match is not rebuilt (§18.1, AD-13)
+            std::unordered_multimap<ItemKey, UiNode*> existing;
+            existing.reserve(m_slots.size());
+            // the slots and the children are walked together, because each row stands behind its slot (§8.2, AD-13)
+            for (std::size_t built = 0; built < m_slots.size() && built < child_count(); built++) {
+                // the row is indexed under its identity, which is what a later window matches (§18.1, AD-13)
+                existing.emplace(m_slots[built].key, child_at(built));
+            }
+            // what one row of the next window is, which is its node and its place in the content (§18.1)
+            struct NextRow
+            {
+                // the identity this row shows, which is what the next window matches against (§18.1, AD-13)
+                ItemKey key;
+                // the item index this row shows, which is its place in the content (§8.2, AD-13)
+                std::size_t index = 0;
+                // the node the row shows, which the tree owns once it is placed (§8.1)
+                UiNode* node = nullptr;
+                // the fresh row before the tree adopts it, which is empty for a surviving row (§8.1)
+                std::unique_ptr<UiNode> owned;
+            };
+            // the next window is what the slots describe, in the order the content shows it (§8.2, AD-13)
+            std::vector<NextRow> next;
+            next.reserve(wanted.size());
+            // every item in the window is placed, in item order, which is the order the content shows (§8.1, §18.1)
+            for (std::size_t index = 0; index < wanted.size(); index++) {
+                // the identity was decided in the wanted pass, which is what the match reads (§18.1, AD-13)
+                const ItemKey& key = wanted[index];
+                // a surviving row is looked up by its key, because a match must not rebuild what it matched (§18.1, AD-13)
+                const auto found = existing.find(key);
+                // a matched row survives, so its state is not lost to a window that kept its item (§18.1, AD-13)
+                if (found != existing.end()) {
+                    // the row joins the next window at its item index, and the tree keeps owning it (§8.1, §18.1)
+                    next.push_back(NextRow{.key = key, .index = first + index, .node = found->second, .owned = nullptr});
+                    // the survivor is consumed, because one item owns one row (§18.1, AD-13)
+                    existing.erase(found);
                     continue;
                 }
-                // a row the pool can take is held ready rather than rebuilt (§8.2, AD-13)
-                if (m_pool.size() < m_recycle_limit)
-                    m_pool.push_back(std::move(entry->second));
-                // the entry leaves the map either way, because it is no longer a match (§18.1)
-                entry = survivors.erase(entry);
+                // an unmatched row is filled after the rows that left are pooled, since the pool reuses them (§8.2, AD-13)
+                next.push_back(NextRow{.key = key, .index = first + index, .node = nullptr, .owned = nullptr});
             }
-            // every item in the window is placed, in item order, which is the order the content shows (§8.1, §18.1)
-            for (std::size_t index = first; index < last; index++) {
-                // the item is the one this row shows (§18.1)
-                const TItem& item = (*m_items)[index];
-                // the identity was decided in the wanted pass, and the row is read again to look it up (§18.1, AD-13)
-                const ItemKey key = wanted[index - first];
-                // a surviving row is looked up by its key, because a match must not rebuild what it matched (§18.1, AD-13)
-                const auto found = survivors.find(key);
-                // a matched row is the one kept, and a recycled one is the next held ready (§8.2, AD-13)
-                std::unique_ptr<UiNode> row;
-                // a matched row survives, so its state is not lost to a scroll that did not change its item (§18.1, AD-13)
-                if (found != survivors.end()) {
-                    // the matched row is taken out of the survivor map, which is where it was kept (§18.1)
-                    row = std::move(found->second);
-                    // the survivor is consumed, because one item owns one row (§18.1, AD-13)
-                    survivors.erase(found);
-                }
-                // an unmatched row with nothing pooled is the only allocation a scroll makes (§8.2, AD-13)
-                else if (!m_pool.empty()) {
-                    // the pooled row is reused, which is what stops a scroll allocating per row (§8.2, AD-13)
-                    row = std::move(m_pool.back());
+            // the rows the window no longer names are detached, because they truly leave the tree (§8.1, §18.1)
+            for (const auto& entry : existing) {
+                // the row is handed back before it is pooled, because the tree owns it while it is built (§8.1)
+                std::unique_ptr<UiNode> row = remove_child(entry.second);
+                // a row the pool can take is held ready rather than built again (§8.2, AD-13)
+                if (row != nullptr && m_pool.size() < m_recycle_limit)
+                    m_pool.push_back(std::move(row));
+            }
+            // the rows the window wants that have no survivor are recycled or built (§8.2, AD-13)
+            for (NextRow& row : next) {
+                // a survivor already shows its item, so only a fresh row needs a node (§18.1)
+                if (row.node != nullptr)
+                    continue;
+                // a pooled row is reused, which is what stops a scroll allocating per row (§8.2, AD-13)
+                if (!m_pool.empty()) {
+                    // the row is taken out of the pool, because one owner holds it (§8.2)
+                    row.owned = std::move(m_pool.back());
                     // the pool shrinks by the row that took one (§8.2)
                     m_pool.pop_back();
                 }
                 // a builder with nothing to reuse is the only path that allocates a node (§8.2, AD-13)
                 else
-                    row = m_builder(m_context, item, index);
+                    row.owned = m_builder(m_context, (*m_items)[row.index], row.index);
+                // the node is read before it moves, because insert_child hands back the parent (§8.1)
+                row.node = row.owned.get();
+            }
+            // the slots are the ones the placed rows stand for, which is what the arrange pass reads (§8.2)
+            std::vector<Slot> slots;
+            slots.reserve(next.size());
+            // the rows are placed in item order without detaching the ones that stay (§8.1, §18.1)
+            for (NextRow& row : next) {
                 // a builder that returned nothing has no row to place, so the item goes unshown (§18.1)
-                if (row == nullptr)
+                if (row.node == nullptr)
                     continue;
+                // the position is where the content order puts the row, which is the next free slot (§8.1)
+                const std::size_t position = slots.size();
+                // a row already at its position keeps it, which is the whole of a content update (§8.1)
+                if (child_at(position) != row.node) {
+                    // a fresh row is adopted at its position, because the tree owns what it shows (§8.1)
+                    if (row.owned != nullptr)
+                        insert_child(position, std::move(row.owned));
+                    // a surviving row is moved rather than detached, so focus and capture stay with it (§8.1, §8.3)
+                    else
+                        move_child(row.node, position);
+                }
+                // the row joins the order the slots describe, because the arrange pass walks the same order (§8.1, §8.2)
+                slots.push_back(Slot{.key = row.key, .index = row.index});
+            }
+            // every row in the window is rewritten from the item it now shows, which is what a scroll changes (§18.1)
+            for (std::size_t position = 0; position < slots.size(); position++) {
+                // the row is the one the slots placed, which is the child at its position (§8.1, AD-13)
+                UiNode* const row = child_at(position);
+                // the item is read by the index the slot carries, because the window may have moved (§18.1)
+                const TItem& item = (*m_items)[slots[position].index];
                 // the row is rewritten from the item it now shows, which is all a recycled row needs (§18.1, AD-13)
-                m_updater(m_context, *row, item, index);
-                // the row joins the fresh order, which is what the arrange pass walks (§8.1)
-                slots.push_back(Slot{.key = key, .index = index});
-                // the row is read before it moves, because add_child hands back the parent (§8.1)
-                UiNode* adopted = row.get();
-                // the view adopts the row, because the tree owns what it walks (§8.1)
-                add_child(std::move(row));
+                m_updater(m_context, *row, item, slots[position].index);
                 // the row is measured here, because the frame that built it has already passed its measure pass (§8.2)
                 Size measured{};
-                adopted->measure(SizeConstraints::tight(Size{.width = m_window.viewport.width, .height = m_row_extent}), measured);
+                row->measure(SizeConstraints::tight(Size{.width = m_window.viewport.width, .height = m_row_extent}), measured);
             }
-            // the slots are the ones the adopted rows stand for, which is what the arrange pass reads (§8.2)
+            // the slots are the ones the placed rows stand for, which is what the arrange pass reads (§8.2)
             m_slots = std::move(slots);
         }
 

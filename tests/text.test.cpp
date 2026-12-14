@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include "albor/render/shaped_run.h"
+#include "albor/text/line_break.h"
 #include "albor/text/text_engine.h"
 
 using namespace albor;
@@ -131,4 +132,60 @@ TEST(TextEngineContractChecks, ABackendTreatsANonPositiveCeilingAsUnbounded) {
     const TextLayout negative_ceiling = engine.measure("albor", -5.0f);
     // assert a container that does not constrain asks for the whole run (§8.2, §9.1)
     EXPECT_FLOAT_EQ(negative_ceiling.size.width, zero_ceiling.size.width);
+}
+
+TEST(HardLineBreakChecks, EveryMandatoryBreakIsOneSequence) {
+    // arrange the hard breaks UAX #14 and the vendored line breaker treat as mandatory (§9.1)
+    const std::vector<std::string> breaks = {"\r\n", "\r", "\n", "\v", "\f", "\xC2\x85", "\xE2\x80\xA8", "\xE2\x80\xA9"};
+    // act and assert each break is measured as one whole sequence after a letter (§9.1)
+    for (const std::string& text : breaks) {
+        // the break sits after the first letter, so its start is unambiguous (§9.1)
+        const std::string value = "a" + text + "b";
+        // the sequence length is the whole encoded break rather than one byte of it (§9.1)
+        EXPECT_EQ(hard_line_break_length(value, 1), text.size());
+        // the break ending at the second letter starts at its own first byte (§9.1)
+        EXPECT_EQ(hard_line_break_start_before(value, 1 + text.size()), 1u);
+        // every byte of the encoded break resolves back to its first byte (§9.1)
+        for (std::size_t offset = 1; offset < 1 + text.size(); offset++)
+            EXPECT_EQ(hard_line_break_start_at(value, offset), 1u);
+        // a value ending in the break reports that trailing break (§9.1)
+        EXPECT_TRUE(ends_with_hard_line_break("a" + text));
+    }
+}
+
+TEST(HardLineBreakChecks, CRLFPairsRatherThanCountingTwice) {
+    // arrange a carriage return line feed pair, whose bytes are two but which is one break (§9.1)
+    const std::string value = "a\r\nb";
+    // act and assert the pair starts at the carriage return and ends at the line feed (§9.1)
+    EXPECT_EQ(hard_line_break_length(value, 1), 2u);
+    EXPECT_EQ(hard_line_break_start_at(value, 2), 1u);
+    EXPECT_EQ(hard_line_break_start_before(value, 3), 1u);
+    // the pair is one logical break, so text after the pair is not itself a trailing break (§9.1)
+    EXPECT_FALSE(ends_with_hard_line_break(value));
+}
+
+TEST(HardLineBreakChecks, IncompleteOrUnrelatedBytesAreNotBreaks) {
+    // arrange bytes that begin an encoded break but do not complete one, plus a non-break separator (§9.1)
+    const std::vector<std::string> values = {"\xC2", "\xE2", "\xE2\x80", "\xE2\x80\xA0"};
+    // act and assert none is a hard break or a trailing break (§9.1)
+    for (const std::string& value : values) {
+        EXPECT_EQ(hard_line_break_length(value, 0), 0u);
+        EXPECT_EQ(hard_line_break_start_at(value, 0), 0u);
+        EXPECT_EQ(hard_line_break_start_before(value, value.size()), value.size());
+        EXPECT_FALSE(ends_with_hard_line_break(value));
+    }
+}
+
+TEST(HardLineBreakChecks, OffsetsOutsideEveryBreakNameThemselves) {
+    // arrange text ending in a real break and text with none (§9.1)
+    const std::string trailing = "a\r\n";
+    const std::string plain = "ab";
+    // act and assert an offset at the end is not inside a break, even when the text ends in one (§9.1)
+    EXPECT_EQ(hard_line_break_start_at(trailing, trailing.size()), trailing.size());
+    EXPECT_EQ(hard_line_break_start_at(plain, plain.size()), plain.size());
+    // the start before offset zero is zero, because no sequence can end there (§9.1)
+    EXPECT_EQ(hard_line_break_start_before(trailing, 0), 0u);
+    EXPECT_EQ(hard_line_break_start_before(plain, 0), 0u);
+    // the end of plain text names itself when no break ends there (§9.1)
+    EXPECT_EQ(hard_line_break_start_before(plain, plain.size()), plain.size());
 }

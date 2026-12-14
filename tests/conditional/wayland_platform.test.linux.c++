@@ -1308,6 +1308,7 @@ TEST(WaylandPlatform, MapsXkbKeysAndModifiers) {
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_RETURN), Key::Return);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_KEYPAD_ENTER), Key::Return);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_ESCAPE), Key::Escape);
+    EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_MENU), Key::Menu);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_LEFT), Key::ArrowLeft);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_F1), Key::F1);
     EXPECT_EQ(linux_platform::key_from_keysym(linux_platform::KEYSYM_A_LOWER), Key::A);
@@ -1332,6 +1333,7 @@ TEST(WaylandPlatform, AKeyCommitsTheTextItTypes) {
     // act, assert a named key and an accelerator chord commit no text (§8.3)
     EXPECT_TRUE(linux_platform::text_from_key(plain, "\r", 1).empty());
     EXPECT_TRUE(linux_platform::text_from_key(plain, "\t", 1).empty());
+    EXPECT_TRUE(linux_platform::text_from_key(plain, "\b", 1).empty());
     EXPECT_TRUE(linux_platform::text_from_key(plain, "\x7f", 1).empty());
     EXPECT_TRUE(linux_platform::text_from_key(chorded, "c", 1).empty());
     EXPECT_TRUE(linux_platform::text_from_key(plain, nullptr, 0).empty());

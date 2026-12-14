@@ -7,6 +7,7 @@
 #include "albor/layout/padding_layout.h"
 #include "albor/render/renderer_backend.h"
 #include "albor/text/text_engine.h"
+#include "albor/ui/popup_key_target.h"
 
 namespace albor
 {
@@ -309,6 +310,58 @@ namespace albor
         return found == m_popup_cards.end() ? nullptr : found->second;
     }
 
+    UiNode* Application::visible_popup_card(WindowHandle owner) {
+        // the newest visible popup is the one a key belongs to, because only one menu is open at a time (§5.1)
+        for (auto entry = m_owned_windows.rbegin(); entry != m_owned_windows.rend(); ++entry) {
+            // a child of another window is not this window's popup (§5.1)
+            if (entry->second != owner)
+                continue;
+            // the entry names the child, which the registry resolves to the live surface (§5.2)
+            const WindowHandle popup = WindowHandle::from_id(entry->first);
+            const Window* window = m_windows.find(popup);
+            // only a shown transient surface receives a forwarded key, because a hidden one is dismissed (§5.1)
+            if (window == nullptr || window->options().role != WindowRole::Popup || !window->visible())
+                continue;
+            // the card is what the popup presents, which a cast margin wrapper would otherwise hide (§5.2)
+            if (UiNode* card = popup_card(popup); card != nullptr)
+                return card;
+        }
+        // an owner with no shown popup keeps every key for its own tree (§8.3)
+        return nullptr;
+    }
+
+    bool Application::forward_key_to_popup(WindowHandle owner, Event& event) {
+        // a pointer or a release carries no traversal, so only a key press is forwarded (§8.3)
+        if (event.kind != EventKind::KeyDown)
+            return false;
+        // the newest visible popup is the surface the key belongs to, because only one menu is open (§5.1)
+        auto* target = dynamic_cast<PopupKeyTarget*>(visible_popup_card(owner));
+        // a popup that does not opt in keeps its owner's key routing, which the combo box relies on (§8.3)
+        if (target == nullptr)
+            return false;
+        // the dispatch is bracketed, because a forwarded action may tear its window down (§4.2)
+        m_dispatch_depth++;
+        (void)target->dispatch_popup_key(event);
+        // an escape dismisses the surface unless the live target closed only a nested level (§5.1, §8.3)
+        if (event.key == Key::Escape) {
+            event.handled = true;
+            auto* live = dynamic_cast<PopupKeyTarget*>(visible_popup_card(owner));
+            if (live == nullptr || live->popup_escape_dismisses())
+                (void)dismiss_owned_popups(owner);
+        }
+        // a chosen row closes the surface after its action, unless it only opened a submenu (§18.2, §18.3)
+        else if (event.handled && (event.key == Key::Return || event.key == Key::Space)) {
+            auto* live = dynamic_cast<PopupKeyTarget*>(visible_popup_card(owner));
+            if (live == nullptr || live->popup_activation_dismisses())
+                (void)dismiss_owned_popups(owner);
+        }
+        m_dispatch_depth--;
+        // a teardown the action requested is posted, because the window is still on its stack (§4.2)
+        if (m_dispatch_depth == 0 && !m_deferred.empty())
+            (void)m_tasks.post([this] { drain_deferred_stages(); });
+        return event.handled;
+    }
+
     void Application::show_popup(WindowHandle popup) {
         // only a transient surface has a show, so an ordinary window is left alone (§5.1)
         Window* window = m_windows.find(popup);
@@ -376,6 +429,10 @@ namespace albor
         Window* window = m_windows.find(popup);
         if (window == nullptr || window->options().role != WindowRole::Popup)
             return;
+        // the card resets its nested level before the surface leaves, so a retained tree reopens fresh (§5.1, §18.2)
+        if (UiNode* card = popup_card(popup); card != nullptr)
+            if (auto* target = dynamic_cast<PopupKeyTarget*>(card); target != nullptr)
+                target->popup_did_close();
         // hiding keeps the stage alive, and the hide path cancels the drag before it goes (§5.1, §8.3)
         window->hide();
     }
@@ -911,6 +968,9 @@ namespace albor
             cancel_stage_capture(handle, PointerCancelReason::WindowHidden);
             // a hidden window cannot be under the pointer, so the hover it kept ends with it (§8.3)
             clear_stage_hover(handle);
+            // a hidden window leaves the active automation tree, which falls back to the newest visible one (§10.3)
+            if (WindowStage* owner_stage = stage(handle); owner_stage != nullptr)
+                owner_stage->set_automation_visible(false);
         });
         // a window that returns to screen repaints whole, because its surface retained nothing while hidden (§6.1)
         window.set_shown_handler([this, handle] {
@@ -919,6 +979,8 @@ namespace albor
                 owner_stage->request_full_frame();
                 // a popup that returns to screen is shadowed from the frame it presents again (§5.2)
                 owner_stage->rearm_popup_shadow();
+                // a shown window becomes the newest active automation tree, which is what a client drives (§10.3)
+                owner_stage->set_automation_visible(true);
             }
         });
         // a pointer that leaves the window ends its hover, because no move can arrive from outside it (§5.3, §8.3)
@@ -931,9 +993,9 @@ namespace albor
             // a window an open modal constrains receives no input at all, which is what modality means (§5.1, AD-08)
             if (input_blocked(handle))
                 return;
-            // a press on the window dismisses the popups it owns unless it landed on their trigger (§5.2)
-            if (event.kind == EventKind::PointerDown) {
-                // the dismissal reaches a closer, which may tear this window down while it raises the press (§4.2)
+            // a press or a wheel on the window dismisses the popups it owns unless it landed on their trigger (§5.2)
+            if (event.kind == EventKind::PointerDown || event.kind == EventKind::Wheel) {
+                // the dismissal reaches a closer, which may tear this window down while it raises the event (§4.2)
                 m_dispatch_depth++;
                 (void)dismiss_popups_outside_anchor(handle, event.position);
                 m_dispatch_depth--;
@@ -943,6 +1005,13 @@ namespace albor
             }
             // a main window routes into its own tree, which is where the widgets answer (§8.3)
             Event routed = event;
+            // a key the owner keeps goes to the popup first, because the popup never takes key status (§5.1, §8.3)
+            if (forward_key_to_popup(handle, routed)) {
+                // a main window is observed too, because a host reacts to what its popup answered (§8.3, AD-24)
+                if (m_input_handler)
+                    m_input_handler(handle, routed);
+                return;
+            }
             // a window with a stage routes through the bracketed delivery, which defers a handler's teardown (§4.2)
             const bool delivered = deliver_input(handle, routed);
             // an unclaimed escape dismisses the popups the window owns, which is the keyboard dismissal (§5.1, §8.3)
@@ -978,6 +1047,13 @@ namespace albor
                 cancel_stage_capture(handle, PointerCancelReason::WindowHidden);
                 // the reopened surface starts with no hover, because the stage it kept kept the old one (§5.1, §8.3)
                 clear_stage_hover(handle);
+                // a dismissed popup leaves the active automation tree, which falls back to its owner (§10.3)
+                if (WindowStage* owner_stage = stage(handle); owner_stage != nullptr)
+                    owner_stage->set_automation_visible(false);
+                // the card resets its nested level before the retained tree is shown again (§5.1, §18.2)
+                if (UiNode* card = popup_card(handle); card != nullptr)
+                    if (auto* target = dynamic_cast<PopupKeyTarget*>(card); target != nullptr)
+                        target->popup_did_close();
                 if (on_native_closed)
                     on_native_closed();
                 return;

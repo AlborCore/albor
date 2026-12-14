@@ -132,6 +132,23 @@ namespace albor
             // a compact popup row is twenty eight tall and bounded by a short list (§8.2)
             theme.set_combo_box_item_height(28.0f);
             theme.set_combo_box_popup_max_height(240.0f);
+            // a native menu is compact, with an eight point separator inset and a tall ceiling (§8.2)
+            theme.set_menu_padding(4.0f);
+            theme.set_menu_gap(2.0f);
+            theme.set_menu_item_height(22.0f);
+            theme.set_menu_item_padding(12.0f);
+            theme.set_menu_separator_inset(8.0f);
+            theme.set_menu_separator_width(1.0f);
+            theme.set_menu_maximum_height(600.0f);
+            // a macos menu aligns a compact check column and rounds its hover plate (§8.2, §6.2)
+            theme.set_menu_gutter(18.0f);
+            theme.set_menu_icon_size(16.0f);
+            theme.set_menu_check_size(12.0f);
+            theme.set_menu_check_stroke(1.5f);
+            theme.set_menu_accelerator_gap(20.0f);
+            theme.set_menu_item_radius(4.0f);
+            theme.set_menu_submenu_arrow(10.0f);
+            theme.set_menu_scroll_arrow(5.0f);
             // the ring stands one away and rounds with the plate it surrounds (§6.1, §6.2)
             theme.set_focus_ring_offset(1.0f);
             theme.set_focus_ring_radius(6.0f);
@@ -196,6 +213,23 @@ namespace albor
             // a fluent popup row is thirty two tall (§8.2)
             theme.set_combo_box_item_height(32.0f);
             theme.set_combo_box_popup_max_height(256.0f);
+            // a fluent menu takes the compact language metrics and a wider separator inset (§8.2)
+            theme.set_menu_padding(4.0f);
+            theme.set_menu_gap(0.0f);
+            theme.set_menu_item_height(32.0f);
+            theme.set_menu_item_padding(12.0f);
+            theme.set_menu_separator_inset(12.0f);
+            theme.set_menu_separator_width(1.0f);
+            theme.set_menu_maximum_height(640.0f);
+            // a fluent menu carries a wider gutter for its taller rows (§8.2)
+            theme.set_menu_gutter(24.0f);
+            theme.set_menu_icon_size(16.0f);
+            theme.set_menu_check_size(14.0f);
+            theme.set_menu_check_stroke(2.0f);
+            theme.set_menu_accelerator_gap(24.0f);
+            theme.set_menu_item_radius(4.0f);
+            theme.set_menu_submenu_arrow(10.0f);
+            theme.set_menu_scroll_arrow(6.0f);
             theme.set_focus_ring_offset(1.0f);
             theme.set_focus_ring_radius(5.0f);
             // the hierarchy resolves at the sizes the system font is set at (§8.4)
@@ -250,6 +284,23 @@ namespace albor
             // a tool popup row is compact (§8.2)
             theme.set_combo_box_item_height(28.0f);
             theme.set_combo_box_popup_max_height(224.0f);
+            // a tool menu stays compact, with a ten point separator inset and a shorter ceiling (§8.2)
+            theme.set_menu_padding(4.0f);
+            theme.set_menu_gap(2.0f);
+            theme.set_menu_item_height(24.0f);
+            theme.set_menu_item_padding(10.0f);
+            theme.set_menu_separator_inset(10.0f);
+            theme.set_menu_separator_width(1.0f);
+            theme.set_menu_maximum_height(480.0f);
+            // a tool menu keeps a compact gutter and a tighter radius (§8.2, §6.2)
+            theme.set_menu_gutter(18.0f);
+            theme.set_menu_icon_size(14.0f);
+            theme.set_menu_check_size(12.0f);
+            theme.set_menu_check_stroke(1.8f);
+            theme.set_menu_accelerator_gap(20.0f);
+            theme.set_menu_item_radius(3.0f);
+            theme.set_menu_submenu_arrow(9.0f);
+            theme.set_menu_scroll_arrow(5.0f);
             theme.set_focus_ring_offset(1.0f);
             theme.set_focus_ring_radius(5.0f);
             // the hierarchy resolves at the reading sizes a tool screen carries (§8.4)
@@ -324,6 +375,14 @@ namespace albor
             theme.set_scrollbar_thumb(ControlState::Pressed, Color::rgba(accents.on_surface.red, accents.on_surface.green, accents.on_surface.blue, pressed));
             theme.set_scrollbar_thumb(ControlState::Disabled, Color::rgba(accents.on_surface.red, accents.on_surface.green, accents.on_surface.blue, disabled));
             theme.set_scrollbar_thumb(ControlState::Focused, Color::rgba(accents.on_surface.red, accents.on_surface.green, accents.on_surface.blue, hovered));
+            // a menu row plate is a translucent accent wash, which is the native highlight (§6.1, §8.4)
+            theme.set_menu_item_plate(ControlState::Normal, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+            theme.set_menu_item_plate(ControlState::Hovered, Color::rgba(accents.accent.red, accents.accent.green, accents.accent.blue, 0.14f));
+            theme.set_menu_item_plate(ControlState::Pressed, Color::rgba(accents.accent.red, accents.accent.green, accents.accent.blue, 0.22f));
+            theme.set_menu_item_plate(ControlState::Disabled, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+            theme.set_menu_item_plate(ControlState::Focused, Color::rgba(accents.accent.red, accents.accent.green, accents.accent.blue, 0.10f));
+            // a separator is the native hairline, which reads against the card (§6.1)
+            theme.set_menu_separator(Color::rgba(accents.on_surface.red, accents.on_surface.green, accents.on_surface.blue, 0.22f));
             // a macos push control keeps the neutral face, so a default control needs a role of its own (§8.4)
             ThemeBuilder::apply_accent_default(theme, accents.accent);
             // a vertical strip paints its selection as a row, which is what a source list reads as (§6.1)
@@ -331,7 +390,7 @@ namespace albor
         }
 
         // the neutral plate and its states in the fluent preset, which is a filled face over a one point outline (§8.4)
-        void apply_fluent_plates(Theme& theme, const Color& surface, const Color& on_surface, ColorScheme scheme) {
+        void apply_fluent_plates(Theme& theme, const Color& surface, const Color& on_surface, const Color& accent, ColorScheme scheme) {
             // a fluent control face is a low contrast lift of the surface, plus its stroke (§8.4)
             const Color face = scheme == ColorScheme::Dark ? ThemeBuilder::lighten(surface, 0.12f) : ThemeBuilder::lighten(surface, 0.03f);
             theme.set_button_plate(ControlState::Normal, face);
@@ -376,6 +435,14 @@ namespace albor
             theme.set_slider_track(ControlState::Disabled, scheme == ColorScheme::Dark ? ThemeBuilder::lighten(surface, 0.09f) : Color::rgb(0.70f, 0.70f, 0.72f));
             theme.set_slider_track(ControlState::Focused, scheme == ColorScheme::Dark ? ThemeBuilder::lighten(surface, 0.14f) : Color::rgb(0.60f, 0.60f, 0.62f));
             theme.set_slider_thumb_shadow(0.14f);
+            // a fluent menu row is an accent wash, which is the interaction highlight (§6.1, §8.4)
+            theme.set_menu_item_plate(ControlState::Normal, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+            theme.set_menu_item_plate(ControlState::Hovered, Color::rgba(accent.red, accent.green, accent.blue, 0.12f));
+            theme.set_menu_item_plate(ControlState::Pressed, Color::rgba(accent.red, accent.green, accent.blue, 0.20f));
+            theme.set_menu_item_plate(ControlState::Disabled, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+            theme.set_menu_item_plate(ControlState::Focused, Color::rgba(accent.red, accent.green, accent.blue, 0.08f));
+            // the separator is the same line the menu card strokes (§6.1)
+            theme.set_menu_separator(Color::rgba(on_surface.red, on_surface.green, on_surface.blue, 0.16f));
         }
 
         // the neutral plate and its states in the pro dark preset, which separates through contrast alone (§8.4)
@@ -416,6 +483,14 @@ namespace albor
             theme.set_panel_background(ControlState::Focused, face);
             for (const ControlState state : {ControlState::Normal, ControlState::Hovered, ControlState::Pressed, ControlState::Disabled, ControlState::Focused})
                 theme.set_panel_border(state, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+            // a tool menu row lifts with the accent, which is the same interaction wash as a control (§6.1, §8.4)
+            theme.set_menu_item_plate(ControlState::Normal, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+            theme.set_menu_item_plate(ControlState::Hovered, Color::rgba(accents.accent.red, accents.accent.green, accents.accent.blue, 0.16f));
+            theme.set_menu_item_plate(ControlState::Pressed, Color::rgba(accents.accent.red, accents.accent.green, accents.accent.blue, 0.26f));
+            theme.set_menu_item_plate(ControlState::Disabled, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+            theme.set_menu_item_plate(ControlState::Focused, Color::rgba(accents.accent.red, accents.accent.green, accents.accent.blue, 0.10f));
+            // a tool separator is a low contrast line over its card (§6.1)
+            theme.set_menu_separator(Color::rgba(accents.on_surface.red, accents.on_surface.green, accents.on_surface.blue, 0.18f));
         }
 
         // the accent layers every preset shares, where the halo sits under the ring and a track fills (§8.4)
@@ -483,7 +558,7 @@ namespace albor
         // the states derive from the accents like any theme, so only the native shape differs (§8.4)
         Theme theme = ThemeBuilder::build(accents, scheme);
         // the plates are overridden to the fluent face and line style (§8.4)
-        apply_fluent_plates(theme, accents.surface, accents.on_surface, scheme);
+        apply_fluent_plates(theme, accents.surface, accents.on_surface, accents.accent, scheme);
         // the progress track copies the slider groove, so a progress bar and a slider can never drift (§6.1)
         share_slider_track(theme);
         // the metrics are the ones the windows interface sizes (§8.4)
@@ -1043,6 +1118,96 @@ namespace albor
         m_metrics.combo_box_popup_max_height = value;
     }
 
+    void Theme::set_menu_padding(float value) {
+        // the menu inset is one value because every edge of the card carries it (§8.2)
+        m_metrics.menu_padding = value;
+    }
+
+    void Theme::set_menu_gap(float value) {
+        // the menu gap is one value because every pair of rows shares it (§8.2)
+        m_metrics.menu_gap = value;
+    }
+
+    void Theme::set_menu_item_height(float value) {
+        // the row height is one value because every row is one line (§8.2)
+        m_metrics.menu_item_height = value;
+    }
+
+    void Theme::set_menu_item_padding(float value) {
+        // the row inset is one value because a row carries it on both sides (§8.2)
+        m_metrics.menu_item_padding = value;
+    }
+
+    void Theme::set_menu_separator_inset(float value) {
+        // the separator inset is one value because the rule leaves it at both ends (§6.1)
+        m_metrics.menu_separator_inset = value;
+    }
+
+    void Theme::set_menu_separator_width(float value) {
+        // the separator thickness is one value because the rule draws one line (§6.1)
+        m_metrics.menu_separator_width = value;
+    }
+
+    void Theme::set_menu_maximum_height(float value) {
+        // the menu ceiling is one value because it bounds the whole card (§8.2)
+        m_metrics.menu_maximum_height = value;
+    }
+
+    void Theme::set_menu_gutter(float value) {
+        // the leading column is one value because every row aligns the same way (§8.2)
+        m_metrics.menu_gutter = value;
+    }
+
+    void Theme::set_menu_icon_size(float value) {
+        // the icon square is one value because a menu draws one size (§8.2)
+        m_metrics.menu_icon_size = value;
+    }
+
+    void Theme::set_menu_check_size(float value) {
+        // the mark square is one value because a check and a radio share it (§8.4)
+        m_metrics.menu_check_size = value;
+    }
+
+    void Theme::set_menu_check_stroke(float value) {
+        // the mark stroke is one value because one glyph is drawn (§8.4)
+        m_metrics.menu_check_stroke = value;
+    }
+
+    void Theme::set_menu_accelerator_gap(float value) {
+        // the accelerator gap is one value because every row separates the two runs the same way (§8.2)
+        m_metrics.menu_accelerator_gap = value;
+    }
+
+    void Theme::set_menu_item_radius(float value) {
+        // the row radius is one value because every hover plate shares it (§6.2)
+        m_metrics.menu_item_radius = value;
+    }
+
+    void Theme::set_menu_submenu_arrow(float value) {
+        // the arrow column is one value because every submenu row draws one (§8.2)
+        m_metrics.menu_submenu_arrow = value;
+    }
+
+    void Theme::set_menu_scroll_arrow(float value) {
+        // the scroll chevron is one value because both edges draw the same mark (§6.1)
+        m_metrics.menu_scroll_arrow = value;
+    }
+
+    void Theme::set_menu_item_plate(Color value) {
+        // the normal state is the common case, which is the shorthand (§6.1)
+        m_palette.menu_item_plate[state_index(ControlState::Normal)] = value;
+    }
+
+    void Theme::set_menu_item_plate(ControlState state, Color value) {
+        // the entry is written by its state index, which is what the resolver reads (§6.1)
+        m_palette.menu_item_plate[state_index(state)] = value;
+    }
+
+    void Theme::set_menu_separator(Color value) {
+        // the rule is one colour because every separator draws the same line (§6.1)
+        m_palette.menu_separator = value;
+    }
+
     void Theme::set_focus_ring_width(float value) {
         // the width is one value because a ring strokes evenly on every side (§6.1)
         m_metrics.focus_ring_width = value;
@@ -1076,6 +1241,16 @@ namespace albor
     void Theme::set_text_field_placeholder(ControlState state, Color value) {
         // the entry is written by its state index, which is what the resolver reads (§6.1)
         m_palette.text_field_placeholder[state_index(state)] = value;
+    }
+
+    void Theme::set_text_field_line_number(Color value) {
+        // the normal state is the common case, which is the shorthand (§6.1)
+        m_palette.text_field_line_number[state_index(ControlState::Normal)] = value;
+    }
+
+    void Theme::set_text_field_line_number(ControlState state, Color value) {
+        // the entry is written by its state index, which is what the resolver reads (§6.1)
+        m_palette.text_field_line_number[state_index(state)] = value;
     }
 
     void Theme::set_text_field_caret(Color value) {

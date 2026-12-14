@@ -65,6 +65,9 @@ namespace albor
         // remove a child and hand it back to the caller, returning null when the node is not a child (§8.1)
         [[nodiscard]] std::unique_ptr<UiNode> remove_child(UiNode* child);
 
+        // move an existing child to a new index, which reorders the tree without detaching the subtree (§8.1)
+        UiNode& move_child(UiNode* child, std::size_t index);
+
         // hand out the overlay children, which paint above the ordinary tree and take input first (§8.3)
         [[nodiscard]] const std::vector<std::unique_ptr<UiNode>>& overlays() const;
 
@@ -111,7 +114,7 @@ namespace albor
         [[nodiscard]] bool has_on_context_menu() const;
 
         // run the context-menu handler when the point lands on the node, reporting whether one took it (§8.3)
-        [[nodiscard]] bool request_context_menu(Point logical_point);
+        [[nodiscard]] virtual bool request_context_menu(Point logical_point);
 
         // hand out the hover text the node carries, which is empty when the author wrote none (§8.3)
         [[nodiscard]] const std::string& tooltip() const;
@@ -217,6 +220,9 @@ namespace albor
 
         // hand out the shadow the node casts, which is empty while none is set (§6.1)
         [[nodiscard]] const Shadow& drop_shadow() const;
+
+        // report whether the author wrote the cast, because an explicit empty shadow suppresses a theme role (§6.2)
+        [[nodiscard]] bool drop_shadow_authored() const;
 
         // suppress the casts of this node and its subtree, because a window server draws them instead (§5.2)
         void set_shadow_suppressed(bool suppressed);
@@ -367,6 +373,9 @@ namespace albor
 
         // the shadow the node casts, which is empty while none is set (§6.1)
         Shadow m_drop_shadow;
+
+        // whether the author wrote the cast, because an explicit empty shadow wins over a theme role (§6.2)
+        bool m_drop_shadow_set = false;
 
         // whether the window server draws the cast instead, which a popup sets on its root (§5.2)
         bool m_shadow_suppressed = false;

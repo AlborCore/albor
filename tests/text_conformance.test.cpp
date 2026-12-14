@@ -1473,6 +1473,32 @@ TEST(VendoredWrapChecks, AHardBreakIsNotShapedAsAGlyph) {
     resources::FontRegistry::clear();
 }
 
+TEST(VendoredWrapChecks, EveryMandatoryBreakStartsARowWithoutGlyphs) {
+    // arrange the carried fixture, whose line breaker must treat every mandatory separator alike (§9.1, AD-34)
+    resources::FontRegistry::clear();
+    resources::FontRegistry::register_font(make_embedded_font(ALBOR_TEST_FONT_FAMILY, ALBOR_TEST_FONT_PATH));
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(ALBOR_TEST_FONT_FAMILY);
+    ASSERT_NE(engine, nullptr);
+    // the mandatory breaks UAX #14 names, including the encoded separators the field must count (§9.1)
+    const std::vector<std::string> breaks = {"\r\n", "\r", "\n", "\v", "\f", "\xC2\x85", "\xE2\x80\xA8", "\xE2\x80\xA9"};
+    // act and assert each break ends the first row and never becomes a shaped glyph (§9.1)
+    for (const std::string& text : breaks) {
+        // the two words are short enough for the ceiling, so only the hard break splits them (§8.2)
+        const TextLayout layout = engine->measure("first" + text + "second", 80.0f, 20.0f);
+        // a hard break must produce exactly two rows, because no soft wrap is needed (§9.1)
+        ASSERT_NE(layout.run, nullptr);
+        ASSERT_EQ(layout.run->lines().size(), 2u) << "break length " << text.size();
+        // the first row ends after the whole break sequence, which is where the second row starts (§9.1)
+        EXPECT_EQ(layout.run->lines()[0].start_byte, 0u);
+        EXPECT_EQ(layout.run->lines()[0].end_byte, 5u + text.size());
+        EXPECT_EQ(layout.run->lines()[1].start_byte, 5u + text.size());
+        // the first row carries the five letters of "first" and no glyph for the break (§9.1)
+        EXPECT_EQ(layout.run->lines()[0].glyphs.size(), 5u);
+    }
+    // exit
+    resources::FontRegistry::clear();
+}
+
 TEST(VendoredWrapChecks, AConsecutiveBreakLeavesABlankRow) {
     // arrange the carried fixture, whose two adjacent newlines must leave an empty row between (§9.1, AD-34)
     resources::FontRegistry::clear();

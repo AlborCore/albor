@@ -256,6 +256,68 @@ class AutomationCompatibilityChecks(unittest.TestCase):
             centre = ((height // 2) * width + width // 2) * 4
             self.assertEqual(pixels[centre + 3], 255, "the card should stay opaque after the rewrite")
 
+    def test_an_open_menu_becomes_the_active_semantic_tree(self) -> None:
+        # arrange: launch the fixture and open the menu popup the host exposes (§5.1, §10.3)
+        with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:
+            client = app.client()
+            client.call_tool("command.invoke", {"id": "test.popup"})
+            # assert: the popup menu becomes the active tree while it is open (§10.3)
+            app.wait_for_condition(
+                lambda: "menu_item popup_item Popup item" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the open menu to become the active semantic tree",
+            )
+            tree = client.call_tool("semantic.tree")
+            self.assertIn("menu - ", tree)
+            self.assertIn("menu_item popup_item Popup item", tree)
+            # assert: the row is addressable by its author id and exposes activation (§10.1, AD-11)
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_item"}), "menu_item Popup item")
+            client.call_tool("semantic.invoke", {"id": "popup_item", "action": "activate"})
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_item"}), "menu_item Popup item invoked")
+            # act: close the popup, which returns the active tree to the sample form (§5.1, §10.3)
+            client.call_tool("command.invoke", {"id": "test.popup.close"})
+            # assert: the main form is the active tree again, so the menu did not strand automation (§10.3)
+            app.wait_for_condition(
+                lambda: "button form_press" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the sample form after the popup closed",
+            )
+
+    def test_an_open_menu_exposes_its_submenu_and_check_state(self) -> None:
+        # arrange: launch the fixture and open the menu popup the host exposes (§5.1, §10.3)
+        with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:
+            client = app.client()
+            client.call_tool("command.invoke", {"id": "test.popup"})
+            app.wait_for_condition(
+                lambda: "menu_item popup_more More" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the open menu to expose its submenu row",
+            )
+            # assert: the submenu row and its marked sibling are addressable by id (§10.1, AD-11)
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_more"}), "menu_item More")
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_grid"}), "menu_item Grid")
+            self.assertEqual(client.call_tool("semantic.value", {"id": "popup_grid"}), "yes")
+            # act: expand the branch through the semantic action a reader or client uses (§10.1, §18.2)
+            client.call_tool("semantic.invoke", {"id": "popup_more", "action": "expand"})
+            app.wait_for_condition(
+                lambda: "menu_item popup_zoom Zoom In" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the expanded submenu row in the active tree",
+            )
+            tree = client.call_tool("semantic.tree")
+            # assert: the parent announces the expanded state and the child row is reachable (§10.1, §18.2)
+            self.assertIn("menu_item popup_more More expanded", tree)
+            self.assertEqual(client.call_tool("semantic.find", {"id": "popup_zoom"}), "menu_item Zoom In")
+            # act: collapse the branch again, which removes the child from the visible tree (§18.2)
+            client.call_tool("semantic.invoke", {"id": "popup_more", "action": "collapse"})
+            app.wait_for_condition(
+                lambda: "menu_item popup_zoom Zoom In" not in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the collapsed submenu to leave the active tree",
+            )
+            # cleanup: close the popup and return to the sample form (§5.1, §10.3)
+            client.call_tool("command.invoke", {"id": "test.popup.close"})
+
     def test_a_command_that_closes_the_last_window_answers_before_the_host_stops(self) -> None:
         # arrange: launch the fixture, whose shell declares the command that closes its only window
         with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:
@@ -265,6 +327,39 @@ class AutomationCompatibilityChecks(unittest.TestCase):
             self.assertEqual(answer, "")
             # assert: the window closed, so the fixture exited with it
             app.wait_for_condition(lambda: not app.is_running(), timeout=5.0, message="expected the exit command to close the application")
+
+    def test_a_text_field_opens_the_standard_editing_menu(self) -> None:
+        # arrange: launch the fixture and give the field a selected value (§8.3)
+        with TestSession(launch(str(_REFERENCE_APP)), self.id()) as app:
+            client = app.client()
+            client.set_value("form_name", "hello")
+            client.call_tool("input.click", {"id": "form_name"})
+            # act: the menu key opens the declarative menu at the field centre (§8.3)
+            client.input_key("menu")
+            app.wait_for_condition(
+                lambda: "standard_select_all" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the field menu to become the active semantic tree",
+            )
+            tree = client.call_tool("semantic.tree")
+            # assert: the standard group and the declaration row are both present (§8.3)
+            self.assertIn("menu - ", tree)
+            self.assertIn("menu_item standard_cut Cut", tree)
+            self.assertIn("menu_item standard_copy Copy", tree)
+            self.assertIn("menu_item standard_paste Paste", tree)
+            self.assertIn("menu_item standard_select_all Select All", tree)
+            self.assertIn("menu_item form_clear_name Clear name", tree)
+            self.assertNotIn("standard_undo", tree)
+            self.assertEqual(client.call_tool("semantic.find", {"id": "form_clear_name"}), "menu_item Clear name")
+            # act: invoke the declared local action, which closes the menu before the field edit (§5.1, §8.3)
+            client.invoke("form_clear_name")
+            app.wait_for_condition(
+                lambda: "textfield form_name" in client.call_tool("semantic.tree"),
+                timeout=5.0,
+                message="expected the form after the standard action closed the menu",
+            )
+            # assert: the edit reached the field, so the menu ran the same operation as the chord (§8.3)
+            self.assertEqual(client.value("form_name"), "")
 
 
 if __name__ == "__main__":

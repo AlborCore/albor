@@ -101,6 +101,9 @@ namespace albor::linux_platform
         // the escape key
         case KEYSYM_ESCAPE:
             return Key::Escape;
+        // the menu key
+        case KEYSYM_MENU:
+            return Key::Menu;
         // the home key
         case KEYSYM_HOME:
             return Key::Home;

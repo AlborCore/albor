@@ -61,11 +61,8 @@ namespace albor
             // a subtree that leaves the tree is forgotten before it dies, so no timer names a destroyed node (§8.3)
             m_input->set_subtree_released_handler([this](UiNode* node) { m_tooltips->forget(node); });
         }
-        // a popup offers its surface for capture without a patchable tree (§10.3, §5.1)
-        const bool popup = window.options().role == WindowRole::Popup;
         // every window offers what automation observes, because a popup frame is a capture a client can read (§10.3)
-        const dev::WindowBinding binding{.root = &m_pipeline->root(), .engine = &m_engine, .text = m_text, .surface = m_surface.get(), .executor = m_executor.get(), .has_tree = m_has_tree && !popup, .popup = popup};
-        dev::bind_root(binding);
+        dev::bind_root(automation_binding(window.visible()));
     }
 
     WindowStage::~WindowStage() {
@@ -277,6 +274,21 @@ namespace albor
     bool WindowStage::has_tree() const {
         // an application that draws by hand brought no tree, which is what the scene source is for (§6.1, §8.1)
         return m_has_tree;
+    }
+
+    void WindowStage::set_automation_visible(bool visible) {
+        // an unwired stage has no surface or tree to offer, which the constructor already recorded (§6.1)
+        if (!m_surface || !m_pipeline)
+            return;
+        // the rebinding carries the same handles and the new visibility, which the host replaces by root (§10.3)
+        dev::bind_root(automation_binding(visible));
+    }
+
+    dev::WindowBinding WindowStage::automation_binding(bool visible) {
+        // a popup offers its semantic tree without a patchable root, which the reload extension skips (§10.3)
+        const bool popup = m_window != nullptr && m_window->options().role == WindowRole::Popup;
+        // the binding carries every handle the extensions borrow and the facts a host reads (§10.3)
+        return dev::WindowBinding{.root = &m_pipeline->root(), .engine = &m_engine, .text = m_text, .surface = m_surface.get(), .executor = m_executor.get(), .has_tree = m_has_tree && !popup, .popup = popup, .semantic_tree = m_has_tree, .visible = visible};
     }
 
     void WindowStage::set_background(Color background) {

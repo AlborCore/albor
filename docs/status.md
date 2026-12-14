@@ -8,8 +8,8 @@ and acceptance contract is [`framework-design.md`](framework-design.md).
 ## Pre-release scope
 
 The current external target is a **pre-release**. A stable tag is deliberately withheld while
-the stable-tag blockers below remain open; tracking is in #263. An accepted item is a documented
-limitation of the pre-release, not a defect that may be raised by a change.
+the stable-tag blockers below remain open. An accepted item is a documented limitation of the
+pre-release, not a defect that may be raised by a change.
 
 | Contract gap | Pre-release | Rationale |
 | --- | --- | --- |
@@ -26,8 +26,12 @@ limitation of the pre-release, not a defect that may be raised by a change.
 | #7 manifest consistency suite | neither | delivered by `build/check-manifest-consistency.py`; no longer blocks stable |
 | #11 physical pixel lengths | accepted | AD-27 defers density to the surface; codegen refuses the unit deliberately |
 | #97 devrt/preview font-selection properties | accepted | Dev/Test tooling only, excluded from Release at link time |
+| #115–#116 sweep slab-split and `ear_clip` fallbacks | accepted | both fallbacks are confined to group fills and to the simple rect, rounded-rect and image contours that reach `ear_clip`; no known input paints a wrong region, and a non-simple contour must settle the refusal policy before it is introduced |
+| #121 HarfBuzz GPU glyph rasterizer | neither | the evaluation is a decision record that concluded against adoption; no code is expected and the issue is closed |
 | #257 Codecov coverage | neither | already delivered in #258; the issue is stale and closed |
-| #20, #31–#36, #89, #114, #119–#122, #232 | accepted | enhancements, benchmarks and documentation outside the pre-release contract |
+| #263 pre-release readiness | neither | delivered as `v0.0.1`; the issue is closed |
+| #329 Windows dev-symbol scan | accepted | the Release link already fails on a referenced dev symbol; the archive scan is CI hardening |
+| #20, #31–#36, #89, #114, #119, #122, #232 | accepted | enhancements, benchmarks and documentation outside the pre-release contract |
 
 A consumer of the pre-release should read the platform tables below for the current per-platform
 levels; "Full" there means implemented and covered by the suites that run today, not that every
@@ -38,7 +42,7 @@ requests from this repository: the `port` workflow builds the installed package 
 `tests/consumer` and the `FetchContent` source route against `tests/fetch-consumer`. The `link boundary` step in the macOS and Linux Release jobs runs
 `build/check-link-boundary.sh` over the shipping archives; on Windows the same boundary is held by
 the Release link itself (a reference to an excluded dev symbol fails to link, BDG-03), with a
-native symbol scan tracked in #263.
+native symbol scan tracked in #329.
 
 The debug preset on each platform also exports Google Test's JUnit XML (`GTEST_OUTPUT`) and uploads
 it to Codecov Test Analytics with `report_type: test_results` under the platform's flag. The upload
@@ -104,6 +108,7 @@ native pasteboard.
 | abstraction | level | notes |
 | --- | --- | --- |
 | Clipboard | Full | `NSPasteboard` general pasteboard; an empty copy clears the surface, a string that cannot be encoded leaves it empty, and 12 platform tests prove the contract against the real pasteboard. The shared 8-test `PlatformClipboardContract` suite runs here too |
+| Menu | Full | the shared in-tree card: check, radio, icon, default and accelerator rows; nested submenus with Right/Left/Escape traversal and hover delay; scrolling with `maximum_height`; outside press, trigger toggle and wheel dismissal; same widget suite and popup placement tests on all three platforms (§8, §18.2) |
 
 ## Linux support
 
@@ -123,7 +128,8 @@ native pasteboard.
 | Native file dialogs | Partial | XDG portal `FileChooser` over the session bus: open, save, title, filters, initial folder, proposed name and the exported parent window; a single selection, and a host without a portal refuses the panel |
 | Platform font resolution | Full | fontconfig resolves a family and weight and hands over its sfnt; embedded text never reaches it and a host without fontconfig degrades to embedded-only |
 | Renderer | Full | `render-albor` on Vulkan through Wayland and XCB WSI, with host-visible readback; Blend2D CPU through `wl_shm` remains the portable fallback |
-| Accessibility | Full with gaps | AT-SPI over the D-Bus accessibility bus: application root and published nodes answer role, role name, name, description, interfaces, bounds and state; action, range, text, editable text and radio-group selection are exposed; a publish that changed the roots broadcasts `children-changed` on the root, and an unchanged one stays quiet. A client request is queued and run by the next publish, so application code never runs on the dispatch thread. The launcher is asked for the accessibility bus and a host without one keeps the session bus. Gaps shared with the other two adapters: only structure is announced, so state, name, selection and focus changes raise no event; a list and a tab view do not expose container selection yet; index-based object paths can go stale after a republish. On Linux alone the extents are the published logical bounds rather than screen coordinates (31 tests on a private bus) |
+| Accessibility | Full with gaps | AT-SPI over the D-Bus accessibility bus: application root and published nodes answer role, role name, name, description, interfaces, bounds and state; action, range, text, editable text and radio-group selection are exposed; a publish that changed the structure broadcasts `children-changed` on the root, and an unchanged one stays quiet. A client request is queued and run by the next publish, so application code never runs on the dispatch thread. The launcher is asked for the accessibility bus and a host without one keeps the session bus. Gaps shared with the other two adapters: only structure is announced, so state, name, selection and focus changes raise no event; a list and a tab view do not expose container selection yet; index-based object paths can go stale after a republish. On Linux alone the extents are the published logical bounds rather than screen coordinates; menu and menu bar roles, menu row check/expanded states and popup publication are exposed (private bus suite) |
+| Menu | Full | the shared in-tree card: check, radio, icon, default and accelerator rows; nested submenus with Right/Left/Escape traversal and hover delay; scrolling with `maximum_height`; outside press, trigger toggle and wheel dismissal; the popup placement is the `xdg_popup`/X11 anchor the platform already proves (§8, §18.2) |
 
 The adapter builds only where the Wayland, xkbcommon and Pango/Cairo/D-Bus development
 packages exist. The libdecor frame and the Wayland protocol XMLs are vendored, so no
@@ -178,14 +184,16 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | Reactive properties and bindings | Full | shared eager-push runtime |
 | UI tree, components, event routing | Full | shared UI module |
 | Semantic tree and semantic provider | Full | shared semantics module |
-| Standard widgets | Full | twenty-nine elements, including Panel, ComboBox, Image, TextField, ListBox, ScrollView, TabView, RadioGroup, NumericStepper, Menu, MenuItem, MenuBar and ToolBar; ComboBox prefers a native `WindowRole::Popup` list and falls back to the in-tree overlay for detached trees |
+| Standard widgets | Full | thirty layout elements, including Panel, ComboBox, Image, TextField, ListBox, ScrollView, TabView, RadioGroup, NumericStepper, Menu, MenuItem, MenuBar and ToolBar, plus the declaration-only `ContextMenu`; ComboBox prefers a native `WindowRole::Popup` list and falls back to the in-tree overlay for detached trees |
+| Menu | Full | the shared in-tree card: check, radio, icon, default and accelerator rows; nested submenus with Right/Left/Escape traversal and hover delay; scrolling with `maximum_height`; outside press, trigger toggle and wheel dismissal; the D3D popup surface and its work-area placement stay the ones the platform suite proves (§8, §18.2) |
+| TextField context menu | Full | the standard editing group (undo, redo, cut, copy, paste, select all) and the declarative `ContextMenu` surface compile to a native open-time builder; every request opens a fresh popup at a 1x1 owner-space anchor, closes before the action, and closes on outside press, Escape, hide, disable and teardown; keyboard traversal, `Menu`/`MenuItem` semantics, popup accessibility and automation are the shared #292 substrate (#331, #332, #333), so the feature is portable and adds no platform-specific source (§8.3, §10.1) |
 | Text measurement and shaping | Full | HarfBuzz with DirectWrite resolution; 8 font tests and 4 shaped-run parity tests |
 | `.ui` compiler, parser and typed IR | Full | platform-neutral compiler, built and tested on Windows |
 | Manifest, glue generator and C++ codegen | Full | generated facades build on Windows |
 | Dev runtime and hot swap | Dev/Test | excluded from Release at link time |
 | LSP, preview host and inspector | Dev/Test | excluded from Release at link time |
 | Automation core and MCP server | Dev/Test | named-pipe transport; 15 transport tests and ten host tests, including a deferred capture reply, a client that leaves with a reply pending, a capture that answers a budget refusal without wedging the pump, a lost device and an expired read refusal, a reply the last window's command wrote surviving the stop, and screenshots; layout bounds, pointer/key input and typed value, state and range reads |
-| Accessibility | Full with gaps | UI Automation; 25 suite tests including a client walk; range and text writes, expand/collapse and radio-group selection patterns exposed; a publish that changed the roots raises `ChildrenInvalidated` on the window; only structure is announced, so state, name, selection and focus changes raise no event |
+| Accessibility | Full with gaps | UI Automation; suite tests including a client walk; range and text writes, expand/collapse and radio-group selection patterns exposed; a publish that changed the roots raises `ChildrenInvalidated` on the window; menu and menu bar roles and popup publication are exposed; only structure is announced, so state, name, selection and focus changes raise no event |
 | Examples (`hello-world`, `form`, `vertical-slice`, `app-icon`) | Full | all build on macOS; the vertical slice is driven end to end through the MCP automation host and captures PNG frames; `app-icon` sets the application icon and identity from the generated asset |
 
 Windows has a `windows-coverage` job alongside `macos-coverage`: the instrumented suite runs
@@ -210,7 +218,7 @@ under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov 
 | Input normalization, focus | `input/`, `focus/` | shipped; event coalescing is an open gap |
 | Layout: measure & arrange, containers | `layout/` | shipped |
 | Text, measurement, shaping | `text/` | shipped — HarfBuzz shaping, embedded faces and platform font resolvers on all three platforms |
-| Standard widgets | `widgets/` | shipped — twenty-nine elements |
+| Standard widgets | `widgets/` | shipped — thirty layout elements plus the declaration-only `ContextMenu` |
 | Animation core | `animation/` | baseline |
 | Compiler frontend, `.ui` parser, typed IR | `compiler/` | shipped |
 | Manifest parser, validator, glue generator | `manifest/` | shipped |
@@ -219,7 +227,7 @@ under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov 
 | LSP, preview host, inspector | `language-server/`, `preview/`, `inspector/` | Dev/Test only |
 | Automation core, MCP server | `automation/` | Dev/Test only — unix socket on macOS and Linux, named pipe on Windows; layout bounds, pointer/key/wheel input and typed value, state and range reads |
 | Python automation compatibility harness | `tools/automation-harness/`, `tests/automation/` | delivered — out-of-process client and reference suite on all three platforms, distributed as the `albor-automation` release wheel |
-| Platform accessibility adapters | `accessibility/` | shipped on all three platforms — NSAccessibility, UI Automation and AT-SPI; the shared semantic tree is the single source of truth (§10.2, BDG-10) |
+| Platform accessibility adapters | `accessibility/` | shipped on all three platforms — NSAccessibility, UI Automation and AT-SPI; the shared semantic tree is the single source of truth, and the menu and menu bar roles plus popup publication are shared across all three (§10.2, BDG-10) |
 
 ## Language coverage
 

@@ -1435,6 +1435,7 @@ TEST(Codegen, ATextFieldIsConstructedOverBothEnginesAndOwnsItsHeader) {
         value: "Albor";
         placeholder: "type here";
         multiline: true;
+        line_numbers: true;
     }
 })";
     // act
@@ -1448,6 +1449,8 @@ TEST(Codegen, ATextFieldIsConstructedOverBothEnginesAndOwnsItsHeader) {
     EXPECT_TRUE(contains(cpp.content, "set_placeholder("));
     // assert the mode reaches the widget as the author wrote it (§11.3)
     EXPECT_TRUE(contains(cpp.content, "set_multiline("));
+    // assert the number gutter reaches the widget through the registered setter (§11.3)
+    EXPECT_TRUE(contains(cpp.content, "set_line_numbers("));
 }
 
 TEST(Codegen, AReversedBooleanAndABoolStateReachTheirSetters) {
@@ -1548,6 +1551,48 @@ component C {
     EXPECT_TRUE(contains(cpp.content, "std::make_unique<MenuSeparator>(engine);"));
     EXPECT_TRUE(contains(cpp.content, "std::make_unique<ToolBar>(engine);"));
     EXPECT_TRUE(contains(cpp.content, "set_command(m_command_save.get());"));
+}
+
+TEST(Codegen, AMenuItemWiresItsLocalActivation) {
+    // arrange a local menu row, which carries its action rather than a command (§18.2)
+    const std::string_view source = R"(
+component C {
+    Menu {
+        MenuItem { id: copy_row; text: "Copy"; on_activated: { } }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the row installs the activation slot and the handler body (§11.3, §18.2)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "set_on_activate([this]() { handle_1_activated(this); });"));
+    EXPECT_TRUE(contains(cpp.content, "handle_1_activated(void* raw)"));
+}
+
+TEST(Codegen, AMenuItemWiresItsItemModel) {
+    // arrange a menu whose row carries the advanced item model and a scroll ceiling (§8.4, §18.2)
+    const std::string_view source = R"(
+component C {
+    Menu {
+        maximum_height: 100.0;
+        MenuItem { id: grid_row; text: "Grid"; checked: true; checkable: true; radio_group: "view"; default: true; }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert every authored item property reaches its widget setter (§8.4, §18.2)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "set_maximum_height("));
+    EXPECT_TRUE(contains(cpp.content, "set_checked(true)"));
+    EXPECT_TRUE(contains(cpp.content, "set_checkable(true)"));
+    EXPECT_TRUE(contains(cpp.content, "set_radio_group("));
+    EXPECT_TRUE(contains(cpp.content, "set_default(true)"));
 }
 
 TEST(Codegen, ACanvasDrawBlockRecordsTheExtendedVocabulary) {
@@ -4669,6 +4714,27 @@ component C {
     EXPECT_TRUE(contains(cpp.content, "->set_icon_size("));
 }
 
+TEST(Codegen, MenuItemIconReachesTheRow) {
+    // arrange a menu row whose icon is an embedded asset (§6.4, §18.2)
+    const std::string_view source = R"(
+component C {
+    Menu {
+        MenuItem {
+            text: "Copy";
+            icon: @image("icon.png");
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const AssetGeneration generation = generate_assets(source, diagnostics, vector_path("image_panel.ui"));
+    // assert the row receives the embedded accessor through its icon setter (§11.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(generation.files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "->set_icon(image_panel_assets::image_0())"));
+}
+
 TEST(Codegen, TextFieldDecorationsReachTheStyledRangeSetter) {
     // arrange a field carrying one declared range, which a syntax highlight writes (§9.1)
     const std::string_view source = R"(
@@ -4841,4 +4907,359 @@ TEST(Codegen, ADeclaredContextMenuSignalKeepsItsOwnScalarLambda) {
     // assert the scalar parameters stay scalars, because a declared signal is not the node's point (§8.3)
     EXPECT_TRUE(contains(screen.content, "set_on_context_menu([this](float x, float y)"));
     EXPECT_FALSE(contains(screen.content, "Point point"));
+}
+
+TEST(Codegen, AContextMenuDeclarationInstallsAnOpenTimeBuilder) {
+    // arrange a field whose declaration carries a command row, a rule and a local row (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    inout property<string> doc: "x";
+    in property<bool> formatted: false;
+    command go "Go";
+
+    TextField {
+        value: doc;
+        ContextMenu {
+            standard_items: true;
+            MenuItem { id: go_row; text: @tr("Go"); command: go; }
+            MenuSeparator { }
+            MenuItem { id: local_row; text: "Reveal"; disabled: !formatted; on_activated: { doc = "y"; } }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the declaration lowers to a builder that reads the component at open time (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "editor.cpp");
+    EXPECT_TRUE(contains(cpp.content, "set_context_menu_builder([this, n0](Menu& menu) {"));
+    EXPECT_TRUE(contains(cpp.content, "n0->append_standard_context_menu(menu);"));
+    EXPECT_TRUE(contains(cpp.content, "menu.add_item(std::string{}, std::string(\"go_row\"));"));
+    EXPECT_TRUE(contains(cpp.content, "set_label(albor::i18n::translate(std::string(\"Go\")));"));
+    EXPECT_TRUE(contains(cpp.content, "set_command(this->m_command_go.get());"));
+    EXPECT_TRUE(contains(cpp.content, "set_disabled((this->m_formatted.get() == false));"));
+    EXPECT_TRUE(contains(cpp.content, "set_on_activate([this]() { handle_3_activated(this); });"));
+    EXPECT_TRUE(contains(cpp.content, "handle_3_activated(void* raw)"));
+    // assert the menu headers and the translated catalogue join the unit (§8.3, §9.2)
+    EXPECT_TRUE(contains(cpp.content, "#include \"albor/widgets/menu.h\""));
+    EXPECT_TRUE(contains(cpp.content, "#include \"albor/widgets/menu_item.h\""));
+    EXPECT_TRUE(contains(cpp.content, "#include \"albor/i18n/catalog.h\""));
+    // assert the transient nodes stay out of the layout members and sinks (§8.3)
+    EXPECT_FALSE(contains(cpp.content, "m_node_1"));
+    EXPECT_FALSE(contains(cpp.content, "m_sink_1"));
+    // assert the public header carries no declaration or builder, which keeps the build scope (§11.3)
+    const GeneratedFile& header = file_named(files, "editor.h");
+    EXPECT_FALSE(contains(header.content, "ContextMenu"));
+    EXPECT_FALSE(contains(header.content, "set_context_menu_builder"));
+}
+
+TEST(Codegen, AContextMenuSwitchAndVisibilityGateTheBuilder) {
+    // arrange a declaration whose switch is a binding and whose visibility is false (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    in property<bool> show_standard: true;
+    TextField {
+        ContextMenu {
+            standard_items: show_standard;
+            visible: false;
+            MenuItem { text: "Run"; }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the hidden declaration returns first and the switch is evaluated at open time (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "editor.cpp");
+    EXPECT_TRUE(contains(cpp.content, "if (!(false))"));
+    EXPECT_TRUE(contains(cpp.content, "if (this->m_show_standard.get())"));
+    EXPECT_TRUE(contains(cpp.content, "n0->append_standard_context_menu(menu);"));
+}
+
+TEST(Codegen, AContextMenuCardUsesTheMenuSetters) {
+    // arrange a declaration that styles the card and removes its cast (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    TextField {
+        ContextMenu {
+            padding: 6.0;
+            spacing: 1.0;
+            background: #102030;
+            corner_radius: 4.0;
+            border_width: 1.0;
+            border_color: #405060;
+            maximum_height: 120.0;
+            drop_shadow: Shadow { color: #00000000, offset: Point { x: 0.0, y: 0.0 }, blur: 0.0 };
+            MenuItem { text: "Run"; }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert every card property reaches the menu surface and the cast uses set_shadow (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "editor.cpp");
+    EXPECT_TRUE(contains(cpp.content, "menu.set_padding(6.0f);"));
+    EXPECT_TRUE(contains(cpp.content, "menu.set_spacing(1.0f);"));
+    EXPECT_TRUE(contains(cpp.content, "menu.set_background(Color::rgb(0.062745098f, 0.125490196f, 0.188235294f));"));
+    EXPECT_TRUE(contains(cpp.content, "menu.set_corner_radius(4.0f);"));
+    EXPECT_TRUE(contains(cpp.content, "menu.set_border_width(1.0f);"));
+    EXPECT_TRUE(contains(cpp.content, "menu.set_border_color(Color::rgb(0.250980392f, 0.31372549f, 0.376470588f));"));
+    EXPECT_TRUE(contains(cpp.content, "menu.set_maximum_height(1.2e+02f);"));
+    EXPECT_TRUE(contains(cpp.content, "menu.set_shadow(Shadow{.color"));
+    EXPECT_FALSE(contains(cpp.content, "menu.set_drop_shadow("));
+}
+
+TEST(Codegen, AContextMenuGeneratesTheRuleOnlyForVisibleCustomRows) {
+    // arrange one declaration with a leading authored rule and one whose only row is hidden (§8.3)
+    const std::string_view leading = R"(
+component C {
+    TextField {
+        ContextMenu {
+            MenuSeparator { }
+            MenuItem { text: "Run"; }
+        }
+    }
+}
+)";
+    const std::string_view hidden = R"(
+component C {
+    in property<bool> show: true;
+    TextField {
+        ContextMenu {
+            MenuItem { text: "Run"; visible: show; }
+        }
+    }
+}
+)";
+    DiagnosticList leading_diagnostics;
+    DiagnosticList hidden_diagnostics;
+    // act
+    const std::vector<GeneratedFile> leading_files = generate(leading, leading_diagnostics);
+    const std::vector<GeneratedFile> hidden_files = generate(hidden, hidden_diagnostics);
+    // assert the leading rule is not duplicated, because the author already separated the groups (§8.3)
+    ASSERT_TRUE(leading_diagnostics.diagnostics().empty());
+    const std::string& leading_cpp = file_named(leading_files, "c.cpp").content;
+    std::size_t leading_rules = 0;
+    for (std::size_t at = leading_cpp.find("menu.add_separator();"); at != std::string::npos; at = leading_cpp.find("menu.add_separator();", at + 1))
+        leading_rules++;
+    EXPECT_EQ(leading_rules, 1U);
+    // assert a bound row gates the generated rule at open time (§8.3)
+    ASSERT_TRUE(hidden_diagnostics.diagnostics().empty());
+    const GeneratedFile& hidden_cpp = file_named(hidden_files, "c.cpp");
+    EXPECT_TRUE(contains(hidden_cpp.content, "if ((this->m_show.get()))"));
+    EXPECT_TRUE(contains(hidden_cpp.content, "menu.add_separator();"));
+}
+
+TEST(Codegen, AContextMenuInsideAConditionalIsBuiltWithTheBody) {
+    // arrange a field that exists only while the condition holds, which is the guarded build path (§8.3)
+    const std::string_view source = R"(
+component C {
+    in property<bool> show: true;
+    Column {
+        if (show) {
+            TextField {
+                ContextMenu {
+                    MenuItem { text: "Run"; }
+                }
+            }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the builder is installed inside the conditional build, so it appears with the field (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    const std::size_t conditional = cpp.content.find("build_conditional_0()");
+    ASSERT_NE(conditional, std::string::npos);
+    const std::size_t builder = cpp.content.find("set_context_menu_builder", conditional);
+    EXPECT_NE(builder, std::string::npos);
+}
+
+TEST(Codegen, AContextMenuInsideARepeatUsesTheRowHandlerPrefix) {
+    // arrange a repeated field whose menu carries a local action, which is shared by every row (§8.3)
+    ElementCatalog catalog = ElementCatalog::with_builtins();
+    catalog.add_record(RecordType{.name = "Task", .fields = {RecordFieldType{.name = "key", .type = scalar(TypeKind::String), .is_key = true}, RecordFieldType{.name = "title", .type = scalar(TypeKind::String), .is_key = false}}});
+    DiagnosticList diagnostics;
+    const std::string_view source = "import chart; component C { in property<vector<Task>> tasks; Column { Repeat(t in tasks) { TextField { value: t.title; ContextMenu { MenuItem { text: \"Run\"; on_activated: { } } } } } } }";
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics, catalog);
+    // assert the row field installs the builder with the row context and a row-scoped handler (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "set_context_menu_builder([self, n"));
+    EXPECT_TRUE(contains(cpp.content, "handle_row_"));
+    EXPECT_TRUE(contains(cpp.content, "set_on_activate([self]() { handle_row_"));
+}
+
+TEST(Codegen, AContextMenuWithoutAnAuthoredIdDoesNotSynthesizeOne) {
+    // arrange a row and a declaration with no id, because identity is only what the author wrote (§8.3)
+    const std::string_view source = R"(
+component C {
+    TextField {
+        ContextMenu {
+            MenuItem { text: "Run"; }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the row is built with an empty id rather than a generated one (BDG-05)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "menu.add_item(std::string{}, std::string(\"\"));"));
+    EXPECT_FALSE(contains(cpp.content, "menu.set_explicit_id("));
+}
+
+TEST(Codegen, AContextMenuWithStandardItemsFalseOmitsTheStandardGroup) {
+    // arrange a declaration that replaces the framework group with its own rows (§8.3)
+    const std::string_view source = R"(
+component C {
+    TextField {
+        ContextMenu {
+            standard_items: false;
+            MenuItem { text: "Run"; }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the builder never calls the standard group and still emits the custom row (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_FALSE(contains(cpp.content, "append_standard_context_menu(menu)"));
+    EXPECT_TRUE(contains(cpp.content, "menu.add_item(std::string{}, std::string(\"\"));"));
+}
+
+TEST(Codegen, AContextMenuGatesTheRuleOnEveryVisibleRow) {
+    // arrange two bound rows and a bound separator, which is the open-time visibility path (§8.3)
+    const std::string_view source = R"(
+component C {
+    in property<bool> first: true;
+    in property<bool> second: true;
+    TextField {
+        ContextMenu {
+            id: view_menu;
+            MenuItem { text: "One"; visible: first; }
+            MenuItem { text: "Two"; visible: second; }
+            MenuSeparator { visible: first; }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the declaration identity and every row's visibility reach the builder (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "menu.set_explicit_id(std::string(\"view_menu\"));"));
+    EXPECT_TRUE(contains(cpp.content, "(this->m_first.get()) || (this->m_second.get())"));
+    EXPECT_TRUE(contains(cpp.content, "set_visible(this->m_first.get());"));
+}
+
+TEST(Codegen, ABareMenuRowAndRuleEmitNoUnusedLocal) {
+    // arrange two rows with no state and a bare rule, which need no local (§8.3)
+    const std::string_view source = R"(
+component C {
+    TextField {
+        ContextMenu {
+            standard_items: false;
+            MenuItem { id: bare_row; }
+            MenuItem { id: dim_row; }
+            MenuSeparator { }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the empty rows and the rule are direct calls, so the generated unit warns nothing (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "menu.add_item(std::string{}, std::string(\"bare_row\"));"));
+    EXPECT_TRUE(contains(cpp.content, "menu.add_item(std::string{}, std::string(\"dim_row\"));"));
+    EXPECT_TRUE(contains(cpp.content, "menu.add_separator();"));
+    EXPECT_FALSE(contains(cpp.content, "MenuItem& item_"));
+    EXPECT_FALSE(contains(cpp.content, "MenuSeparator& separator_"));
+}
+
+TEST(Codegen, AContextMenuRowCarriesItsIconAndTooltip) {
+    // arrange a row with a retained icon and hover text, which the item model exposes (§8.3)
+    const std::string_view source = R"(
+component Editor {
+    TextField {
+        ContextMenu {
+            MenuItem { text: "Run"; icon: @image("icon.png"); tooltip: "tip"; }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const AssetGeneration generation = generate_assets(source, diagnostics, vector_path("editor.ui"));
+    // assert the icon reaches the row setter and the hover text reaches the common setter (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(generation.files, "editor.cpp");
+    EXPECT_TRUE(contains(cpp.content, "set_icon("));
+    EXPECT_TRUE(contains(cpp.content, "set_tooltip(std::string(\"tip\"));"));
+}
+
+TEST(Codegen, AnEmptyDeclarationMarksTheMenuParameterUsed) {
+    // arrange a declaration that carries no row and omits the standard group (§8.3)
+    const std::string_view source = R"(
+component C {
+    TextField {
+        ContextMenu { standard_items: false; }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the builder marks every capture and the menu parameter used, so the unit is warning free (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "(void)this;"));
+    EXPECT_TRUE(contains(cpp.content, "(void)n0;"));
+    EXPECT_TRUE(contains(cpp.content, "(void)menu;"));
+}
+
+TEST(Codegen, AContextMenuHandlerScansItsInvocationArguments) {
+    // arrange a local row whose handler invokes a collection method with an argument (§8.3)
+    const std::string_view source = R"(
+component C {
+    inout property<vector<string>> names: [];
+    TextField {
+        ContextMenu {
+            MenuItem {
+                text: "Run";
+                on_activated: { names.append("x"); }
+            }
+        }
+    }
+}
+)";
+    DiagnosticList diagnostics;
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the handler generated with its literal argument, which means the argument was scanned (§8.3)
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    EXPECT_TRUE(contains(cpp.content, "\"x\""));
+    EXPECT_TRUE(contains(cpp.content, "handle_"));
 }

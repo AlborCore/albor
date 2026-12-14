@@ -87,6 +87,7 @@ namespace albor
             theme.set_scrollbar_thumb(state, red);
             theme.set_text_field_text(state, red);
             theme.set_text_field_placeholder(state, green);
+            theme.set_text_field_line_number(state, blue);
             theme.set_text_field_caret(state, blue);
             theme.set_text_field_selection(state, white);
             theme.set_focus_ring(state, red);
@@ -105,11 +106,15 @@ namespace albor
             EXPECT_EQ(theme.palette().scrollbar_thumb[index], red);
             EXPECT_EQ(theme.palette().text_field_text[index], red);
             EXPECT_EQ(theme.palette().text_field_placeholder[index], green);
+            EXPECT_EQ(theme.palette().text_field_line_number[index], blue);
             EXPECT_EQ(theme.palette().text_field_caret[index], blue);
             EXPECT_EQ(theme.palette().text_field_selection[index], white);
             EXPECT_EQ(theme.palette().focus_ring[index], red);
             EXPECT_EQ(theme.palette().canvas_background[index], green);
         }
+        // the shorthand writes only the normal state, which is the common role edit (§6.1)
+        theme.set_text_field_line_number(white);
+        EXPECT_EQ(theme.palette().text_field_line_number[state_index(ControlState::Normal)], white);
     }
 
     TEST(Theme, TheSurfaceRoundTrips) {
@@ -163,6 +168,45 @@ namespace albor
         EXPECT_EQ(theme.metrics().numeric_stepper_extent, (Size{150.0f, 34.0f}));
         EXPECT_FLOAT_EQ(theme.metrics().numeric_stepper_button_width, 30.0f);
         EXPECT_FLOAT_EQ(theme.metrics().numeric_stepper_padding, 7.0f);
+    }
+
+    TEST(Theme, TheMenuMetricsRoundTrip) {
+        // arrange a theme whose menu metrics are written one by one (§8.2)
+        Theme theme;
+        // act every menu token takes the value the control is measured by (§8.2)
+        theme.set_menu_padding(6.0f);
+        theme.set_menu_gap(3.0f);
+        theme.set_menu_item_height(26.0f);
+        theme.set_menu_item_padding(14.0f);
+        theme.set_menu_separator_inset(9.0f);
+        theme.set_menu_separator_width(2.0f);
+        theme.set_menu_maximum_height(360.0f);
+        // assert every token reads back, which is what makes one theme resize every menu (§8.2)
+        EXPECT_FLOAT_EQ(theme.metrics().menu_padding, 6.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_gap, 3.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_item_height, 26.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_item_padding, 14.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_separator_inset, 9.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_separator_width, 2.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_maximum_height, 360.0f);
+    }
+
+    TEST(Theme, APresetNamesItsMenuMetrics) {
+        // arrange the three presets, each of which sizes a menu for its platform (§8.4)
+        const Theme macos = Theme::macos(Accents{}, ColorScheme::Light);
+        const Theme fluent = Theme::fluent(Accents{}, ColorScheme::Light);
+        const Theme pro_dark = Theme::pro_dark(Accents{});
+        // assert every preset carries a complete menu metric set rather than the shared fallback (§8.4)
+        EXPECT_FLOAT_EQ(macos.metrics().menu_separator_inset, 8.0f);
+        EXPECT_FLOAT_EQ(macos.metrics().menu_maximum_height, 600.0f);
+        EXPECT_FLOAT_EQ(fluent.metrics().menu_gap, 0.0f);
+        EXPECT_FLOAT_EQ(fluent.metrics().menu_item_height, 32.0f);
+        EXPECT_FLOAT_EQ(fluent.metrics().menu_separator_inset, 12.0f);
+        EXPECT_FLOAT_EQ(fluent.metrics().menu_maximum_height, 640.0f);
+        EXPECT_FLOAT_EQ(pro_dark.metrics().menu_item_height, 24.0f);
+        EXPECT_FLOAT_EQ(pro_dark.metrics().menu_item_padding, 10.0f);
+        EXPECT_FLOAT_EQ(pro_dark.metrics().menu_separator_inset, 10.0f);
+        EXPECT_FLOAT_EQ(pro_dark.metrics().menu_maximum_height, 480.0f);
     }
 
     TEST(Theme, ADefaultThemeIsUsableWithoutBeingTouched) {
@@ -469,6 +513,27 @@ namespace albor
         EXPECT_FLOAT_EQ(light.palette().tab_selection_plate[state_index(ControlState::Normal)].alpha, 0.0f);
     }
 
+    TEST(ThemePresets, EveryPresetSetsASeparateLineNumberColourForBothSchemes) {
+        // arrange the light and dark accents the builder derives every preset from (§6.1)
+        const Accents light_accents{.surface = Color::rgb(0.925f, 0.925f, 0.930f), .on_surface = Color::rgb(0.18f, 0.18f, 0.20f), .accent = Color::rgb(0.20f, 0.55f, 0.90f), .outline = Color::rgb(0.55f, 0.57f, 0.60f)};
+        const Accents dark_accents{.surface = Color::rgb(0.125f, 0.125f, 0.135f), .on_surface = Color::rgb(0.92f, 0.94f, 0.96f), .accent = Color::rgb(0.20f, 0.55f, 0.90f), .outline = Color::rgb(0.42f, 0.44f, 0.48f)};
+        // each preset shares the builder's line-number role, which keeps platforms at the same colour contract (§6.1)
+        const Theme themes[] = {ThemeBuilder::light(light_accents), ThemeBuilder::dark(dark_accents), Theme::macos(light_accents, ColorScheme::Light), Theme::macos(dark_accents, ColorScheme::Dark), Theme::fluent(light_accents, ColorScheme::Light), Theme::fluent(dark_accents, ColorScheme::Dark), Theme::pro_dark(dark_accents)};
+        for (const Theme& theme : themes) {
+            // the active number colour follows the text's hue at the dedicated 72 percent strength (§6.1)
+            const Color active = theme.palette().text_field_line_number[state_index(ControlState::Normal)];
+            const Color text = theme.palette().text_field_text[state_index(ControlState::Normal)];
+            EXPECT_EQ(active.red, text.red);
+            EXPECT_EQ(active.green, text.green);
+            EXPECT_EQ(active.blue, text.blue);
+            EXPECT_FLOAT_EQ(active.alpha, 0.72f);
+            // the disabled number remains visible but recedes to the disabled role's strength (§6.1)
+            EXPECT_FLOAT_EQ(theme.palette().text_field_line_number[state_index(ControlState::Disabled)].alpha, 0.45f);
+            // the number no longer inherits the weaker placeholder treatment (§6.1)
+            EXPECT_NE(active, theme.palette().text_field_placeholder[state_index(ControlState::Normal)]);
+        }
+    }
+
     TEST(ThemePresets, ADerivedCardCarriesItsCaptionInEitherScheme) {
         // arrange light accents matching a light frame, whose caption is the dark text colour (§8.4)
         const Accents light{.surface = Color::rgb(0.925f, 0.925f, 0.930f), .on_surface = Color::rgb(0.18f, 0.18f, 0.20f), .accent = Color::rgb(0.20f, 0.55f, 0.90f), .outline = Color::rgb(0.55f, 0.57f, 0.60f)};
@@ -756,6 +821,55 @@ namespace albor
         EXPECT_FLOAT_EQ(theme.metrics().scrollbar_overlay_inset, 0.0f);
         EXPECT_FLOAT_EQ(theme.metrics().tab_row_inset, 0.0f);
         EXPECT_FLOAT_EQ(theme.metrics().tab_row_radius, 0.0f);
+    }
+
+    TEST(Theme, TheMenuTokensRoundTripAndFollowThePresets) {
+        // arrange a theme whose menu tokens and palette roles are written directly (§8.2, §6.1)
+        Theme theme;
+        const Color plate{0.1f, 0.2f, 0.3f, 0.4f};
+        const Color rule{0.4f, 0.5f, 0.6f, 0.7f};
+        // act
+        theme.set_menu_gutter(24.0f);
+        theme.set_menu_icon_size(18.0f);
+        theme.set_menu_check_size(14.0f);
+        theme.set_menu_check_stroke(2.5f);
+        theme.set_menu_accelerator_gap(28.0f);
+        theme.set_menu_item_radius(6.0f);
+        theme.set_menu_submenu_arrow(12.0f);
+        theme.set_menu_scroll_arrow(8.0f);
+        theme.set_menu_item_plate(plate);
+        theme.set_menu_item_plate(ControlState::Hovered, plate);
+        theme.set_menu_separator(rule);
+        // assert every token lands in its slot (§8.2)
+        EXPECT_FLOAT_EQ(theme.metrics().menu_gutter, 24.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_icon_size, 18.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_check_size, 14.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_check_stroke, 2.5f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_accelerator_gap, 28.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_item_radius, 6.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_submenu_arrow, 12.0f);
+        EXPECT_FLOAT_EQ(theme.metrics().menu_scroll_arrow, 8.0f);
+        // assert the palette roles answer the normal, state and rule entries (§6.1)
+        EXPECT_EQ(theme.palette().menu_item_plate[state_index(ControlState::Normal)], plate);
+        EXPECT_EQ(theme.palette().menu_item_plate[state_index(ControlState::Hovered)], plate);
+        EXPECT_EQ(theme.palette().menu_separator, rule);
+        // act the three presets shape their own menu proportion and accent wash (§8.4)
+        const Accents accents{};
+        const Theme macos = Theme::macos(accents, ColorScheme::Light);
+        const Theme fluent = Theme::fluent(accents, ColorScheme::Light);
+        const Theme pro = Theme::pro_dark(accents);
+        // assert the preset metric families are the ones each design language sizes (§8.4)
+        EXPECT_FLOAT_EQ(macos.metrics().menu_gutter, 18.0f);
+        EXPECT_FLOAT_EQ(fluent.metrics().menu_gutter, 24.0f);
+        EXPECT_FLOAT_EQ(pro.metrics().menu_gutter, 18.0f);
+        // assert the hover plate is the preset accent at the preset alpha (§6.1)
+        EXPECT_EQ(macos.palette().menu_item_plate[state_index(ControlState::Hovered)], Color::rgba(accents.accent.red, accents.accent.green, accents.accent.blue, 0.14f));
+        EXPECT_EQ(fluent.palette().menu_item_plate[state_index(ControlState::Hovered)], Color::rgba(accents.accent.red, accents.accent.green, accents.accent.blue, 0.12f));
+        EXPECT_EQ(pro.palette().menu_item_plate[state_index(ControlState::Hovered)], Color::rgba(accents.accent.red, accents.accent.green, accents.accent.blue, 0.16f));
+        // assert the separator is the preset line at the preset alpha (§6.1)
+        EXPECT_EQ(macos.palette().menu_separator, Color::rgba(accents.on_surface.red, accents.on_surface.green, accents.on_surface.blue, 0.22f));
+        EXPECT_EQ(fluent.palette().menu_separator, Color::rgba(accents.on_surface.red, accents.on_surface.green, accents.on_surface.blue, 0.16f));
+        EXPECT_EQ(pro.palette().menu_separator, Color::rgba(accents.on_surface.red, accents.on_surface.green, accents.on_surface.blue, 0.18f));
     }
 
     TEST(Theme, TheMacosPresetLeavesTheCardCastToTheWindowServer) {

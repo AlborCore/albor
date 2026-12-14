@@ -71,8 +71,14 @@ Every element type's signals are listed with that component —
 
 ## The context-menu handler
 
-Every element raises `context_menu(x, y)`, so a component opens a menu without a host callback
-for the trigger:
+The declarative [`ContextMenu`](../components/menu.md#contextmenu) block is the normal path for a
+control that supports it; `TextField` is the first. This handler is the host escape hatch for a
+control with no declaration, or for an application that builds a fully custom menu. A control has
+one menu owner, so `on_context_menu` and a `ContextMenu` declaration cannot both be attached
+(E0440).
+
+Every layout element raises `context_menu(x, y)`, so a component opens a menu without a host
+callback for the trigger:
 
 ```text
 component Chart {

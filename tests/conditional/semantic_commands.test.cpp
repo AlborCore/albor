@@ -580,6 +580,32 @@ TEST(SemanticCommands, AMenuItemAppearsInTheTreeDumpWithItsRole) {
     EXPECT_NE(result.payload.find("menu_item menu_save Save value=Cmd+S"), std::string::npos);
 }
 
+TEST(SemanticCommands, AMenuAndMenuBarAppearInTheTreeDumpWithTheirRoles) {
+    // arrange a menu bar holding a menu and one row, which is the hierarchy a reader walks (§10.1, §18.2)
+    SemanticTree tree;
+    const std::size_t bar = tree.add(SemanticNode{SemanticRole::MenuBar});
+    tree.mutable_at(bar)->set_explicit_id("main_bar");
+    tree.mutable_at(bar)->set_name("Main bar");
+    const std::size_t menu = tree.add(SemanticNode{SemanticRole::Menu}, bar);
+    tree.mutable_at(menu)->set_explicit_id("file_menu");
+    tree.mutable_at(menu)->set_name("File");
+    const std::size_t row = tree.add(SemanticNode{SemanticRole::MenuItem}, menu);
+    tree.mutable_at(row)->set_explicit_id("menu_save");
+    tree.mutable_at(row)->set_name("Save");
+    AutomationRegistry registry;
+    register_semantic_commands(registry, [&tree] { return &tree; });
+    registry.allow("semantic.tree");
+    AutomationSession session(registry);
+    (void)session.handle(encode_handshake(session.token()));
+    // act
+    const AutomationResult result = session.handle("semantic.tree");
+    // assert both container roles keep their own spelling and the row remains under the menu (§10.1, §10.3)
+    ASSERT_TRUE(result.ok);
+    EXPECT_NE(result.payload.find("menu_bar main_bar Main bar"), std::string::npos);
+    EXPECT_NE(result.payload.find("menu file_menu File"), std::string::npos);
+    EXPECT_NE(result.payload.find("menu_item menu_save Save"), std::string::npos);
+}
+
 TEST(SemanticCommands, AnEditableNodeAppearsInTheDumpWithTheValueItPublishes) {
     // arrange a tree whose root is an editable field carrying text (§10.1)
     AutomationRegistry registry;

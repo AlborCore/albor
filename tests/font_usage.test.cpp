@@ -841,3 +841,19 @@ TEST(FontUsageChecks, AMissingDefaultFamilyThatIsNamedIsRefused) {
     ASSERT_EQ(diagnostics.count(), 1u);
     EXPECT_EQ(diagnostics.diagnostics().front().code, "E0512");
 }
+
+TEST(FontUsageChecks, AContextMenuSubtreeIsWalked) {
+    // arrange a field whose declaration carries a selection naming a missing family (§8.3, §9.1)
+    FontCatalog catalog;
+    catalog.set_default_family("Lato");
+    catalog.add("Lato", FontWeight::Regular);
+    CheckedNode declaration = node_with("font_family", string_literal("MissingMenu"));
+    CheckedNode root;
+    root.element_type = "TextField";
+    root.context_menu = std::make_shared<CheckedNode>(std::move(declaration));
+    // act
+    DiagnosticList diagnostics;
+    check_font_usage(file_with(std::move(root)), catalog, diagnostics);
+    // assert the declaration subtree was walked and its missing family reported (§8.3, §9.1)
+    EXPECT_EQ(diagnostics.count(), 1u);
+}

@@ -237,6 +237,12 @@ namespace albor
             return modifiers;
         }
 
+        // report whether a utf16 unit is text rather than a named key or a chord, which commits none (§8.3)
+        bool is_text_unit(wchar_t unit) {
+            // a unit below the printable range and the delete control name keys, which the key path already routes (§8.3)
+            return unit >= 0x20 && unit != 0x7F;
+        }
+
         // the logical point a client position names, which divides the pixels by the window scale (§8.3, AD-27)
         Point logical_from_client(HWND window, int x, int y) {
             const float scale = scale_of(window);
@@ -1006,8 +1012,10 @@ namespace albor
                 // the settings need no acknowledgement, which the default procedure carries (§5.3)
                 return DefWindowProcW(window, code, wparam, lparam);
             }
-            case WM_CHAR:
-            case WM_SYSCHAR: {
+            case WM_SYSCHAR:
+                // an alt chord names a menu or an accelerator, which commits no text (§8.3)
+                return 0;
+            case WM_CHAR: {
                 // the utf16 unit arrives split when a character needs a surrogate pair, so the halves join here (§8.3)
                 const wchar_t unit = static_cast<wchar_t>(wparam);
                 // a high surrogate waits for its low half, because half a character is not text (§8.3)
@@ -1021,6 +1029,9 @@ namespace albor
                 const int count = pair ? 2 : 1;
                 // the pending half is spent either way, because a low surrogate or a plain unit ends the wait (§8.3)
                 state->pending_surrogate = 0;
+                // a control unit names a key the tree already routes, so it commits no text (§8.3)
+                if (!is_text_unit(unit))
+                    return 0;
                 Event message;
                 message.kind = EventKind::TextInput;
                 message.text = utf8_from_units(units, count);

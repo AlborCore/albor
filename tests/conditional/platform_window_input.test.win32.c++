@@ -95,3 +95,96 @@ TEST(Win32WindowInput, TheLeaveMessageReportsThePointerExit) {
     // assert the exit is not a normalized event of its own, because the controller synthesizes a node's leave (§8.3)
     EXPECT_EQ(listener.events, 1);
 }
+
+TEST(Win32WindowInput, AKeyCommitsTheTextItTypes) {
+    // arrange a window whose listener records the normalized events (§8.3)
+    RecordingListener listener;
+    const std::unique_ptr<Win32PlatformWindow> platform = input_window(listener);
+    ASSERT_NE(platform, nullptr);
+    HWND window = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(window, nullptr);
+    // act deliver the character message the system posts for a letter key (§8.3)
+    (void)SendMessageW(window, WM_CHAR, static_cast<WPARAM>('a'), 0);
+    // assert the printed character reached the tree as the text a field inserts (§8.3)
+    ASSERT_EQ(listener.events, 1);
+    EXPECT_EQ(listener.last_event.kind, EventKind::TextInput);
+    EXPECT_EQ(listener.last_event.text, "a");
+}
+
+TEST(Win32WindowInput, ANamedKeyCommitsNoText) {
+    // arrange a window whose listener would record a commit a named key must not make (§8.3)
+    RecordingListener listener;
+    const std::unique_ptr<Win32PlatformWindow> platform = input_window(listener);
+    ASSERT_NE(platform, nullptr);
+    HWND window = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(window, nullptr);
+    // act deliver the character messages the system posts for the named keys the key path already routes (§8.3)
+    (void)SendMessageW(window, WM_CHAR, 0x08, 0);
+    (void)SendMessageW(window, WM_CHAR, 0x09, 0);
+    (void)SendMessageW(window, WM_CHAR, 0x0D, 0);
+    (void)SendMessageW(window, WM_CHAR, 0x1B, 0);
+    (void)SendMessageW(window, WM_CHAR, 0x7F, 0);
+    // assert backspace, tab, return, escape and delete commit no text of their own (§8.3)
+    EXPECT_EQ(listener.events, 0);
+}
+
+TEST(Win32WindowInput, AChordCommitsNoText) {
+    // arrange a window whose listener would record a commit a chord must not make (§8.3)
+    RecordingListener listener;
+    const std::unique_ptr<Win32PlatformWindow> platform = input_window(listener);
+    ASSERT_NE(platform, nullptr);
+    HWND window = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(window, nullptr);
+    // act deliver the character message a control chord posts and the system character an alt chord posts (§8.3)
+    (void)SendMessageW(window, WM_CHAR, 0x01, 0);
+    (void)SendMessageW(window, WM_SYSCHAR, static_cast<WPARAM>('a'), 0);
+    // assert an accelerator chord and an alt chord commit no text, because the tree routes them as keys (§8.3)
+    EXPECT_EQ(listener.events, 0);
+}
+
+TEST(Win32WindowInput, ASurrogatePairCommitsOneCharacter) {
+    // arrange a window that receives the two units of a supplementary character (§8.3)
+    RecordingListener listener;
+    const std::unique_ptr<Win32PlatformWindow> platform = input_window(listener);
+    ASSERT_NE(platform, nullptr);
+    HWND window = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(window, nullptr);
+    // act deliver the high half and then the low half, which is how the system splits the character (§8.3)
+    (void)SendMessageW(window, WM_CHAR, 0xD83D, 0);
+    (void)SendMessageW(window, WM_CHAR, 0xDE00, 0);
+    // assert the halves joined into one commit, which keeps a supplementary character whole (§8.3)
+    ASSERT_EQ(listener.events, 1);
+    EXPECT_EQ(listener.last_event.kind, EventKind::TextInput);
+    EXPECT_EQ(listener.last_event.text, "\xF0\x9F\x98\x80");
+}
+
+TEST(Win32WindowInput, ASpaceCommitsItsText) {
+    // arrange a window whose listener records the normalized events (§8.3)
+    RecordingListener listener;
+    const std::unique_ptr<Win32PlatformWindow> platform = input_window(listener);
+    ASSERT_NE(platform, nullptr);
+    HWND window = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(window, nullptr);
+    // act deliver the space character, which is text even when a chord produced it (§8.3)
+    (void)SendMessageW(window, WM_CHAR, 0x20, 0);
+    // assert the space reached the tree as text, which is the boundary the control rule keeps (§8.3)
+    ASSERT_EQ(listener.events, 1);
+    EXPECT_EQ(listener.last_event.kind, EventKind::TextInput);
+    EXPECT_EQ(listener.last_event.text, " ");
+}
+
+TEST(Win32WindowInput, AReturnCommitsNoTextAfterItsKey) {
+    // arrange a window whose listener records the normalized events (§8.3)
+    RecordingListener listener;
+    const std::unique_ptr<Win32PlatformWindow> platform = input_window(listener);
+    ASSERT_NE(platform, nullptr);
+    HWND window = static_cast<HWND>(const_cast<void*>(platform->native_window_handle().object()));
+    ASSERT_NE(window, nullptr);
+    // act deliver the key press and then the character the system posts for the same return key (§8.3)
+    (void)SendMessageW(window, WM_KEYDOWN, VK_RETURN, 0);
+    (void)SendMessageW(window, WM_CHAR, 0x0D, 0);
+    // assert one return is one key event, so a multi line field inserts one break rather than two (§8.3)
+    ASSERT_EQ(listener.events, 1);
+    EXPECT_EQ(listener.last_event.kind, EventKind::KeyDown);
+    EXPECT_EQ(listener.last_event.key, Key::Return);
+}

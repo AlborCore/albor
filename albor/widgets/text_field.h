@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -15,10 +16,14 @@
 #include "albor/core/self_scrolling_content.h"
 #include "albor/text/text_engine.h"
 #include "albor/ui/caret_target.h"
+#include "albor/widgets/menu_popup.h"
 #include "albor/widgets/widget.h"
 
 namespace albor
 {
+    // the menu a context request presents, which the generated builder fills at open time (§8.3)
+    class Menu;
+
     // one styled byte range over a field's shaped run, which is what syntax highlighting and diagnostics paint (§9.1)
     struct TextDecoration
     {
@@ -63,6 +68,18 @@ namespace albor
         // override: answer every event a field edits through, claiming the ones it acts on (§8.3)
         void dispatch_event(Event& event) override;
 
+        // override: offer the built-in menu after an authored handler declines the request (§8.3)
+        [[nodiscard]] bool request_context_menu(Point logical_point) override;
+
+        // override: close the menu before a hidden field leaves the frame (§5.1)
+        void set_visible(bool visible) override;
+
+        // install the work that fills the menu, which the generated builder supplies at open time (§8.3)
+        void set_context_menu_builder(std::function<void(Menu&)> builder);
+
+        // append the standard editing group, which the generated builder positions (§8.3)
+        void append_standard_context_menu(Menu& menu);
+
         // override: announce the field as a text field whose value is the text it edits (§10.1)
         [[nodiscard]] SemanticNode semantic_node() const override;
 
@@ -104,6 +121,12 @@ namespace albor
 
         // report whether the field edits more than one line (§8.3)
         [[nodiscard]] bool multiline() const;
+
+        // set or clear whether the multi line field shows logical line numbers (§8.2)
+        void set_line_numbers(bool line_numbers);
+
+        // report whether this field is configured to show line numbers (§8.2)
+        [[nodiscard]] bool line_numbers() const;
 
         // set the vertical alignment the run takes inside the plate, which an editor surface pins to the top (§8.2)
         void set_content_align(Align align);
@@ -265,6 +288,15 @@ namespace albor
         // remove the bytes between two offsets, which is what a removal edit is (§8)
         void remove_range(std::size_t start, std::size_t end);
 
+        // open the menu at a field-local point, which is the built-in request path (§8.3)
+        void open_context_menu(Point local_point);
+
+        // hide the live menu, which an activation, a hide or a disable asks for (§5.1)
+        void close_context_menu();
+
+        // fill the menu with the generated declaration or the standard group, which is the open-time body (§8.3)
+        void build_context_menu(Menu& menu);
+
         // strip the line breaks a single line field cannot hold, which every write path goes through (§8.3)
         [[nodiscard]] std::string strip_line_breaks(std::string text) const;
 
@@ -289,7 +321,7 @@ namespace albor
         // publish a range while keeping the anchor, which is what a shift double click extends (§8.3)
         void select_range(std::size_t first, std::size_t last, bool extend);
 
-        // report whether a byte starts a line break, which selects the line rather than the word (§8.3)
+        // report whether a byte belongs to a hard line break, which selects the line rather than the word (§8.3)
         [[nodiscard]] bool is_line_break_byte(std::size_t byte) const;
 
         // hand out the byte one caret step lands before the given one, which crosses a line break (§9.1)
@@ -406,6 +438,9 @@ namespace albor
         // paint the selection over the value, which the value paints over (§6.1)
         void paint_selection(RenderContext& context);
 
+        // paint one label for each visible logical line start (§8.2, §9.1)
+        void paint_line_numbers(RenderContext& context, const TextLayout& displayed, float draw_y) const;
+
         // hand out the highlight rect one line covers within a span, which the paint and the damage share (§8.3)
         [[nodiscard]] Rect selection_rect(std::size_t line, std::size_t span_start, std::size_t span_end) const;
 
@@ -436,11 +471,26 @@ namespace albor
         // lay out the run of a fresh state, which is what every text member change needs (§9.1)
         void remeasure();
 
+        // refresh the labels and their widest extent after the value or font changes (§8.2, §9.1)
+        void refresh_line_number_layouts();
+
+        // refresh the temporary labels a composition may add before its commit (§8.2, §9.1)
+        void refresh_marked_line_number_layouts(std::string_view text);
+
+        // add the empty row a trailing hard break names, which the text engine omits (§8.2, §9.1)
+        void complete_trailing_line(TextLayout& layout, std::string_view text) const;
+
+        // hand out the leading gutter width the line-number column reserves (§8.2)
+        [[nodiscard]] float line_number_gutter_width() const;
+
         // the colours the value text resolves through, which are the palette when a theme is installed (§6.1)
         [[nodiscard]] const Color* value_colors() const;
 
         // the colours the placeholder resolves through, which are the palette when a theme is installed (§6.1)
         [[nodiscard]] const Color* placeholder_colors() const;
+
+        // the colours logical line labels resolve through, which are distinct from the placeholder role (§6.1)
+        [[nodiscard]] const Color* line_number_colors() const;
 
         // the colours the caret resolves through, which are the palette when a theme is installed (§6.1)
         [[nodiscard]] const Color* caret_colors() const;
@@ -469,11 +519,20 @@ namespace albor
         // the run the placeholder was measured at, which an empty field draws instead (§9.1)
         TextLayout m_placeholder_layout;
 
+        // the cached labels the line-number column paints, where the index is the one-based line minus one (§9.1)
+        std::vector<TextLayout> m_line_number_layouts;
+
+        // the cached labels a composition displays, which may have a different logical line count (§8.3, §9.1)
+        std::vector<TextLayout> m_marked_line_number_layouts;
+
         // the run the composed text was measured at, which a mark paints instead of the value (§9.1)
         TextLayout m_marked_layout;
 
         // the marked string a composition holds, which a commit resolves (§8.3)
         std::string m_marked;
+
+        // the composed value the marked run was shaped from, which maps its visual rows to logical lines (§8.3, §9.1)
+        std::string m_marked_composed;
 
         // the edited text, which is the value a handler reads as well (§8)
         std::string m_value;
@@ -495,6 +554,15 @@ namespace albor
 
         // whether the field edits more than one line, which wraps the runs and grows the plate (§8.2)
         bool m_multiline = false;
+
+        // whether logical line numbers are requested, which only paints in multi line mode (§8.2)
+        bool m_line_numbers = false;
+
+        // the widest cached label, which sizes the number column without scanning it during layout (§8.2)
+        float m_line_number_column_width = 0.0f;
+
+        // the widest temporary label, which can widen the gutter until composition commits (§8.2, §8.3)
+        float m_marked_line_number_column_width = 0.0f;
 
         // the vertical alignment the run takes inside the plate, which follows the mode while it is inherited (§8.2)
         Align m_content_align = Align::Inherit;
@@ -576,5 +644,11 @@ namespace albor
 
         // the token the field revokes before it dies, which makes every stored edit unreachable (§18)
         std::shared_ptr<UndoOwner> m_undo_owner;
+
+        // the live menu surface, which the field owns and releases with itself (§5.1)
+        MenuPopup m_menu_popup;
+
+        // the generated body that fills the menu, which is empty while the standard group is the only menu (§8.3)
+        std::function<void(Menu&)> m_context_menu_builder;
     };
 } // namespace albor

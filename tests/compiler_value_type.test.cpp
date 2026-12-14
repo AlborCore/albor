@@ -453,14 +453,14 @@ TEST(ElementCatalog, AddsANativeTypeFromAManifest) {
     ASSERT_TRUE(catalog.find("WaveformView") != nullptr);
     EXPECT_TRUE(catalog.find("WaveformView")->find_property("line_color") != nullptr);
     EXPECT_TRUE(catalog.find("WaveformView")->find_signal("selection_changed") != nullptr);
-    EXPECT_EQ(catalog.types().size(), 31U);
+    EXPECT_EQ(catalog.types().size(), 32U);
 }
 
 TEST(ElementCatalog, StartsWithNothingBeyondTheBuiltins) {
     // arrange, act
     const ElementCatalog catalog = ElementCatalog::with_builtins();
     // assert
-    EXPECT_EQ(catalog.types().size(), 30U);
+    EXPECT_EQ(catalog.types().size(), 31U);
 }
 
 TEST(ElementCatalog, RefusesToShadowABuiltinWithAManifest) {
@@ -470,7 +470,7 @@ TEST(ElementCatalog, RefusesToShadowABuiltinWithAManifest) {
     catalog.add_native(ElementType{.name = "Label", .properties = {}, .signals = {}, .accepts_children = true});
     // assert
     EXPECT_FALSE(catalog.find("Label")->accepts_children);
-    EXPECT_EQ(catalog.types().size(), 30U);
+    EXPECT_EQ(catalog.types().size(), 31U);
 }
 
 TEST(ElementCatalog, RefusesToRedefineANativeDataType) {
@@ -481,4 +481,34 @@ TEST(ElementCatalog, RefusesToRedefineANativeDataType) {
     catalog.add_native_data("WaveformData");
     // assert
     EXPECT_TRUE(catalog.holds_native("WaveformData"));
+}
+
+TEST(ElementCatalog, DeclaresTheContextMenuCapabilityAndDeclaration) {
+    // arrange the builtin catalog, which is what every ui file resolves against (§11.1)
+    const ElementCatalog catalog = ElementCatalog::with_builtins();
+    // act the field and the declaration are looked up by the names the author writes (§8.3)
+    const ElementType* field = catalog.find("TextField");
+    const ElementType* declaration = catalog.find("ContextMenu");
+    // assert the field keeps its leaf layout while gaining the one declaration it accepts (§8.3)
+    ASSERT_NE(field, nullptr);
+    EXPECT_FALSE(field->accepts_children);
+    EXPECT_TRUE(field->accepts_context_menu);
+    EXPECT_FALSE(field->declaration_only);
+    // assert the declaration is a child-bearing element the build never mounts (§8.3)
+    ASSERT_NE(declaration, nullptr);
+    EXPECT_TRUE(declaration->accepts_children);
+    EXPECT_TRUE(declaration->declaration_only);
+    EXPECT_FALSE(declaration->accepts_context_menu);
+    // assert the switch and the card surface are the properties the builder reads (§8.2, §8.3)
+    ASSERT_NE(declaration->find_property("standard_items"), nullptr);
+    EXPECT_TRUE(declaration->find_property("standard_items")->type.is(TypeKind::Bool));
+    ASSERT_NE(declaration->find_property("visible"), nullptr);
+    ASSERT_NE(declaration->find_property("padding"), nullptr);
+    ASSERT_NE(declaration->find_property("spacing"), nullptr);
+    ASSERT_NE(declaration->find_property("background"), nullptr);
+    ASSERT_NE(declaration->find_property("corner_radius"), nullptr);
+    ASSERT_NE(declaration->find_property("border_width"), nullptr);
+    ASSERT_NE(declaration->find_property("border_color"), nullptr);
+    ASSERT_NE(declaration->find_property("drop_shadow"), nullptr);
+    ASSERT_NE(declaration->find_property("maximum_height"), nullptr);
 }

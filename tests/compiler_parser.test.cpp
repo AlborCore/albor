@@ -1404,3 +1404,26 @@ TEST(Parser, ReportsChildrenWrittenAtComponentLevel) {
     ASSERT_GE(diagnostics.count(), 1U);
     EXPECT_EQ(first(diagnostics).code, "E0203");
 }
+
+TEST(Parser, ReadsAContextMenuDeclarationInsideAField) {
+    // arrange the declaration a field writes, which is an ordinary element child of the parser (§8.3)
+    DiagnosticList diagnostics;
+    // act
+    const SourceFile file = parse("component C { TextField { ContextMenu { standard_items: false; MenuItem { id: row; text: \"Run\"; on_activated: { } } MenuSeparator { } } } }", diagnostics);
+    // assert the declaration parsed with its switch, its row and its rule (§8.3)
+    ASSERT_FALSE(diagnostics.has_errors());
+    ASSERT_EQ(file.components.size(), 1U);
+    ASSERT_NE(file.components.front().root, nullptr);
+    ASSERT_EQ(file.components.front().root->children.size(), 1U);
+    const TreeNode& declaration = *file.components.front().root->children.front();
+    EXPECT_EQ(declaration.kind, TreeNodeKind::Element);
+    EXPECT_EQ(declaration.element_type, "ContextMenu");
+    ASSERT_EQ(declaration.assignments.size(), 1U);
+    EXPECT_EQ(declaration.assignments.front().name, "standard_items");
+    ASSERT_EQ(declaration.children.size(), 2U);
+    EXPECT_EQ(declaration.children.at(0)->element_type, "MenuItem");
+    EXPECT_EQ(declaration.children.at(0)->explicit_id, "row");
+    EXPECT_EQ(declaration.children.at(1)->element_type, "MenuSeparator");
+    ASSERT_EQ(declaration.children.at(0)->handlers.size(), 1U);
+    EXPECT_EQ(declaration.children.at(0)->handlers.front().name, "activated");
+}

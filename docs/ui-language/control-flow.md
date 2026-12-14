@@ -84,6 +84,11 @@ Repeat(option in options) {
 Inside the body the item name shadows outer names of the same spelling, exactly as a signal
 parameter does ([Expressions and bindings](expressions.md#names)).
 
+A content-only rewrite of the source updates the rows where they stand: a row whose key is still
+present keeps its node and its editing state, so a field inside it keeps focus, caret, selection
+and scroll while `on_changed` writes the collection back. A reorder moves the row rather than
+rebuilding it. A row whose key leaves the collection is removed, and its state goes with it.
+
 ### Virtualized scrolling
 
 A `Repeat` placed directly inside a [ScrollView](../components/scroll-view.md), with the
@@ -109,6 +114,8 @@ ScrollView {
 Rows scroll by offset; only the visible window plus the overscan band is instantiated. A
 record may declare its identity with a field named `key`, which is what a row is keyed by —
 the identity a background update correlates against ([Native components](../concepts/native-components.md#records)).
+A row that stays inside the window keeps its node and editing state across a source change and a
+scroll; only a row that leaves the window is torn down.
 
 A `Repeat` inside a [ListBox](../components/list-box.md) virtualizes the same way — the
 list's `row_height` is the pitch, and the list carries the selection and the keyboard
@@ -119,3 +126,7 @@ Mutate the underlying collection from a handler with the closed method set
 
 A handler written inside the `Repeat` body cannot read the item or index, because it is one
 callback shared by every row; pass the value through a signal instead.
+
+A `ContextMenu` on a field inside a `Repeat` is installed on that field, but the menu builder opens
+after the row was built: its rows cannot read the outer item or index (E0444). `if` and `Repeat`
+inside the declaration itself are rejected in the first cut (E0442).

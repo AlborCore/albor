@@ -604,6 +604,77 @@ TEST(UiNode, RemovingAStrangerReportsNothingRemoved) {
     EXPECT_EQ(parent.remove_child(&stranger), nullptr);
 }
 
+TEST(UiNode, MovingAChildReordersItWithoutAnnouncing) {
+    // arrange a parent with three children, which is the order a reorder changes (§8.1)
+    TestNode parent;
+    parent.add_child(std::make_unique<TestNode>());
+    parent.add_child(std::make_unique<TestNode>());
+    parent.add_child(std::make_unique<TestNode>());
+    UiNode* const first = parent.child_at(0);
+    UiNode* const last = parent.child_at(2);
+    std::size_t detaches = 0;
+    std::size_t attaches = 0;
+    parent.set_detaching_handler([&detaches](UiNode*) { detaches++; });
+    parent.set_attached_handler([&attaches](UiNode*) { attaches++; });
+    // act the last child moves to the front, which is a reorder rather than a rebuild (§8.1)
+    parent.move_child(last, 0);
+    // assert the order follows the move, because the parent shows the child where it was placed (§8.1)
+    EXPECT_EQ(parent.child_at(0), last);
+    EXPECT_EQ(parent.child_at(1), first);
+    EXPECT_EQ(parent.child_at(2)->parent(), &parent);
+    // assert no observer was told, because the subtree never left the tree (§8.1)
+    EXPECT_EQ(detaches, 0u);
+    EXPECT_EQ(attaches, 0u);
+}
+
+TEST(UiNode, MovingAChildPastTheEndKeepsItLast) {
+    // arrange
+    TestNode parent;
+    parent.add_child(std::make_unique<TestNode>());
+    parent.add_child(std::make_unique<TestNode>());
+    UiNode* const first = parent.child_at(0);
+    // act
+    parent.move_child(first, 99);
+    // assert the position past the end clamps to the last slot, because the list has no hole (§8.1)
+    EXPECT_EQ(parent.child_at(1), first);
+}
+
+TEST(UiNode, MovingAStrangerChangesNothing) {
+    // arrange
+    TestNode parent;
+    parent.add_child(std::make_unique<TestNode>());
+    TestNode stranger;
+    // act
+    parent.move_child(&stranger, 0);
+    // assert the stranger was not adopted, because only a child of the parent can move (§8.1)
+    EXPECT_EQ(parent.child_count(), 1u);
+    EXPECT_EQ(stranger.parent(), nullptr);
+}
+
+TEST(UiNode, MovingAChildToItsOwnPlaceChangesNothing) {
+    // arrange
+    TestNode parent;
+    parent.add_child(std::make_unique<TestNode>());
+    parent.add_child(std::make_unique<TestNode>());
+    parent.clear_dirty();
+    // act
+    parent.move_child(parent.child_at(0), 0);
+    // assert a row already in place asks for no frame, because nothing moved (§6.1, §8.1)
+    EXPECT_FALSE(parent.layout_dirty());
+}
+
+TEST(UiNode, MovingAChildInvalidatesLayout) {
+    // arrange
+    TestNode parent;
+    parent.add_child(std::make_unique<TestNode>());
+    parent.add_child(std::make_unique<TestNode>());
+    parent.clear_dirty();
+    // act
+    parent.move_child(parent.child_at(1), 0);
+    // assert the new order asks for a frame, because the parent draws its children in the new order (§6.1, §8.1)
+    EXPECT_TRUE(parent.layout_dirty());
+}
+
 TEST(UiNode, MeasureRecordsTheOfferedConstraints) {
     // arrange
     TestNode node;

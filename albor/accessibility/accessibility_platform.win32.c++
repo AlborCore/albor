@@ -88,6 +88,10 @@ namespace albor::accessibility::platform
                 return UIA_ListControlTypeId;
             case SemanticRole::MenuItem:
                 return UIA_MenuItemControlTypeId;
+            case SemanticRole::Menu:
+                return UIA_MenuControlTypeId;
+            case SemanticRole::MenuBar:
+                return UIA_MenuBarControlTypeId;
             case SemanticRole::ComboBox:
                 return UIA_ComboBoxControlTypeId;
             case SemanticRole::Group:
@@ -702,9 +706,9 @@ namespace albor::accessibility::platform
                     *result = static_cast<IRawElementProviderFragment*>(this);
                 else if (interface_id == __uuidof(IInvokeProvider) && node() != nullptr && node()->role() != SemanticRole::ComboBox && role_supports_action(node()->role(), SemanticActionKind::Activate))
                     *result = static_cast<IInvokeProvider*>(this);
-                else if (interface_id == __uuidof(IToggleProvider) && node() != nullptr && role_supports_action(node()->role(), SemanticActionKind::Toggle))
+                else if (interface_id == __uuidof(IToggleProvider) && node() != nullptr && role_supports_action(node()->role(), SemanticActionKind::Toggle) && (node()->role() != SemanticRole::MenuItem || node()->has_action(action_name(SemanticActionKind::Toggle))))
                     *result = static_cast<IToggleProvider*>(this);
-                else if (interface_id == __uuidof(IExpandCollapseProvider) && node() != nullptr && role_supports_action(node()->role(), SemanticActionKind::Expand))
+                else if (interface_id == __uuidof(IExpandCollapseProvider) && node() != nullptr && role_supports_action(node()->role(), SemanticActionKind::Expand) && (node()->role() != SemanticRole::MenuItem || node()->has_action(action_name(SemanticActionKind::Expand))))
                     *result = static_cast<IExpandCollapseProvider*>(this);
                 else if (interface_id == __uuidof(IRangeValueProvider) && node() != nullptr && node()->has_range() && role_supports_action(node()->role(), SemanticActionKind::Increment))
                     *result = static_cast<IRangeValueProvider*>(this);
@@ -747,13 +751,13 @@ namespace albor::accessibility::platform
                         *result = static_cast<IUnknown*>(static_cast<IInvokeProvider*>(this));
                     break;
                 case UIA_TogglePatternId:
-                    // a checkable control toggles through the portable toggle action (§10.1, §10.2)
-                    if (role_supports_action(published->role(), SemanticActionKind::Toggle))
+                    // a checkable control or marked menu row toggles through the action it registered (§10.1, §10.2)
+                    if (role_supports_action(published->role(), SemanticActionKind::Toggle) && (published->role() != SemanticRole::MenuItem || published->has_action(action_name(SemanticActionKind::Toggle))))
                         *result = static_cast<IUnknown*>(static_cast<IToggleProvider*>(this));
                     break;
                 case UIA_ExpandCollapsePatternId:
-                    // a compact control opens through the portable expand action, which the table names (§10.1, §10.2)
-                    if (role_supports_action(published->role(), SemanticActionKind::Expand))
+                    // a compact control or submenu row opens through the action it registered (§10.1, §10.2)
+                    if (role_supports_action(published->role(), SemanticActionKind::Expand) && (published->role() != SemanticRole::MenuItem || published->has_action(action_name(SemanticActionKind::Expand))))
                         *result = static_cast<IUnknown*>(static_cast<IExpandCollapseProvider*>(this));
                     break;
                 case UIA_RangeValuePatternId:
@@ -831,6 +835,11 @@ namespace albor::accessibility::platform
                 case UIA_FrameworkIdPropertyId:
                     set_variant_bstr(result, SysAllocString(L"Albor"));
                     return S_OK;
+                case UIA_AcceleratorKeyPropertyId:
+                    // a menu row announces its accelerator, the value a reader speaks beside the name (§10.1, §18.5)
+                    if (published->role() == SemanticRole::MenuItem)
+                        set_variant_bstr(result, bstr_from_utf8(published->value()));
+                    return S_OK;
                 case UIA_ValueValuePropertyId:
                     // a text field and a stepper carry a value, which the role branch enforces (§10.1)
                     if (published->role() == SemanticRole::TextField || published->role() == SemanticRole::NumericStepper || published->role() == SemanticRole::ComboBox)
@@ -842,8 +851,8 @@ namespace albor::accessibility::platform
                         set_variant_bool(result, true);
                     return S_OK;
                 case UIA_ToggleToggleStatePropertyId:
-                    // the check state belongs to a checkable control, which the role scoped branch agrees with (§10.1)
-                    if (published->role() == SemanticRole::Checkbox)
+                    // the check state belongs to a checkable control or marked menu row (§10.1)
+                    if (published->role() == SemanticRole::Checkbox || (published->role() == SemanticRole::MenuItem && published->check() != CheckState::NotCheckable))
                         set_variant_int(result, static_cast<LONG>(toggle_state_for(published->check())));
                     return S_OK;
                 case UIA_SelectionItemIsSelectedPropertyId:
@@ -852,18 +861,18 @@ namespace albor::accessibility::platform
                         set_variant_bool(result, published->selected());
                     return S_OK;
                 case UIA_ExpandCollapseExpandCollapseStatePropertyId:
-                    // a combo box announces whether its popup is open, which the portable state carries (§10.1)
-                    if (published->role() == SemanticRole::ComboBox)
+                    // a combo box or submenu row announces whether its popup is open (§10.1)
+                    if (published->role() == SemanticRole::ComboBox || (published->role() == SemanticRole::MenuItem && published->has_action(action_name(SemanticActionKind::Expand))))
                         set_variant_int(result, published->expanded() ? ExpandCollapseState_Expanded : ExpandCollapseState_Collapsed);
                     return S_OK;
                 case UIA_IsInvokePatternAvailablePropertyId:
                     set_variant_bool(result, published->role() != SemanticRole::ComboBox && role_supports_action(published->role(), SemanticActionKind::Activate));
                     return S_OK;
                 case UIA_IsTogglePatternAvailablePropertyId:
-                    set_variant_bool(result, role_supports_action(published->role(), SemanticActionKind::Toggle));
+                    set_variant_bool(result, role_supports_action(published->role(), SemanticActionKind::Toggle) && (published->role() != SemanticRole::MenuItem || published->has_action(action_name(SemanticActionKind::Toggle))));
                     return S_OK;
                 case UIA_IsExpandCollapsePatternAvailablePropertyId:
-                    set_variant_bool(result, role_supports_action(published->role(), SemanticActionKind::Expand));
+                    set_variant_bool(result, role_supports_action(published->role(), SemanticActionKind::Expand) && (published->role() != SemanticRole::MenuItem || published->has_action(action_name(SemanticActionKind::Expand))));
                     return S_OK;
                 case UIA_IsRangeValuePatternAvailablePropertyId:
                     set_variant_bool(result, published->has_range() && role_supports_action(published->role(), SemanticActionKind::Increment));

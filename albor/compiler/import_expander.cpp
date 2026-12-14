@@ -296,6 +296,9 @@ namespace albor::compiler
             // a conditional body follows the same rule, because it is a subtree like any other (§11.1)
             if (node.conditional_body != nullptr)
                 copy->conditional_body = expand_node(*node.conditional_body, imports, outer, source_path);
+            // a context menu is a declaration of the node, so it expands with the same substitutions (§8.3)
+            if (node.context_menu != nullptr)
+                copy->context_menu = expand_node(*node.context_menu, imports, outer, source_path);
             // the copied tree is what the design time reader builds (§12.1)
             return copy;
         }

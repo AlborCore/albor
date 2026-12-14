@@ -11,6 +11,7 @@ Single-line by default; set `multiline` for a wrapping, scrolling editor.
 | `placeholder` | `string` | the hint shown while empty |
 | `read_only` | `bool` | displays but refuses editing |
 | `multiline` | `bool` | accepts line breaks, wraps, and scrolls its own viewport |
+| `line_numbers` | `bool` | multi-line only: displays 1-based logical line numbers in a reserved leading gutter; off by default |
 | `follow_end` | `bool` | multi-line only: keeps the last line visible as content grows while the view is at the end |
 | `content_align` | `align` | where the value sits vertically inside the plate: `start`, `center`, `end` or `stretch` |
 | `scrollbar` | `scrollbar` | when a bar is drawn on a multi-line field: `Scrollbar.as_needed`, `Scrollbar.off` or `Scrollbar.on` |
@@ -32,10 +33,12 @@ Plus the [common properties](index.md#common-properties).
 | --- | --- | --- |
 | `changed` | `value: string` | the text changes — per keystroke |
 | `committed` | `value: string` | the edit is committed — Enter |
+| `context_menu` | `x: float, y: float` | a secondary press or the menu key asks for a menu |
 
 ## Children
 
-None — a field is a leaf.
+None as layout children — a field is a leaf. It may carry one `ContextMenu` declaration, which is
+attached to the field rather than laid out (see [Context menu](#context-menu)).
 
 ## Example
 
@@ -65,6 +68,11 @@ component NameForm {
     }
 }
 ```
+
+The per-keystroke write is what keeps the caret live: inside a keyed `Repeat`, the field's row is
+updated in place, so focus, caret and selection survive the write. A virtualized `Repeat` keeps
+them too while the row stays in the window
+([Control flow](../ui-language/control-flow.md#repeat-rows-over-a-collection)).
 
 ## Multi-line fields
 
@@ -96,6 +104,37 @@ nothing to scroll. Write the `SizedBox`, not the wrapper.
 That holds when the field is the view's content child. A field nested deeper, inside a `Column`
 the view scrolls, is measured by that container with no ceiling and grows to its whole run, as
 it does anywhere else. The recipe is a height cap, never a wrapper.
+
+### Line numbers
+
+`line_numbers: true` draws a right-aligned, subdued number beside each logical line in a multi-line
+field. The gutter is reserved before wrapping, alongside the scrollbar gutter. Numbers start at 1;
+a wrapped continuation does not get a second number, while blank lines and the empty line after a
+trailing hard break do. The numbers use the dedicated `text_field_line_number` theme role rather
+than the placeholder role, so they can be more legible without changing placeholder text. The
+gutter is visual-only and adds no line-selection or breakpoint action.
+
+Hard breaks follow UAX #14: CRLF counts as one break, and CR, LF, VT, FF, NEL (`U+0085`),
+LS (`U+2028`) and PS (`U+2029`) each count as one. Wrapped rows are not logical lines, so they do
+not advance the gutter. The same break model drives caret movement, selection, composition mapping
+and the single-line stripping rule.
+
+```text
+TextField {
+    id: netlist_editor;
+    multiline: true;
+    line_numbers: true;
+    value: netlist;
+}
+```
+
+From C++, the same option is available directly:
+
+```cpp
+field->set_multiline(true);
+field->set_line_numbers(true);
+field->line_numbers();             // whether the option is enabled
+```
 
 ### Scrolling
 
@@ -257,8 +296,15 @@ text and is not claimed.
 | `Cmd+Shift+Z` / `Ctrl+Shift+Z` | redo |
 
 `read_only` keeps copy and select-all, because neither edits the value, while cut and paste are
-refused. A single-line field strips the line breaks of a pasted run; a multi-line field keeps them
-and records one undo step for the paste.
+refused. A single-line field strips every hard-break sequence of a pasted run; a multi-line field
+keeps them and records one undo step for the paste.
+
+A commit carries text, not key codes. A named key's character and a C0 control code other than a
+tab or a line break never become text: a `TextInput` that holds one is refused, so the value, the
+caret, the selection and the undo history stay as they were. A printable character is text whatever
+chord produced it, which keeps an `option`/`alt` accent and an AltGr layout working. The Win32
+adapter drops the character the system posts for a named key and the control code it posts for a Ctrl
+chord, which is the rule the Wayland and X11 adapters already apply through `text_from_key`.
 
 From C++:
 
@@ -274,6 +320,139 @@ field->set_clipboard(&surface);   // optional: the process clipboard is the defa
 
 The field reads and writes `process_clipboard()` unless `set_clipboard` hands it another surface.
 The surface and its platform mechanisms are described on [Clipboard](../concepts/clipboard.md).
+
+## Context menu
+
+Every `TextField` has a working context menu with no declaration and no application code. A
+secondary press opens it at the press point; the menu key or `Shift+F10` opens it at the field's
+centre. Opening the menu does not move the caret or collapse a selection.
+
+The standard group is framework behaviour, and each row runs the same method the editing chord
+runs:
+
+```text
+Undo
+Redo
+---
+Cut
+Copy
+Paste
+---
+Select All
+[declared application items]
+```
+
+| row | shown when | enabled when |
+| --- | --- | --- |
+| `Undo` / `Redo` | a live `UndoStack` is bound | the stack can reverse or reapply a step |
+| `Cut` | always | the field is editable, a selection exists, the clipboard is ready |
+| `Copy` | always | a selection exists and the clipboard is ready |
+| `Paste` | always | the field is editable, the clipboard is ready and carries text |
+| `Select All` | always | the value is not empty |
+
+A field with no bound stack omits the history rows rather than showing them disabled. The
+clipboard rows stay in place and disable when they cannot run, which matches native menus.
+
+### Declaring application items
+
+A `ContextMenu` child adds rows after the standard group:
+
+```text
+component Editor {
+    inout property<string> document;
+    command go_to_definition "Go to Definition";
+    signal reveal_requested();
+
+    TextField {
+        id: source_editor;
+        multiline: true;
+        value: document;
+
+        ContextMenu {
+            standard_items: true;          // the default
+
+            MenuItem {
+                text: @tr("Go to Definition");
+                command: go_to_definition;
+            }
+            MenuSeparator { }
+            MenuItem {
+                text: @tr("Reveal in Explorer");
+                on_activated: { reveal_requested(); }
+            }
+        }
+    }
+}
+```
+
+A row binds either a shared `command:` or a local `on_activated:` handler, not both (E0437).
+A command row follows the command's label, enabled and visible state; a local row follows its own
+`disabled:` and `visible:` bindings, which are evaluated when the menu opens. A `MenuItem` may also
+carry `shortcut`, `checkable`, `checked`, `radio_group`, `default` and `icon`, as documented on
+[Menu](menu.md#menuitem). `id:` is the row identity. The other common node properties (alignment,
+opacity, borders, cast) are not carried by a context-menu row (E0447), and only `on_activated` is
+wired as a handler (E0448).
+
+The generated code installs a native open-time builder on the field; it is not a layout child.
+A menu body or row-handler edit rebuilds only the component's implementation unit.
+
+### Card properties
+
+`ContextMenu` accepts the same card surface as `Menu`:
+
+| property | type | notes |
+| --- | --- | --- |
+| `standard_items` | `bool` | include the framework group; default `true` |
+| `padding` | `float` | inset between the card edge and its rows |
+| `spacing` | `float` | gap between two rows |
+| `background` | `color` | the menu face |
+| `corner_radius` | `float` | the face radius |
+| `border_width` | `float` | the card hairline |
+| `border_color` | `color` | the card hairline colour |
+| `drop_shadow` | `Shadow` | the card cast; an authored empty shadow removes it |
+| `maximum_height` | `float` | the card ceiling; zero is unbounded and the rows scroll |
+| `visible` | `bool` | whether the menu opens at all |
+
+An authored value wins over the theme. The popup is a fresh `WindowRole::Popup` for every request,
+uses a 1x1 owner-space anchor and closes before the chosen action runs. It closes on an outside
+press, Escape, the field's own `set_visible(false)` or `set_disabled(true)`, the field's teardown
+and its window's teardown.
+
+### Host escape hatch
+
+An authored `on_context_menu` handler and a `ContextMenu` declaration are mutually exclusive
+(E0440). The handler remains the escape hatch for an application that builds a fully custom menu:
+
+```text
+TextField {
+    on_context_menu: {
+        menu_requested(x, y);
+    }
+}
+```
+
+The host receives the point in field-local coordinates and opens its own surface. The built-in and
+declarative menus do not open while that handler is attached.
+
+### Localization
+
+The standard labels resolve through `i18n::translate` with the English source strings `Undo`,
+`Redo`, `Cut`, `Copy`, `Paste` and `Select All`. They are runtime source keys, so the compiler's
+`.ui` extractor does not see them; add them to an application catalogue explicitly. Declared row
+labels use `@tr(...)` like any other `.ui` text.
+
+### Limitations
+
+- The declaration is flat: `MenuItem` and `MenuSeparator` only. Neither `if` nor `Repeat` is
+  accepted inside it in the first cut (E0442).
+- A menu attached to a field inside an outer `Repeat` cannot read the row's item or index
+  (E0444), because it opens after the row was built.
+- `ContextMenu` is inline per field. A reusable component-level menu declaration is a later
+  addition.
+- The dev runtime and the preview host show the static structure, labels, separators and states.
+  Command execution and local handlers are compiled code and do not run in the preview.
+- The cast is not carried through the dev IR; the preview falls back to the menu default.
+- No native platform menu is used; the framework's own popup card presents every row.
 
 ## Notes
 

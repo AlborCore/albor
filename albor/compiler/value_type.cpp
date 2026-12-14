@@ -465,11 +465,13 @@ namespace albor::compiler
         catalog.m_types.push_back(ElementType{// the name the author writes after an element keyword (§11.1)
                                               .name = "TextField",
                                               // the value, hint, states, alignment, policy, font and ranges (§8, §9.1)
-                                              .properties = {ElementProperty{.name = "value", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "placeholder", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "read_only", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "multiline", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "follow_end", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "content_align", .type = scalar(TypeKind::Align), .assignable = true}, ElementProperty{.name = "scrollbar", .type = scalar(TypeKind::Scrollbar), .assignable = true}, ElementProperty{.name = "disabled", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "font_size", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "font_family", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "font_weight", .type = scalar(TypeKind::FontWeight), .assignable = true}, ElementProperty{.name = "font_fallback", .type = ValueType::parameterized(TypeKind::Vector, scalar(TypeKind::String)), .assignable = true}, ElementProperty{.name = "decorations", .type = ValueType::parameterized(TypeKind::Vector, ValueType::native("TextDecoration")), .assignable = true}},
+                                              .properties = {ElementProperty{.name = "value", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "placeholder", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "read_only", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "multiline", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "line_numbers", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "follow_end", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "content_align", .type = scalar(TypeKind::Align), .assignable = true}, ElementProperty{.name = "scrollbar", .type = scalar(TypeKind::Scrollbar), .assignable = true}, ElementProperty{.name = "disabled", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "font_size", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "font_family", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "font_weight", .type = scalar(TypeKind::FontWeight), .assignable = true}, ElementProperty{.name = "font_fallback", .type = ValueType::parameterized(TypeKind::Vector, scalar(TypeKind::String)), .assignable = true}, ElementProperty{.name = "decorations", .type = ValueType::parameterized(TypeKind::Vector, ValueType::native("TextDecoration")), .assignable = true}},
                                               // a field raises per keystroke and on its commit (§8)
                                               .signals = {ElementSignal{.name = "changed", .parameter_types = {scalar(TypeKind::String)}, .parameter_names = {"value"}}, ElementSignal{.name = "committed", .parameter_types = {scalar(TypeKind::String)}, .parameter_names = {"value"}}},
-                                              // a field is a leaf, so it takes no children (§8)
-                                              .accepts_children = false});
+                                              // a field is a leaf, so no layout children but it may own a menu (§8.3)
+                                              .accepts_children = false,
+                                              // the field is the first control with a standard editing menu (§8.3)
+                                              .accepts_context_menu = true});
         // a leaf performs an action when it is pressed, which is a push control (§8)
         catalog.m_types.push_back(ElementType{// the name the author writes after an element keyword (§11.1)
                                               .name = "Button", // the label, tooltip, icon, plate and disabled state are what a button exposes (§8, §10.1)
@@ -517,8 +519,8 @@ namespace albor::compiler
         // a menu is the in-tree ordered set of rows, which a shell hosts (§18.2)
         catalog.m_types.push_back(ElementType{// the name the author writes after an element keyword (§11.1)
                                               .name = "Menu",
-                                              // the inset, the gap and the face are what a menu exposes (§8, §18.2)
-                                              .properties = {ElementProperty{.name = "padding", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "spacing", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "background", .type = scalar(TypeKind::Color), .assignable = true}, ElementProperty{.name = "corner_radius", .type = scalar(TypeKind::Float), .assignable = true}},
+                                              // a menu exposes its inset, gap, face and ceiling (§8, §18.2)
+                                              .properties = {ElementProperty{.name = "padding", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "spacing", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "background", .type = scalar(TypeKind::Color), .assignable = true}, ElementProperty{.name = "corner_radius", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "maximum_height", .type = scalar(TypeKind::Float), .assignable = true}},
                                               // a menu raises no signal of its own (§18.2)
                                               .signals = {},
                                               // a menu holds the rows and separators it stacks (§18.2)
@@ -526,10 +528,10 @@ namespace albor::compiler
         // a menu item presents one shared command, which is the row of the menu (§18.1)
         catalog.m_types.push_back(ElementType{// the name the author writes after an element keyword (§11.1)
                                               .name = "MenuItem",
-                                              // a row exposes its label, command and shortcut (§18.2)
-                                              .properties = {ElementProperty{.name = "text", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "command", .type = scalar(TypeKind::Command), .assignable = true}, ElementProperty{.name = "shortcut", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "disabled", .type = scalar(TypeKind::Bool), .assignable = true}},
-                                              // a row raises no signal, because the command owns the action (§18.1)
-                                              .signals = {},
+                                              // a row exposes its label, command, shortcut, mark, icon and default (§18.2)
+                                              .properties = {ElementProperty{.name = "text", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "command", .type = scalar(TypeKind::Command), .assignable = true}, ElementProperty{.name = "shortcut", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "disabled", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "checked", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "checkable", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "radio_group", .type = scalar(TypeKind::String), .assignable = true}, ElementProperty{.name = "default", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "icon", .type = scalar(TypeKind::Image), .assignable = true}},
+                                              // a row raises an activation, because it carries the action (§18.2)
+                                              .signals = {ElementSignal{.name = "activated", .parameter_types = {}, .parameter_names = {}}},
                                               // a row is a leaf, so it takes no children (§18.2)
                                               .accepts_children = false});
         // a separator groups rows, which is what a menu needs between its action groups (§18.2)
@@ -615,6 +617,17 @@ namespace albor::compiler
         }
         // every builtin arranges inside a parent, so the common properties are appended once (§8.2)
         catalog.add_common_properties();
+        // a context menu is a declaration rather than a laid-out node, which a capable control owns (§8.3)
+        catalog.m_types.push_back(ElementType{// the name the author writes inside a capable control (§8.3)
+                                              .name = "ContextMenu",
+                                              // the switch, the card properties and the visibility (§8.2, §8.3)
+                                              .properties = {ElementProperty{.name = "standard_items", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "visible", .type = scalar(TypeKind::Bool), .assignable = true}, ElementProperty{.name = "padding", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "spacing", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "background", .type = scalar(TypeKind::Color), .assignable = true}, ElementProperty{.name = "corner_radius", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "border_width", .type = scalar(TypeKind::Float), .assignable = true}, ElementProperty{.name = "border_color", .type = scalar(TypeKind::Color), .assignable = true}, ElementProperty{.name = "drop_shadow", .type = ValueType::native("Shadow"), .assignable = true}, ElementProperty{.name = "maximum_height", .type = scalar(TypeKind::Float), .assignable = true}},
+                                              // a declaration raises no signal of its own (§8.3)
+                                              .signals = {},
+                                              // the declaration holds the rows it presents (§8.3)
+                                              .accepts_children = true,
+                                              // the declaration is not a layout widget, so no build pass mounts it (§8.3)
+                                              .declaration_only = true});
         return catalog;
     }
 

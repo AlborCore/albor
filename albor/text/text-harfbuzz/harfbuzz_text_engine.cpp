@@ -21,6 +21,7 @@
 #include "albor/render/font_handle.h"
 #include "albor/render/shaped_run.h"
 #include "albor/resources/embedded_font.h"
+#include "albor/text/line_break.h"
 #include "albor/text/text-harfbuzz/embedded_glyph_provider.h"
 #include "albor/text/text-harfbuzz/harfbuzz_font_face.h"
 #include "albor/text/text-harfbuzz/harfbuzz_platform_font.h"
@@ -438,16 +439,21 @@ namespace albor::harfbuzz
             // the trimmed bound walks back from the break the row was ended at (§9.1)
             std::size_t trimmed = end;
             while (trimmed > start) {
-                // the byte under the bound decides whether it is shaved off (§9.1)
+                // a whole encoded hard break is dropped as one sequence rather than as a run of bytes (§9.1)
+                const std::size_t break_start = hard_line_break_start_before(text, trimmed);
+                // a break that ends at this bound leaves the row at its own start (§9.1)
+                if (break_start != trimmed && break_start >= start) {
+                    trimmed = break_start;
+                    continue;
+                }
+                // the byte under the bound decides whether it is a trailing space to shave (§9.1)
                 const char character = text[trimmed - 1];
-                // a newline is always dropped, because it is a break and not a glyph (§9.1)
-                const bool is_break = character == '\n' || character == '\r';
                 // a space is dropped only when the caller asked, because a soft wrap ends on one (§9.1)
                 const bool is_space = strip_spaces && (character == ' ' || character == '\t');
-                // a byte that is neither keeps the row as it is (§9.1)
-                if (!is_break && !is_space)
+                // a byte that is not a break or a requested space keeps the row as it is (§9.1)
+                if (!is_space)
                     break;
-                // the break or space byte is dropped from the glyph range (§9.1)
+                // the space byte is dropped from the glyph range (§9.1)
                 trimmed--;
             }
             return trimmed;

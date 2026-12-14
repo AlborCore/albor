@@ -37,6 +37,9 @@ namespace albor::linux_platform
     // the xkb keysym of the escape key, which cancels a pending action
     constexpr std::uint32_t KEYSYM_ESCAPE = 0x0000ff1b;
 
+    // the xkb keysym of the menu key, which opens the context menu of the focused control (§8.3)
+    constexpr std::uint32_t KEYSYM_MENU = 0x0000ff67;
+
     // the xkb keysym of the home key, which reaches the start of the content a viewport scrolls
     constexpr std::uint32_t KEYSYM_HOME = 0x0000ff50;
 
