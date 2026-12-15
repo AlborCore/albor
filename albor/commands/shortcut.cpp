@@ -17,9 +17,32 @@ namespace albor
 
         // the separator between the parts of an accelerator, which is the portable spelling of the platform glyph (§18.5)
         constexpr const char* SEPARATOR = "+";
+
+        // resolve the modifiers to the platform accelerator form, where command names the primary key (§18.5)
+        Modifiers canonical_modifiers(Modifiers modifiers) {
+#if defined(__APPLE__)
+            // macOS keeps command distinct from control, because Command is the primary accelerator key (§18.5)
+            return modifiers;
+#else
+            // outside macOS the command modifier names the primary accelerator key, which is control (§18.5)
+            if (modifiers.command) {
+                modifiers.control = true;
+                modifiers.command = false;
+            }
+            return modifiers;
+#endif
+        }
+
+        // resolve one accelerator to the canonical form the table keys and presents (§18.5)
+        Shortcut canonical_shortcut(Shortcut shortcut) {
+            shortcut.modifiers = canonical_modifiers(shortcut.modifiers);
+            return shortcut;
+        }
     } // namespace
 
     void ShortcutTable::bind(Shortcut shortcut, CommandId command) {
+        // canonicalize the shortcut first, so command and control aliases share one entry outside macOS (§18.5)
+        shortcut = canonical_shortcut(shortcut);
         // an accelerator that names no key binds nothing, because no key can ever match it (§18.5)
         if (shortcut.key == Key::None)
             return;
@@ -35,6 +58,8 @@ namespace albor
     }
 
     bool ShortcutTable::unbind(Shortcut shortcut) {
+        // canonicalize the query first, so either spelling removes the stored accelerator (§18.5)
+        shortcut = canonical_shortcut(shortcut);
         // the accelerator is looked up by its folded value, which is the whole lookup key (§18.5)
         const auto found = m_by_key.find(shortcut_key(shortcut.key, shortcut.modifiers));
         // an accelerator that binds nothing reports that there was nothing to remove (§18.5)
@@ -60,9 +85,15 @@ namespace albor
         return true;
     }
 
-    bool ShortcutTable::bound(Shortcut shortcut) const { return m_by_key.find(shortcut_key(shortcut.key, shortcut.modifiers)) != m_by_key.end(); }
+    bool ShortcutTable::bound(Shortcut shortcut) const {
+        // canonicalize the query first, so either spelling names the same bound accelerator (§18.5)
+        shortcut = canonical_shortcut(shortcut);
+        return m_by_key.find(shortcut_key(shortcut.key, shortcut.modifiers)) != m_by_key.end();
+    }
 
     CommandId ShortcutTable::lookup(Shortcut shortcut) const {
+        // canonicalize the query first, so either spelling routes to the same command (§18.5)
+        shortcut = canonical_shortcut(shortcut);
         const auto found = m_by_key.find(shortcut_key(shortcut.key, shortcut.modifiers));
         // an accelerator that binds nothing names no command, which is the sentinel rather than a default (§18.5)
         if (found == m_by_key.end())
@@ -146,6 +177,8 @@ namespace albor
     }
 
     std::string modifier_label(Modifiers modifiers) {
+        // resolve the shortcut modifier to its platform form before spelling the parts (§18.5)
+        modifiers = canonical_modifiers(modifiers);
         // the parts accumulate in the order every platform convention writes them in (§18.5)
         std::vector<std::string> parts;
         // each held modifier contributes one part, so an unmodified accelerator has none (§18.5)

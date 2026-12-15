@@ -290,6 +290,11 @@ namespace albor
         // a window with no accelerators routes nothing, which is an application that declared none (§18.5)
         if (m_commands == nullptr)
             return false;
+#if !defined(__APPLE__)
+        // outside macOS command is the physical meta key rather than the primary shortcut modifier (§18.5)
+        if (event.modifiers.command)
+            return false;
+#endif
         // the accelerator is the key plus the modifiers that were held, which is what the table indexed (§18.5)
         Command* command = m_commands->find_shortcut(Shortcut{.key = event.key, .modifiers = event.modifiers});
         // an unbound accelerator belongs to the caret, so the walk continues (§18.5)

@@ -616,14 +616,90 @@ TEST(ShortcutTable, ACommandPresentsEveryAcceleratorBoundToIt) {
     EXPECT_EQ(registry.shortcuts().for_command(save.id()).size(), std::size_t{2});
 }
 
-TEST(ShortcutTable, AnAcceleratorIsThePortableSpellingOfAKey) {
+TEST(ShortcutTable, AnAcceleratorIsSpelledForItsPlatform) {
     // arrange
     ShortcutTable table;
-    // act and assert the text is the portable spelling, which a platform may replace with its own glyph (§18.5)
+    // act and assert the command modifier spells the platform primary modifier and the key (§18.5)
+#if defined(__APPLE__)
     EXPECT_EQ(table.display(Shortcut{.key = Key::S, .modifiers = Modifiers{.command = true}}), "Cmd+S");
+#else
+    EXPECT_EQ(table.display(Shortcut{.key = Key::S, .modifiers = Modifiers{.command = true}}), "Ctrl+S");
+#endif
     EXPECT_EQ(table.display(Shortcut{.key = Key::F5, .modifiers = Modifiers{.shift = true, .control = true}}), "Ctrl+Shift+F5");
     EXPECT_EQ(table.display(Shortcut{.key = Key::Escape}), "Esc");
     EXPECT_EQ(table.display(Shortcut{.key = Key::One}), "1");
+}
+
+TEST(ShortcutTable, ACommandAcceleratorMatchesThePlatformPrimary) {
+    // arrange a command accelerator, which names the platform primary modifier (§18.5)
+    CommandRegistry registry;
+    auto save_owned = registry.declare("file.save", "Save");
+    Command& save = *save_owned;
+    const Shortcut command{.key = Key::S, .modifiers = Modifiers{.command = true}};
+    const Shortcut control{.key = Key::S, .modifiers = Modifiers{.control = true}};
+    // act
+    const bool bound = registry.bind_shortcut(command, "file.save");
+    // assert the command modifier resolves to control outside macOS while staying distinct on macOS (§18.5)
+    ASSERT_TRUE(bound);
+    EXPECT_EQ(registry.find_shortcut(command), &save);
+#if defined(__APPLE__)
+    EXPECT_TRUE(registry.shortcuts().bound(command));
+    EXPECT_FALSE(registry.shortcuts().bound(control));
+    EXPECT_EQ(registry.find_shortcut(control), nullptr);
+#else
+    EXPECT_TRUE(registry.shortcuts().bound(control));
+    EXPECT_EQ(registry.find_shortcut(control), &save);
+    EXPECT_EQ(registry.shortcuts().lookup(control), save.id());
+    EXPECT_EQ(shortcut_key(Key::S, command.modifiers), shortcut_key(Key::S, control.modifiers));
+#endif
+}
+
+TEST(ShortcutTable, ACommandAliasRebindingReleasesItsPreviousOwner) {
+    // arrange two commands competing for the command accelerator and its control alias (§18.5)
+    CommandRegistry registry;
+    auto save_owned = registry.declare("file.save", "Save");
+    Command& save = *save_owned;
+    auto open_owned = registry.declare("file.open", "Open");
+    Command& open = *open_owned;
+    const Shortcut command{.key = Key::S, .modifiers = Modifiers{.command = true}};
+    const Shortcut control{.key = Key::S, .modifiers = Modifiers{.control = true}};
+    ASSERT_TRUE(registry.bind_shortcut(command, "file.save"));
+    // act the control spelling binds the same accelerator outside macOS (§18.5)
+    ASSERT_TRUE(registry.bind_shortcut(control, "file.open"));
+    // assert the aliases share one entry outside macOS while macOS keeps two distinct accelerators (§18.5)
+#if defined(__APPLE__)
+    EXPECT_EQ(registry.shortcuts().size(), std::size_t{2});
+    EXPECT_EQ(registry.find_shortcut(command), &save);
+    EXPECT_EQ(registry.find_shortcut(control), &open);
+#else
+    EXPECT_EQ(registry.shortcuts().size(), std::size_t{1});
+    EXPECT_EQ(registry.find_shortcut(command), &open);
+    EXPECT_EQ(registry.find_shortcut(control), &open);
+    EXPECT_TRUE(registry.shortcuts().for_command(save.id()).empty());
+#endif
+    EXPECT_EQ(registry.shortcuts().for_command(open.id()).size(), std::size_t{1});
+}
+
+TEST(ShortcutTable, UnbindingWithEitherAliasRemovesTheShortcutOutsideMacos) {
+    // arrange a command accelerator that names the platform primary modifier (§18.5)
+    CommandRegistry registry;
+    auto save_owned = registry.declare("file.save", "Save");
+    Command& save = *save_owned;
+    const Shortcut command{.key = Key::S, .modifiers = Modifiers{.command = true}};
+    const Shortcut control{.key = Key::S, .modifiers = Modifiers{.control = true}};
+    ASSERT_TRUE(registry.bind_shortcut(command, "file.save"));
+    // act unbind with the opposite spelling of the same platform primary accelerator (§18.5)
+    const bool removed = registry.shortcuts().unbind(control);
+    // assert both spellings are gone outside macOS while macOS keeps the command accelerator distinct (§18.5)
+#if defined(__APPLE__)
+    EXPECT_FALSE(removed);
+    EXPECT_TRUE(registry.shortcuts().bound(command));
+#else
+    EXPECT_TRUE(removed);
+    EXPECT_FALSE(registry.shortcuts().bound(command));
+    EXPECT_FALSE(registry.shortcuts().bound(control));
+    EXPECT_TRUE(registry.shortcuts().for_command(save.id()).empty());
+#endif
 }
 
 TEST(ShortcutTable, RebindingAnAcceleratorReleasesItsPreviousOwner) {

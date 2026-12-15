@@ -399,6 +399,11 @@ locale itself (§9). Standard containers include `Column`, `Row`, `Stack`, `Grid
 
 - Platform adapters normalise input into one tagged `Event` value with a kind, button, key, text,
   position and modifiers. There is no per-device event class hierarchy.
+- Raw event modifiers stay physical: `command` is Command, Meta or the Windows logo key according to
+  the platform. In a `Shortcut`, the `command` modifier names the platform primary accelerator
+  modifier — Command on macOS and Control on Windows and Linux — so the same declaration works on
+  every desktop. `ShortcutTable` canonicalises and matches that form, and `display` spells it as
+  `Cmd` on macOS and `Ctrl` on Windows and Linux.
 - Hover enter/leave is synthesised from the hit-test chain, deepest first; leaving the content area
   is reported by the platform and ends the hover.
 - A viewport claims the wheel only while its offset moved. A secondary press becomes a context-menu
@@ -660,3 +665,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.9 | 2026-12-13 | §8.2 makes the reading direction a declared tree input and records that every container mirrors for it, with the locale sourced by the composition root; §14 narrows GAP-02 to text-level bidi and caret navigation (#98, #99). |
 | 1.10 | 2026-12-13 | §9 records UAX #9 level runs, the per-glyph direction and the direction-aware caret geometry, and names the tree's reading direction as the base direction a widget declares; GAP-02 (#99) is closed. |
 | 1.11 | 2026-12-14 | §8.3 records that the popup surface reserves the submenu extent, so a child card overlaps the parent card edge on top of it instead of being clamped over its rows and a press in the reserved room dismisses the popup (§18.2, #292). |
+| 1.12 | 2026-12-15 | §8.3 records the platform primary accelerator modifier: a shortcut's `command` resolves to Command on macOS and Control on Windows/Linux, raw event modifiers stay physical, and display spells the platform key (#348). |

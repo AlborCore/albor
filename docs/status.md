@@ -122,7 +122,7 @@ native pasteboard.
 | IME and text composition | Partial | `text-input-v3`; candidate anchor; surrounding text is not sent yet |
 | DPI and scale factor | Full | fractional `wp_fractional_scale_v1` with `wp_viewporter`; integer output fallback, covered at scale 2 by the local container |
 | Event-loop frame pacing | Full | timerfd pacing |
-| Input normalization and focus | Partial | xkbcommon key and modifier mapping; no scripted real-device suite yet |
+| Input normalization and focus | Partial | xkbcommon key and modifier mapping; command-bound accelerators resolve to Control; no scripted real-device suite yet |
 | System appearance | Full | XDG portal `org.freedesktop.appearance` colour scheme over the session bus; a change reaches the window listener, and the accent stays the portable default |
 | Native file dialogs | Partial | XDG portal `FileChooser` over the session bus: open, save, title, filters, initial folder, proposed name and the exported parent window; a single selection, and a host without a portal refuses the panel |
 | Platform font resolution | Full | fontconfig resolves a family and weight and hands over its sfnt; embedded text never reaches it and a host without fontconfig degrades to embedded-only |
