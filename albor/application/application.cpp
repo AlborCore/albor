@@ -300,6 +300,11 @@ namespace albor
         // a popup that was built off screen is shown once its first tree is ready, which avoids a blank flash (§5.1)
         if (Window* native = m_windows.find(popup))
             native->show();
+        // a popup never takes key status, so it routes accelerators through the owner's registry (§5.1, §18.5)
+        if (WindowStage* popup_stage = stage(popup); popup_stage != nullptr) {
+            if (WindowStage* owner_stage = stage(owner); owner_stage != nullptr)
+                popup_stage->set_command_registry(owner_stage->command_registry());
+        }
         return popup;
     }
 

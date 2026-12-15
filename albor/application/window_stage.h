@@ -97,6 +97,9 @@ namespace albor
         // point the window's input at the accelerators of an application, which is borrowed and outlives the stage (§18.5)
         void set_command_registry(CommandRegistry* registry);
 
+        // hand out the accelerators the window routes, which a transient surface inherits from its owner (§5.1, §18.5)
+        [[nodiscard]] CommandRegistry* command_registry() const;
+
         // install the callback that runs between a built scene and stage two, which refreshes derived state (§6.1)
         void set_frame_hook(std::function<void()> hook);
 

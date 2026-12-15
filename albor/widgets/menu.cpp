@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -205,11 +206,31 @@ namespace albor
     }
 
     Rect Menu::layout_bounds() const {
-        // an arranged menu reports the bounds the parent gave it (§8.2)
-        if (!bounds().empty())
-            return bounds();
+        // an arranged menu reports the card the parent gave it (§8.2)
+        if (!m_card_bounds.empty())
+            return m_card_bounds;
         // a measured but unarranged menu reports the box it asked for, which a query may read (§8.2)
         return Rect::from_origin_size(Point{.x = 0.0f, .y = 0.0f}, measured_size());
+    }
+
+    Rect Menu::card_bounds() const {
+        // a menu inside a larger popup surface reports the natural card it paints (§18.2)
+        return layout_bounds();
+    }
+
+    void Menu::set_popup_surface(bool surface) {
+        // an unchanged mode changes no layout, because the same menu presents both ways (§18.2)
+        if (m_popup_surface == surface)
+            return;
+        // the mode is recorded before the layout is dirtied, so the next pass reads the new surface (§18.2)
+        m_popup_surface = surface;
+        // the card extent follows the surface mode, so both passes run again (§8.2)
+        invalidate_layout();
+    }
+
+    void Menu::set_on_dismiss(std::function<void()> handler) {
+        // the hook is a surface decision, so it is replaced in place and runs at the next outside press (§5.1)
+        m_on_dismiss = std::move(handler);
     }
 
     float Menu::content_height() const {
@@ -261,7 +282,7 @@ namespace albor
 
     Rect Menu::row_clip() const {
         // a menu whose rows fit clips to its card, so a row focus ring keeps its full surround (§8.3)
-        const Rect card = bounds();
+        const Rect card = card_bounds();
         if (!scrollable())
             return card.empty() ? content_viewport() : card;
         // a scrolling menu clips to the viewport, which is what hides the rows past its edges (§6.2)
@@ -386,7 +407,9 @@ namespace albor
         const float inset = padding();
         const float gap = spacing();
         // the rows see only the space the padding leaves, which keeps the menu from overflowing (§8.2)
-        const SizeConstraints inner = SizeConstraints::at_most(Size{.width = std::max(0.0f, constraints.maximum.width - inset * 2.0f), .height = std::max(0.0f, constraints.maximum.height - inset * 2.0f)});
+        const Size available = m_popup_surface ? Size{.width = std::numeric_limits<float>::infinity(), .height = std::numeric_limits<float>::infinity()} : Size{.width = std::max(0.0f, constraints.maximum.width - inset * 2.0f), .height = std::max(0.0f, constraints.maximum.height - inset * 2.0f)};
+        // the popup surface leaves the card its natural extent, because the surface reserves the cascade around it (§18.2)
+        const SizeConstraints inner = SizeConstraints::at_most(available);
         // the leading column is shared by every row, so a check or icon in one row aligns the rest (§8.2)
         float gutter = 0.0f;
         for (const auto& child : children())
@@ -421,22 +444,25 @@ namespace albor
         // the ceiling clamps the card, which is where the rows start scrolling instead of growing (§8.2)
         const float ceiling = maximum_height();
         const float height = ceiling > 0.0f ? std::min(natural_height, ceiling) : natural_height;
-        // the offered constraints are final, because the parent has the last word (§8.2)
-        m_measured_size = constraints.constrain(Size{.width = content.width + inset * 2.0f, .height = height});
+        // the offered constraints are final outside a popup surface, which the parent decides (§8.2)
+        const Size natural{.width = content.width + inset * 2.0f, .height = height};
+        m_measured_size = m_popup_surface ? natural : constraints.constrain(natural);
         // the preferred size follows the measured one, so a parent can query it (§8.2)
         m_preferred_size = m_measured_size;
         out_size = m_measured_size;
     }
 
     void Menu::arrange(const Rect& bounds) {
-        // the assigned bounds replace the previous ones, which the rows sit inside (§8.2)
+        // the assigned bounds replace the previous ones, which the popup surface owns (§18.2)
         m_bounds = bounds;
+        // a popup surface keeps the card at the natural extent it measured, while a normal parent fills it (§18.2)
+        m_card_bounds = m_popup_surface ? Rect::from_origin_size(Point{.x = bounds.x, .y = bounds.y}, Size{.width = std::min(measured_size().width, bounds.width), .height = std::min(measured_size().height, bounds.height)}) : bounds;
         // the effective inset and gap are read once, because every row reads the same pair (§8.2)
         const float inset = padding();
         const float gap = spacing();
         // the insets are capped at the extent, so a wide padding still keeps rows inside (§8.2)
-        const float left = std::min(inset, bounds.width);
-        const float right = std::min(inset, std::max(0.0f, bounds.width - left));
+        const float left = std::min(inset, m_card_bounds.width);
+        const float right = std::min(inset, std::max(0.0f, m_card_bounds.width - left));
         // the viewport is what the padding and the scroll bands leave, which the offset is clamped into (§8.2)
         const Rect viewport = content_viewport();
         // the offset is clamped before the rows are placed, because a shorter card reduces the range (§8.2)
@@ -444,7 +470,7 @@ namespace albor
         // the rows are placed from the viewport top, which the offset moves (§8.2)
         float y = viewport.y - m_offset;
         // the width is what both insets leave (§8.2)
-        const float width = std::max(0.0f, bounds.width - left - right);
+        const float width = std::max(0.0f, m_card_bounds.width - left - right);
         // the first visible row takes the top edge, while a gap precedes every later one (§8.2)
         bool first = true;
         for (const auto& child : children()) {
@@ -457,7 +483,7 @@ namespace albor
             // the row keeps its measured height, because a menu never paints a row shorter than it measured (§8.2)
             const float height = child->measured_size().height;
             // the row takes the full inner width, because a menu row is a full-width target (§8.2)
-            const Rect row = Rect::from_origin_size(Point{.x = bounds.x + left, .y = y}, Size{.width = width, .height = height});
+            const Rect row = Rect::from_origin_size(Point{.x = m_card_bounds.x + left, .y = y}, Size{.width = width, .height = height});
             // a row scrolled fully out of the viewport takes no rect, so it neither paints nor hits (§8.3)
             if (row.y + row.height <= viewport.y || row.y >= viewport.y + viewport.height)
                 arrange_if_changed(*child, Rect{});
@@ -474,7 +500,7 @@ namespace albor
             if (auto* submenu = dynamic_cast<Menu*>(child.get()); submenu != nullptr && submenu->visible())
                 place_submenu(*submenu);
         // the arranged extent is the preferred one, because the parent has now decided (§8.2)
-        m_preferred_size = Size{.width = bounds.width, .height = bounds.height};
+        m_preferred_size = Size{.width = m_card_bounds.width, .height = m_card_bounds.height};
     }
 
     void Menu::place_submenu(Menu& submenu) {
@@ -495,12 +521,14 @@ namespace albor
             top = top->parent();
         // a root without bounds leaves the parent card as the available area (§8.2)
         const Rect available = top->bounds().empty() ? layout_bounds() : top->bounds();
-        // the child hangs to the right of the parent card first, which is the native cascade (§18.2)
-        float x = bounds().x + bounds().width;
+        // the child overlaps the parent card by its corner radius first, which is the native cascade (§18.2)
+        const Rect card = card_bounds();
+        const float overlap = std::min(corner_radius(), card.width);
+        float x = card.x + card.width - overlap;
         float y = row->bounds().y;
         // a child that would leave the root flips to the left of the parent card (§18.2)
         if (x + extent.width > available.x + available.width)
-            x = bounds().x - extent.width;
+            x = card.x - extent.width + overlap;
         // the child is clamped into the root, so an edge still shows the whole cascade (§18.2)
         x = std::clamp(x, available.x, std::max(available.x, available.x + available.width - extent.width));
         y = std::clamp(y, available.y, std::max(available.y, available.y + available.height - extent.height));
@@ -518,7 +546,7 @@ namespace albor
         // the id is the name, because a menu carries no caption of its own (§10.1, AD-11)
         node.set_name(identity().explicit_id);
         // the bounds travel with the node, because an adapter places the announcement at the menu (§10.1)
-        node.set_bounds(bounds());
+        node.set_bounds(card_bounds());
         // a container is not checkable (§10.1)
         node.set_check(CheckState::NotCheckable);
         return node;
@@ -579,6 +607,15 @@ namespace albor
     }
 
     void Menu::dispatch_event(Event& event) {
+        // a press or wheel in the reserved room of a popup surface dismisses it (§5.1, §8.3)
+        if (m_popup_surface && (event.kind == EventKind::PointerDown || event.kind == EventKind::Wheel) && !contains(card_bounds(), event.position) && !submenu_covers(event.position)) {
+            // the surface closes itself, because the point belongs to no card in the cascade (§5.1)
+            if (m_on_dismiss)
+                m_on_dismiss();
+            // the surface claimed the event, so no owner acts behind it (§8.3)
+            event.handled = true;
+            return;
+        }
         // a key belongs to the deepest open level, which is the one the reader is on (§18.2)
         if (event.kind == EventKind::KeyDown) {
             if (Menu* active = active_menu(); active != this) {
@@ -1118,9 +1155,11 @@ namespace albor
             if (auto* submenu = dynamic_cast<const Menu*>(child.get()); submenu != nullptr && submenu->visible() && submenu->hit_test(logical_point))
                 return true;
         // a point outside the card belongs to nothing else in this menu (§8.3)
-        const Rect box = bounds();
-        if (box.empty() || logical_point.x < box.x || logical_point.x >= box.x + box.width || logical_point.y < box.y || logical_point.y >= box.y + box.height)
-            return false;
+        const Rect box = card_bounds();
+        if (box.empty() || logical_point.x < box.x || logical_point.x >= box.x + box.width || logical_point.y < box.y || logical_point.y >= box.y + box.height) {
+            // a popup surface claims its reserved room so a press there dismisses the surface (§5.1)
+            return m_popup_surface && contains(bounds(), logical_point);
+        }
         // a scrolling card claims its chevron bands, which the rows leave empty (§6.1)
         if (scrollable() && (contains(scroll_band_rect(true), logical_point) || contains(scroll_band_rect(false), logical_point)))
             return true;
@@ -1145,14 +1184,18 @@ namespace albor
         if (!visible())
             return Rect{};
         // the card is the base area, which a scrolling menu keeps whole rather than growing with its rows (§6.1)
-        Rect visual = own_bounds();
+        const Rect card = card_bounds();
+        Rect visual = card;
+        // a border strokes outside the plate by half its width, so the damage includes that fringe (§6.1)
+        if (!card.empty() && border_width() > 0.0f)
+            visual = visual.unioned(card.inflated(border_width()));
         // the cast is read once, because the reach and the offset both shape the damage (§6.2)
-        const Shadow cast = shadow_suppressed() ? Shadow{} : shadow();
-        if (cast.casts() && !bounds().empty()) {
+        const Shadow cast = painted_shadow();
+        if (cast.casts() && !card.empty()) {
             // the cast's rectangle moves with the offset, which the blur fringe then grows (§6.1)
             const float reach = cast.blur_reach();
             // the damage includes the cast, because the next frame must repaint it (§6.1)
-            visual = visual.unioned(Rect{.x = bounds().x + cast.offset.x - reach, .y = bounds().y + cast.offset.y - reach, .width = bounds().width + reach * 2.0f, .height = bounds().height + reach * 2.0f});
+            visual = visual.unioned(Rect{.x = card.x + cast.offset.x - reach, .y = card.y + cast.offset.y - reach, .width = card.width + reach * 2.0f, .height = card.height + reach * 2.0f});
         }
         // the open submenus paint outside the parent card, so their cards join the damage (§6.1, §18.2)
         for (const auto& child : children())
@@ -1309,14 +1352,31 @@ namespace albor
         return Shadow{};
     }
 
+    Shadow Menu::submenu_shadow() {
+        // a submenu is a floating card over its parent, so it casts even when the window server shadows the popup (§6.2)
+        return Shadow{Color::rgba(0.0f, 0.0f, 0.0f, 0.28f), Point{.x = 0.0f, .y = 2.0f}, 4.0f};
+    }
+
+    Shadow Menu::painted_shadow() const {
+        // a submenu always casts onto the parent card, which is what separates it from the menu it belongs to (§6.2)
+        if (m_parent_row != nullptr) {
+            // an authored or themed submenu cast outranks the fallback elevation cast (§6.2)
+            const Shadow cast = shadow();
+            return cast.casts() ? cast : submenu_shadow();
+        }
+        // the popup window server supplies the main card shadow, so the card paints none of its own (§5.2)
+        return shadow_suppressed() ? Shadow{} : shadow();
+    }
+
     void Menu::paint_background(RenderContext& context) {
         // a menu with no area draws nothing, which keeps an unarranged menu invisible (§6.2)
-        if (!visible() || bounds().empty())
+        const Rect card = card_bounds();
+        if (!visible() || card.empty())
             return;
         // the cast falls behind the card, which is what lifts the popup off the surface (§6.2)
-        const Shadow cast = shadow_suppressed() ? Shadow{} : shadow();
+        const Shadow cast = painted_shadow();
         if (cast.casts())
-            context.draw_shadow(bounds(), corner_radius(), cast);
+            context.draw_shadow(card, corner_radius(), cast);
         // the face and the hairline are the panel tokens, which is what a floating card reads through (§6.1, §8.4)
         const Paint paint{.fill = background(), .stroke = border_color(), .stroke_width = border_width()};
         // a paint that neither fills nor strokes draws nothing, because there is nothing on it (§6.2)
@@ -1324,10 +1384,10 @@ namespace albor
             return;
         // a radius means a rounded card, which is the shape a menu draws (§6.2)
         if (corner_radius() > 0.0f)
-            context.draw_rounded_rect(bounds(), corner_radius(), paint);
+            context.draw_rounded_rect(card, corner_radius(), paint);
         // without a radius the face is a hard rectangle, which is what an unthemed menu drew (§6.2)
         else
-            context.draw_rect(bounds(), paint);
+            context.draw_rect(card, paint);
     }
 
     float Menu::shadow_reach() const {

@@ -4830,6 +4830,35 @@ TEST(MainWindow, APopupKeyTargetWithoutOverridesUsesTheDismissalDefaults) {
     target.popup_did_close();
 }
 
+TEST(MainWindow, APopupRoutesAcceleratorsThroughItsOwnersRegistry) {
+    // arrange an owner whose stage borrows a window registry instead of the application one (§18.5)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(owner.valid());
+    albor::WindowStage* owner_stage = application.stage(owner);
+    ASSERT_NE(owner_stage, nullptr);
+    albor::CommandRegistry registry;
+    owner_stage->set_command_registry(&registry);
+    // act a menu popup opens over the owner, which never takes key status (§5.1)
+    const albor::WindowHandle popup = application.open_popup(
+        *application.root(owner), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{160.0f, 80.0f},
+        [](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+            auto menu = std::make_unique<albor::Menu>(&engine, &text);
+            menu->add_item("Row", "popup_row");
+            return menu;
+        },
+        albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    albor::WindowStage* popup_stage = application.stage(popup);
+    ASSERT_NE(popup_stage, nullptr);
+    // assert the popup routes accelerators through the owner's registry, so a key it receives reaches the owner's commands
+    EXPECT_EQ(popup_stage->command_registry(), &registry);
+    // cleanup
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
+}
+
 TEST(MainWindow, AWindowSourcesTheReadingDirectionFromTheLocale) {
     // arrange
     InstalledScope scope;

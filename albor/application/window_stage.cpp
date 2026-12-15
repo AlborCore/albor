@@ -313,6 +313,14 @@ namespace albor
         m_input->set_command_registry(registry);
     }
 
+    CommandRegistry* WindowStage::command_registry() const {
+        // a stage that never wired routes no accelerator (§18.5)
+        if (!m_input)
+            return nullptr;
+        // the controller hands out the registry it borrowed, which a popup inherits from its owner (§18.5)
+        return m_input->command_registry();
+    }
+
     UiNode& WindowStage::root() const {
         // the tree is the one the pipeline drives, because the two stages are its two halves (§6.1, AD-18)
         return m_pipeline->root();

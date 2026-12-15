@@ -417,13 +417,17 @@ locale itself (§9). Standard containers include `Column`, `Row`, `Stack`, `Grid
   policy decides whether a control takes focus while preserving the cue. Losing key status hides the
   cue without dropping the owner.
 - An open popup never takes key status. The owner window forwards key presses to a popup key target,
-  which reports whether it consumed them. A menu consumes traversal, activation and type-ahead; its
+  which reports whether it consumed them. A transient surface routes accelerators through the command
+  registry of the window that owns it. A menu consumes traversal, activation and type-ahead; its
   horizontal arrows enter and leave a submenu; each Escape closes one submenu level, and the Escape
   at the root dismisses the popup. A menu claims the wheel while its rows scroll.
 - A menu with a `maximum_height` scrolls its rows through a clipped viewport with edge chevrons; a
   card arranged shorter than its content scrolls for the same reason. A submenu is an in-tree child
-  cascade owned by the parent menu, placed beside its row, flipped and clamped inside the popup root,
-  and dismissed deepest first with the parent surface.
+  cascade owned by the parent menu, placed beside its row, with the popup surface reserving the
+  cascade extent so the child overlaps the parent card edge on top of it, casting its own elevation
+  shadow onto the parent card instead of being clamped over its rows; the cascade is flipped and
+  clamped inside the popup root, dismissed deepest first with the parent surface, and a press in
+  the reserved room dismisses the popup.
 - Tooltips are node state with an optional rich builder. One controller per window arms, shows,
   warms and dismisses them; presentation is an inert in-tree overlay, never a native popup. The
   accessible name or description comes from the tooltip.
@@ -655,3 +659,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.8 | 2026-12-11 | §8.3 records the declarative context-menu contract, the standard `TextField` editing group and the one-owner rule; §11 records the declaration's open-time builder and its build-scope boundary. The change is portable, so no platform clause changes (#330). |
 | 1.9 | 2026-12-13 | §8.2 makes the reading direction a declared tree input and records that every container mirrors for it, with the locale sourced by the composition root; §14 narrows GAP-02 to text-level bidi and caret navigation (#98, #99). |
 | 1.10 | 2026-12-13 | §9 records UAX #9 level runs, the per-glyph direction and the direction-aware caret geometry, and names the tree's reading direction as the base direction a widget declares; GAP-02 (#99) is closed. |
+| 1.11 | 2026-12-14 | §8.3 records that the popup surface reserves the submenu extent, so a child card overlaps the parent card edge on top of it instead of being clamped over its rows and a press in the reserved room dismisses the popup (§18.2, #292). |

@@ -171,6 +171,9 @@ namespace albor
         // hand out the cast the menu throws, which the popup sizes its margin from (§6.2)
         [[nodiscard]] Shadow shadow() const;
 
+        // hand out the cast a submenu throws onto its parent, which lifts it above the card (§6.2)
+        [[nodiscard]] static Shadow submenu_shadow();
+
         // hand out how far the cast paints past the card, which the popup reserves as its margin (§5.2)
         [[nodiscard]] float shadow_reach() const;
 
@@ -179,6 +182,15 @@ namespace albor
 
         // hand out the ceiling the menu applies, which the theme names while none is authored (§8.2)
         [[nodiscard]] float maximum_height() const;
+
+        // present the menu inside a larger popup surface, which keeps the card at its natural extent (§18.2)
+        void set_popup_surface(bool surface);
+
+        // hand out the card the menu paints, which is the arranged box outside a popup surface (§8.2)
+        [[nodiscard]] Rect card_bounds() const;
+
+        // install the work an outside press in the popup surface runs, which dismisses the surface (§5.1)
+        void set_on_dismiss(std::function<void()> handler);
 
         // replace the delay before hovering a submenu row opens it (§8.3, §18.2)
         void set_submenu_hover_delay(std::chrono::milliseconds delay);
@@ -324,6 +336,18 @@ namespace albor
 
         // the work that runs before a row acts, which a popup owner closes its surface in (§18.3)
         std::function<void()> m_on_activating;
+
+        // whether the menu fills a larger popup surface while its card keeps its natural extent (§18.2)
+        bool m_popup_surface = false;
+
+        // the card the menu paints inside a popup surface, which the rows and the cast resolve (§6.2, §8.2)
+        Rect m_card_bounds{};
+
+        // the work an outside press in the popup surface runs, which dismisses the surface (§5.1)
+        std::function<void()> m_on_dismiss;
+
+        // hand out the cast the card paints, which a submenu keeps even when the window server shadows the popup (§6.2)
+        [[nodiscard]] Shadow painted_shadow() const;
 
         // the prefix a run of character keys has accumulated, which the next character extends (§8.3)
         std::string m_type_ahead;
