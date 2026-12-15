@@ -112,13 +112,14 @@ reuses the existing element and rebinds it, rather than rebuilding the list.
 ## Notes
 
 - The bar follows the preset's policy. By default it occupies a reserved gutter on the trailing
-  edge rather than painting over the content: `viewport_width` is the outer extent, so while a bar
-  is shown the content area is `viewport_width` less the bar width, and the content never needs a
-  trailing margin of its own. `Scrollbar.off` returns the full width to the content. A preset may
-  instead ask for an overlay bar (`scrollbar_overlay`): the bar then paints over the content,
-  reserves no gutter, widens while the pointer is on the view or the thumb is dragged
-  (`scrollbar_hover_extent`), and stands `scrollbar_overlay_inset` off the trailing edge. The macOS
-  preset takes that path; the fluent and derived presets keep their gutter.
+  edge, which a right-to-left tree puts on the left, rather than painting over the content:
+  `viewport_width` is the outer extent, so while a bar is shown the content area is
+  `viewport_width` less the bar width, and the content never needs a trailing
+  margin of its own. `Scrollbar.off` returns the full width to the content. A preset may instead
+  ask for an overlay bar (`scrollbar_overlay`): the bar then paints over the content, reserves no
+  gutter, widens while the pointer is on the view or the thumb is dragged
+  (`scrollbar_hover_extent`), and stands `scrollbar_overlay_inset` off the edge it sits on. The
+  macOS preset takes that path; the fluent and derived presets keep their gutter.
 - An `as_needed` bar decides its gutter from a full-width probe and keeps it for that layout,
   even if the narrowed remeasure no longer overflows. Re-deciding would oscillate for content
   whose height shrinks when it is narrowed (an aspect-scaled image, for example): the
@@ -131,6 +132,9 @@ reuses the existing element and rebinds it, rather than rebuilding the list.
   fills that space even when it declared a smaller extent. To take the leftover inside a `Row`
   or `Column`, declare `Align.stretch` on that main axis
   ([above](#filling-the-space-a-parent-leaves)).
+- A child's `horizontal_align` follows the tree's reading direction, and a vertical bar stays on
+  the trailing edge, which is the left edge in a right-to-left tree
+  ([Reading direction](../concepts/layout.md#reading-direction)).
 - `overscan` trades a band of pre-built rows against visible populate cost; it is measured
   in the same units as the viewport.
 - A positive wheel delta scrolls toward the start and a negative one toward the end. A

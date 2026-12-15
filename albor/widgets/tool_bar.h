@@ -16,7 +16,7 @@ namespace albor
         // override: measure the visible children side by side inside the padding (§8.2)
         void measure(const SizeConstraints& constraints, Size& out_size) override;
 
-        // override: place the visible children left to right inside the padding (§8.2)
+        // override: place the visible children in a row along the reading direction (§8.2)
         void arrange(const Rect& bounds) override;
 
         // override: a strip announces itself as a group, because it frames its controls (§10.1)

@@ -10,6 +10,14 @@ namespace albor
         return width <= 0.0f || height <= 0.0f;
     }
 
+    float leading_x(const Rect& reference, float offset, float extent, ReadingDirection direction) {
+        // a right to left run starts at the reference right edge less its offset and extent (§8.2)
+        if (direction == ReadingDirection::RightToLeft)
+            return reference.x + reference.width - offset - extent;
+        // a left to right run starts at the reference left edge plus its offset (§8.2)
+        return reference.x + offset;
+    }
+
     bool Insets::empty() const {
         // an inset set that consumes nothing on every edge is the unconfigured one (§8.2)
         return top == 0.0f && right == 0.0f && bottom == 0.0f && left == 0.0f;

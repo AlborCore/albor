@@ -47,7 +47,7 @@ Every element exposes these eight, in addition to its own:
 
 | property | type | effect |
 | --- | --- | --- |
-| `horizontal_align` | `align` | `Align.start`, `Align.center`, `Align.end`, `Align.stretch` on the horizontal screen axis; the main axis in a `Row` |
+| `horizontal_align` | `align` | `Align.start`, `Align.center`, `Align.end`, `Align.stretch` on the horizontal screen axis; `start` and `end` are the leading and trailing edges of the tree's reading direction; the main axis in a `Row` |
 | `vertical_align` | `align` | the same set on the vertical screen axis; the main axis in a `Column` |
 | `visible` | `bool` | hide in place, keeping identity, bindings and state ([control flow](../ui-language/control-flow.md#visible-hide-in-place)) |
 | `opacity` | `float` | dims the node and its subtree, where `1.0` is opaque |
@@ -60,11 +60,12 @@ The tooltip appears after a half second of hover, reopens on an adjacent control
 is flipped and clamped inside the window. A control with no other name announces the tooltip as its
 accessible name instead ([Tooltips](../ui-language/tooltips.md)).
 
-The alignment axes are screen axes. In a `Row`, `horizontal_align` is the main axis and
-`vertical_align` the cross axis; in a `Column` they swap. On the main axis, `Align.stretch`
-declares the child **flexible**: it absorbs spare space and, when the fixed children
-overflow, it is measured against the space they leave. On the cross axis, `stretch` fills the
-container's content extent. The patterns live under
+The alignment axes are screen axes. `start` and `end` follow the tree's reading direction, so
+`end` is the left edge in a right-to-left tree ([Reading direction](../concepts/layout.md#reading-direction)).
+In a `Row`, `horizontal_align` is the main axis and `vertical_align` the cross axis; in a `Column`
+they swap. On the main axis, `Align.stretch` declares the child **flexible**: it absorbs spare
+space and, when the fixed children overflow, it is measured against the space they leave. On the
+cross axis, `stretch` fills the container's content extent. The patterns live under
 [Layout](../concepts/layout.md#patterns).
 
 ## Identity

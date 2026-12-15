@@ -214,7 +214,7 @@ namespace albor
         // a text target falls back to the bubble, which the controller measures with the text engine (§8.3, §9.1)
         if (!content) {
             // the run wraps at the content width the plate leaves, which is the whole of the wrapping decision (§9.1)
-            TextLayout layout = m_text.measure(m_target->tooltip(), content_width, m_style.font_size);
+            TextLayout layout = m_text.measure(m_target->tooltip(), content_width, m_style.font_size, text_direction_for(m_target->reading_direction()));
             // the bubble presents the run the engine shaped, so it needs no engine of its own (§8.3)
             content = std::make_unique<TooltipView>(m_target->tooltip(), std::move(layout), m_style);
         }

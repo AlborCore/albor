@@ -71,10 +71,12 @@ namespace albor
             const std::size_t span_columns = std::min(span.columns, column_count - column);
             // the same cap applies on the other axis, and the cursor never names a row past the last (§8.2)
             const std::size_t span_rows = std::min(span.rows, row_count - row);
-            // the origin comes from the cell the child starts in, which the gaps move (§8.2)
-            const Point origin = cell_origin(bounds, column, row);
             // the extent covers every cell the span claims, which is what makes a wide child wide (§8.2)
             const Size extent{.width = cell.width * static_cast<float>(span_columns) + m_gap * static_cast<float>(span_columns - 1), .height = cell.height * static_cast<float>(span_rows) + m_gap * static_cast<float>(span_rows - 1)};
+            // the origin comes from the cell the child starts in, which the gaps and the reading direction move (§8.2)
+            const Point origin = cell_origin(bounds, column, row, extent.width);
+            // the region is the cell or the span the child claims, which both alignments read (§8.2)
+            const Rect region = Rect::from_origin_size(origin, extent);
             // the child is read for alignment, because every cell honours both axes independently (§8.2)
             UiNode& child = *child_at(index);
             // the horizontal alignment is resolved against the default a cell implies, which is the whole cell (§8.2)
@@ -83,14 +85,18 @@ namespace albor
             const Align vertical = resolve_align(child.vertical_align(), Align::Stretch);
             // the width the child asked for, which every alignment except stretching keeps (§8.2)
             const float child_width = child.measured_size().width;
-            // the origin is where the horizontal alignment puts the child inside the region its span claims (§8.2)
-            float child_x = origin.x;
+            // the width is the whole region for a stretching child and what it asked for otherwise (§8.2)
+            const float width = horizontal == Align::Stretch ? extent.width : child_width;
+            // the offset from the region's leading edge is what Start, Center and End resolve to (§8.2)
+            float child_offset = 0.0f;
             // a centred child sits half the leftover in, which is what centring means inside a cell (§8.2)
             if (horizontal == Align::Center)
-                child_x += (extent.width - child_width) * 0.5f;
-            // an end aligned child sits the whole leftover in, which pushes it to the right of its region (§8.2)
+                child_offset = (extent.width - child_width) * 0.5f;
+            // an end aligned child sits the whole leftover in, which pushes it to the trailing edge of its region (§8.2)
             else if (horizontal == Align::End)
-                child_x += extent.width - child_width;
+                child_offset = extent.width - child_width;
+            // the leading edge of the region decides the origin, so a right to left grid starts at its right edge (§8.2)
+            const float child_x = leading_x(region, child_offset, width, reading_direction());
             // the height the child asked for, which every alignment except stretching keeps (§8.2)
             const float child_height = child.measured_size().height;
             // the origin is where the vertical alignment puts the child inside the region its span claims (§8.2)
@@ -102,8 +108,6 @@ namespace albor
             else if (vertical == Align::End)
                 child_y += extent.height - child_height;
             // the child receives the rectangle its two alignments resolved to inside the region (§8.2)
-            const float width = horizontal == Align::Stretch ? extent.width : child_width;
-            // the same rule applies on the other axis, so a cell honours both independently (§8.2)
             const float height = vertical == Align::Stretch ? extent.height : child_height;
             arrange_if_changed(child, Rect::from_origin_size(Point{.x = child_x, .y = child_y}, Size{.width = width, .height = height}));
             // the cursor advances by every cell the span covered, which is what keeps the next child clear of them (§8.2)
@@ -363,11 +367,15 @@ namespace albor
         return Size{.width = available_width / static_cast<float>(column_count), .height = available_height / static_cast<float>(row_count)};
     }
 
-    Point GridLayout::cell_origin(const Rect& bounds, std::size_t column, std::size_t row) const {
+    Point GridLayout::cell_origin(const Rect& bounds, std::size_t column, std::size_t row, float extent_width) const {
         // the cell size is the step between two cells, which is what the origin is built from (§8.2)
         const Size cell = cell_size(bounds);
-        // the origin starts at the top left and steps by the cell plus the gap (§8.2)
-        return Point{.x = bounds.x + (cell.width + m_gap) * static_cast<float>(column), .y = bounds.y + (cell.height + m_gap) * static_cast<float>(row)};
+        // the offset from the leading edge is what the gaps move, because the cells flow in reading order (§8.2)
+        const float offset = (cell.width + m_gap) * static_cast<float>(column);
+        // the leading edge of the grid decides the origin, so a right to left grid starts at its right edge (§8.2)
+        const float x = leading_x(bounds, offset, extent_width, reading_direction());
+        // the row steps downward from the top edge in both directions (§8.2)
+        return Point{.x = x, .y = bounds.y + (cell.height + m_gap) * static_cast<float>(row)};
     }
 
     GridSpan GridLayout::effective_span(std::size_t index) const {

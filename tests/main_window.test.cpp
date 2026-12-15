@@ -15,8 +15,10 @@
 #include "albor/application/window_stage.h"
 #include "albor/commands/command_registry.h"
 #include "albor/core/dev_hook.h"
+#include "albor/i18n/locale.h"
 #include "albor/layout/column_layout.h"
 #include "albor/layout/padding_layout.h"
+#include "albor/layout/row_layout.h"
 #include "albor/platform/headless/file_dialog.h"
 #include "albor/platform/headless/headless_event_loop.h"
 #include "albor/render/render-software/software_render_surface.h"
@@ -505,6 +507,21 @@ namespace
 
         // whether the teardown was already asked, because a leaf is measured on every frame (§4.2)
         bool m_requested = false;
+    };
+
+    // the leaf that reports one fixed extent, which the locale mirror test arranges inside a row (§8.2)
+    class FixedLeaf final : public albor::UiNode
+    {
+    public:
+        // the extent the leaf reports when it measures itself (§8.2)
+        albor::Size intrinsic{10.0f, 10.0f};
+
+        void measure(const albor::SizeConstraints& constraints, albor::Size& out_size) override {
+            // the intrinsic extent is clamped into the offered constraints, which is what a node does (§8.2)
+            out_size = constraints.constrain(intrinsic);
+            // the measured extent is what the arrange pass reads (§8.2)
+            m_measured_size = out_size;
+        }
     };
 } // namespace
 
@@ -4811,4 +4828,85 @@ TEST(MainWindow, APopupKeyTargetWithoutOverridesUsesTheDismissalDefaults) {
     EXPECT_TRUE(target.popup_escape_dismisses());
     EXPECT_TRUE(target.popup_activation_dismisses());
     target.popup_did_close();
+}
+
+TEST(MainWindow, APopupRoutesAcceleratorsThroughItsOwnersRegistry) {
+    // arrange an owner whose stage borrows a window registry instead of the application one (§18.5)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, empty_form());
+    ASSERT_TRUE(owner.valid());
+    albor::WindowStage* owner_stage = application.stage(owner);
+    ASSERT_NE(owner_stage, nullptr);
+    albor::CommandRegistry registry;
+    owner_stage->set_command_registry(&registry);
+    // act a menu popup opens over the owner, which never takes key status (§5.1)
+    const albor::WindowHandle popup = application.open_popup(
+        *application.root(owner), albor::Rect::from_origin_size(albor::Point{10.0f, 20.0f}, albor::Size{120.0f, 30.0f}), albor::Size{160.0f, 80.0f},
+        [](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+            auto menu = std::make_unique<albor::Menu>(&engine, &text);
+            menu->add_item("Row", "popup_row");
+            return menu;
+        },
+        albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    ASSERT_TRUE(popup.valid());
+    albor::WindowStage* popup_stage = application.stage(popup);
+    ASSERT_NE(popup_stage, nullptr);
+    // assert the popup routes accelerators through the owner's registry, so a key it receives reaches the owner's commands
+    EXPECT_EQ(popup_stage->command_registry(), &registry);
+    // cleanup
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
+}
+
+TEST(MainWindow, AWindowSourcesTheReadingDirectionFromTheLocale) {
+    // arrange
+    InstalledScope scope;
+    albor::i18n::set_locale("en");
+    albor::Application& application = albor::Application::instance();
+    const albor::WindowHandle handle = application.create_window(albor::WindowOptions{}, [](albor::BindingEngine&, albor::TextEngine&) {
+        auto row = std::make_unique<albor::RowLayout>();
+        row->set_gap(5.0f);
+        auto first = std::make_unique<FixedLeaf>();
+        auto second = std::make_unique<FixedLeaf>();
+        auto third = std::make_unique<FixedLeaf>();
+        first->intrinsic = albor::Size{10.0f, 10.0f};
+        second->intrinsic = albor::Size{20.0f, 10.0f};
+        third->intrinsic = albor::Size{30.0f, 10.0f};
+        row->add_child(std::move(first));
+        row->add_child(std::move(second));
+        row->add_child(std::move(third));
+        return row;
+    });
+    ASSERT_TRUE(handle.valid());
+    application.pump();
+    albor::UiNode* root = application.root(handle);
+    ASSERT_NE(root, nullptr);
+    ASSERT_EQ(root->child_count(), 3U);
+    const float width = root->bounds().width;
+    const float first_width = root->child_at(0)->bounds().width;
+    const float second_width = root->child_at(1)->bounds().width;
+    const float third_width = root->child_at(2)->bounds().width;
+    // assert
+    EXPECT_FLOAT_EQ(root->child_at(0)->bounds().x, 0.0f);
+    EXPECT_FLOAT_EQ(root->child_at(1)->bounds().x, first_width + 5.0f);
+    EXPECT_FLOAT_EQ(root->child_at(2)->bounds().x, first_width + second_width + 10.0f);
+    // act
+    albor::i18n::set_locale("fr");
+    application.pump();
+    // assert
+    EXPECT_FLOAT_EQ(root->child_at(0)->bounds().x, 0.0f);
+    // act
+    albor::i18n::set_locale("ar");
+    application.pump();
+    // assert
+    EXPECT_FLOAT_EQ(root->child_at(0)->bounds().x, width - first_width);
+    EXPECT_FLOAT_EQ(root->child_at(1)->bounds().x, width - first_width - 5.0f - second_width);
+    EXPECT_FLOAT_EQ(root->child_at(2)->bounds().x, width - first_width - second_width - third_width - 10.0f);
+    // act
+    albor::i18n::set_locale("en");
+    application.pump();
+    // assert
+    EXPECT_FLOAT_EQ(root->child_at(0)->bounds().x, 0.0f);
+    EXPECT_TRUE(application.destroy_window(handle));
 }

@@ -11,7 +11,7 @@ namespace albor
         if (m_text_engine == nullptr)
             return;
         // the run is measured once up front, so a label is sized before the first layout pass reaches it (§9.1)
-        m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec);
+        m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec, text_direction_for(reading_direction()));
     }
 
     void Label::measure(const SizeConstraints& constraints, Size& out_size) {
@@ -20,7 +20,7 @@ namespace albor
             // the offered width bounds the run, because a label wraps inside the space its parent gives it (§8.2, §9.1)
             const float offered_width = constraints.maximum.width > 0.0f ? constraints.maximum.width : 0.0f;
             // the run is measured at the hierarchy size the role resolved, because the metrics follow it (§9.1, §8.4)
-            m_layout = m_text_engine->measure(m_text, offered_width, font_size_used(), m_font_spec);
+            m_layout = m_text_engine->measure(m_text, offered_width, font_size_used(), m_font_spec, text_direction_for(reading_direction()));
         }
         // the content is at least the run the label carries, and at least its children (§8.2)
         Size content = m_layout.size;
@@ -95,7 +95,7 @@ namespace albor
         m_text = std::move(text);
         // a label with no engine has nothing to remeasure, so its run stays as it was (§9.1)
         if (m_text_engine != nullptr)
-            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec);
+            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec, text_direction_for(reading_direction()));
         // a new run changes the measured extent, so the layout passes must run again (§8.2)
         invalidate_layout();
     }
@@ -140,7 +140,7 @@ namespace albor
         m_font_size = font_size;
         // a label with no engine has nothing to remeasure, so its run stays as it was (§9.1)
         if (m_text_engine != nullptr)
-            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec);
+            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec, text_direction_for(reading_direction()));
         // a font size change resizes the label, so the layout passes must run again (§8.2)
         invalidate_layout();
     }
@@ -150,7 +150,7 @@ namespace albor
         m_font_spec.family = std::move(family);
         // a label with no engine has nothing to remeasure, so its run stays as it was (§9.1)
         if (m_text_engine != nullptr)
-            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec);
+            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec, text_direction_for(reading_direction()));
         // a family change may resize the label, so the layout passes must run again (§8.2)
         invalidate_layout();
     }
@@ -165,7 +165,7 @@ namespace albor
         m_font_spec.weight = weight;
         // a label with no engine has nothing to remeasure, so its run stays as it was (§9.1)
         if (m_text_engine != nullptr)
-            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec);
+            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec, text_direction_for(reading_direction()));
         // a weight change may resize the label, so the layout passes must run again (§8.2)
         invalidate_layout();
     }
@@ -180,7 +180,7 @@ namespace albor
         m_font_spec.fallback = std::move(fallback);
         // a label with no engine has nothing to remeasure, so its run stays as it was (§9.1)
         if (m_text_engine != nullptr)
-            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec);
+            m_layout = m_text_engine->measure(m_text, 0.0f, m_font_size, m_font_spec, text_direction_for(reading_direction()));
         // a fallback change may resize the label, so the layout passes must run again (§8.2)
         invalidate_layout();
     }

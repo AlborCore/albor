@@ -38,6 +38,7 @@
 #include "albor/widgets/menu.h"
 #include "albor/widgets/menu_bar.h"
 #include "albor/widgets/menu_item.h"
+#include "albor/widgets/menu_popup.h"
 #include "albor/widgets/numeric_stepper.h"
 #include "albor/widgets/panel.h"
 #include "albor/widgets/progress_bar.h"
@@ -11455,11 +11456,11 @@ TEST(MenuChecks, ASubmenuCascadesBesideItsRow) {
     menu->arrange(Rect::from_origin_size(Point{10.0f, 10.0f}, Size{120.0f, 100.0f}));
     // act
     row->open_submenu();
-    // assert the child sits to the right of the parent card and announces the expanded state (§18.2, §10.1)
+    // assert the child overlaps the right edge of the parent card and announces the expanded state (§18.2, §10.1)
     ASSERT_TRUE(submenu.visible());
     EXPECT_TRUE(row->expanded());
     EXPECT_TRUE(row->semantic_node().expanded());
-    EXPECT_GE(submenu.bounds().x, menu->bounds().x + menu->bounds().width);
+    EXPECT_FLOAT_EQ(submenu.bounds().x, menu->bounds().x + menu->bounds().width - menu->corner_radius());
     // act the parent paints while its child card is open (§18.2)
     SceneRecorder recorder(WindowMetrics::from_logical(Size{400.0f, 300.0f}, 1.0f));
     menu->render(recorder);
@@ -12424,4 +12425,93 @@ TEST(MenuChecks, ASubmenuRowExposesExpandAndCollapse) {
     ASSERT_TRUE(opened.invoke("collapse"));
     // assert the child closed through the same cascade path (§18.2)
     EXPECT_FALSE(submenu.visible());
+}
+
+TEST(MenuPopupChecks, ASubmenuOpensBesideTheCardInsideTheReservedSurface) {
+    // arrange a host that records the surface a menu popup asks for (§5.1)
+    class RecordingHost final : public PopupHost
+    {
+    public:
+        [[nodiscard]] WindowHandle open_popup(const UiNode&, Rect, Size, PopupRootBuilder, Color, std::function<void()>) override { return WindowHandle{}; }
+
+        [[nodiscard]] WindowHandle open_popup_with_inset(const UiNode&, Rect, Size surface_size, PopupRootBuilder root_builder, Color, std::function<void()>, float) override {
+            // the surface and its tree are what the menu popup asked the host for
+            size = surface_size;
+            builder = std::move(root_builder);
+            // the surface is named by a stable handle the popup releases
+            return WindowHandle::from_id(410);
+        }
+
+        void close_popup(WindowHandle) override { closes++; }
+
+        void show_popup(WindowHandle) override {}
+
+        void destroy_popup(WindowHandle) override { destroys++; }
+
+        // the surface extent the popup requested
+        Size size{};
+
+        // the tree builder the popup handed over
+        PopupRootBuilder builder;
+
+        // how many hides and destructions arrived
+        std::size_t closes = 0;
+        std::size_t destroys = 0;
+    };
+
+    // arrange a process host and an anchor that owns the requested point (§5.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    RecordingHost host;
+    PopupHost* const previous = window_popup_host();
+    set_window_popup_host(&host);
+    UiNode anchor;
+    anchor.arrange(Rect::from_origin_size(Point{10.0f, 20.0f}, Size{120.0f, 30.0f}));
+    MenuPopup popup;
+    // act the menu opens with a nested branch, which the surface has to reserve room for (§18.2)
+    const bool opened = popup.open(anchor, engine, text_engine, Point{5.0f, 5.0f}, nullptr,
+                                   [](Menu& menu) {
+                                       // the branch is the cascade the popup must keep beside the parent card
+                                       Menu& branch = menu.add_submenu("Chart", "chart_row");
+                                       branch.add_item("Add Chart", "add_row");
+                                   },
+                                   {});
+    // assert the popup accepted the surface and recorded its builder
+    ASSERT_TRUE(opened);
+    ASSERT_TRUE(static_cast<bool>(host.builder));
+    // act build and arrange the popup tree over the surface the host recorded (§5.1)
+    std::unique_ptr<UiNode> tree = host.builder(engine, text_engine);
+    ASSERT_NE(tree, nullptr);
+    Size measured{};
+    tree->measure(SizeConstraints::unconstrained(), measured);
+    tree->arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, host.size));
+    auto* card = dynamic_cast<Menu*>(tree.get());
+    ASSERT_NE(card, nullptr);
+    auto* row = dynamic_cast<MenuItem*>(card->child_at(0));
+    ASSERT_NE(row, nullptr);
+    // act the row opens the branch, which the reserved surface must place beside the card (§18.2)
+    row->open_submenu();
+    ASSERT_NE(row->submenu(), nullptr);
+    // assert the child sits to the right with the cascade gap and stays inside the surface
+    EXPECT_FLOAT_EQ(row->submenu()->bounds().x, card->card_bounds().x + card->card_bounds().width - card->corner_radius());
+    EXPECT_LE(row->submenu()->bounds().x + row->submenu()->bounds().width, host.size.width + 0.01f);
+    EXPECT_GT(host.size.width, card->card_bounds().width);
+    // act the submenu paints its elevation cast, which lifts it above the parent card (§6.2)
+    SceneRecorder recorder(WindowMetrics::from_logical(host.size, 1.0f));
+    tree->render(recorder);
+    // assert a shadow command is recorded even though the main card cast is suppressed (§5.2, §6.2)
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    bool cast = false;
+    for (const DrawCommand& command : scene->commands())
+        cast = cast || command.kind() == DrawCommandKind::Shadow;
+    EXPECT_TRUE(cast);
+    // act a press lands in the reserved room beside the card, which is outside the menu (§5.1)
+    Event press{.kind = EventKind::PointerDown, .position = Point{.x = host.size.width - 1.0f, .y = card->card_bounds().y + 1.0f}};
+    tree->dispatch_event(press);
+    // assert the popup dismissed itself instead of swallowing the press in an invisible room
+    EXPECT_TRUE(press.handled);
+    EXPECT_EQ(host.closes, 1U);
+    // cleanup the popup and the process host
+    popup.destroy();
+    set_window_popup_host(previous);
 }

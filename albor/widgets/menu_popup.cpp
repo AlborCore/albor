@@ -1,5 +1,9 @@
 #include "albor/widgets/menu_popup.h"
 
+#include <algorithm>
+#include <memory>
+#include <utility>
+
 #include "albor/style/theme.h"
 #include "albor/ui/ui_node.h"
 #include "albor/widgets/menu.h"
@@ -10,6 +14,42 @@ namespace albor
 {
     namespace
     {
+        // the extent a menu cascade reserves, which carries whether any branch needs a cast margin (§18.2)
+        struct CascadeExtent
+        {
+            // the surface the menu and its branches need (§18.2)
+            Size size{};
+
+            // whether a branch exists, whose elevation cast needs room in the surface (§6.2)
+            bool branch = false;
+        };
+
+        // measure one menu and every cascade it may open, which is the surface the popup must reserve (§18.2)
+        CascadeExtent cascade_size(Menu& menu) {
+            // the card is the menu at its natural extent, which the rows are placed in (§8.2)
+            Size card{};
+            menu.measure(SizeConstraints::unconstrained(), card);
+            menu.arrange(Rect::from_origin_size(Point{.x = 0.0f, .y = 0.0f}, card));
+            // the surface starts at the card it presents (§18.2)
+            CascadeExtent extent{.size = card, .branch = false};
+            for (const auto& child : menu.children()) {
+                // a hidden row and a leaf open no branch, so they reserve no cascade (§18.2)
+                const auto* row = dynamic_cast<const MenuItem*>(child.get());
+                if (row == nullptr || !row->visible() || row->submenu() == nullptr)
+                    continue;
+                // the child branch reserves its own card and every deeper level (§18.2)
+                const CascadeExtent branch = cascade_size(*row->submenu());
+                // a cascade overlaps the parent by the corner radius and grows the surface to the right (§18.2)
+                const float overlap = std::min(menu.corner_radius(), card.width);
+                extent.size.width = std::max(extent.size.width, card.width + branch.size.width - overlap);
+                // a branch that reaches below the parent card grows the surface vertically too (§18.2)
+                extent.size.height = std::max(extent.size.height, row->bounds().y + branch.size.height);
+                // the branch joins the cascade and carries its own elevation cast (§6.2)
+                extent.branch = true;
+            }
+            return extent;
+        }
+
         // report whether the menu presents anything, because an empty card must not open (§8.3)
         bool has_visible_row(const Menu& menu) {
             // every child is visited, because a hidden row stays in the menu (§8.2)
@@ -49,9 +89,15 @@ namespace albor
         // a menu with no visible row consumes the request without opening a surface (§8.3)
         if (!has_visible_row(measured))
             return false;
-        // the measured menu is the card the popup asks the platform to place (§8.2)
-        Size size{};
-        measured.measure(SizeConstraints::unconstrained(), size);
+        // the card and every branch it can open decide the surface the popup has to reserve (§18.2)
+        CascadeExtent extent = cascade_size(measured);
+        // a cascade casts its elevation shadow past the child card, which the surface has to hold (§6.2)
+        if (extent.branch) {
+            const float reach = Menu::submenu_shadow().reach();
+            extent.size.width += reach;
+            extent.size.height += reach;
+        }
+        const Size size = extent.size;
         // the card face is the panel role, which the menu shares with every floating surface (§6.1)
         const Color background = theme != nullptr ? theme->palette().panel_background[state_index(ControlState::Normal)] : measured.background();
         // the cast reach is the margin the card needs to keep its shadow inside the surface (§5.2, §6.2)
@@ -76,7 +122,11 @@ namespace albor
                     builder(*menu);
                 // the owner hides the surface before a row acts, which closes the popup first (§5.1)
                 menu->set_on_activating([this] { close(); });
-                // the menu is the whole popup card (§8.1)
+                // the menu keeps its card natural inside the larger surface and dismisses on an outside press (§18.2)
+                menu->set_popup_surface(true);
+                // a press in the reserved room closes the popup, because it is outside every card (§5.1)
+                menu->set_on_dismiss([this] { close(); });
+                // the menu is the whole popup tree, which the surface arranges at its natural card size (§8.1, §18.2)
                 return menu;
             },
             background,

@@ -49,10 +49,10 @@ namespace albor
         // hand out the selected page, which the view shows (§8)
         [[nodiscard]] int selected() const;
 
-        // set whether the strip runs down the left side, which is what a vertical tab control is (§8)
+        // set whether the strip runs down the leading side, which is what a vertical tab control is (§8)
         void set_vertical(bool vertical);
 
-        // report whether the strip runs down the left side (§8)
+        // report whether the strip runs down the leading side (§8)
         [[nodiscard]] bool vertical() const;
 
         // hand out how many tab pages the view holds, which the strip draws (§8)
@@ -143,7 +143,7 @@ namespace albor
         // whether a structural change moved the selection, which the next arrange reports (§8.3)
         mutable bool m_structure_selection_changed = false;
 
-        // whether the strip runs down the left side, which is what a vertical tab control is (§8)
+        // whether the strip runs down the leading side, which is what a vertical tab control is (§8)
         bool m_vertical = false;
 
         // the work told about every change of the selection, which is what the signal reports (§8.3)

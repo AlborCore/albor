@@ -377,6 +377,33 @@ TEST(Rect, EqualityComparesOriginAndExtent) {
     EXPECT_NE(first, other_extent);
 }
 
+TEST(LeadingX, ALeftToRightRunStartsAtTheReferenceLeftEdge) {
+    // arrange
+    const Rect reference = Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, 40.0f});
+    // act
+    const float x = leading_x(reference, 15.0f, 20.0f, ReadingDirection::LeftToRight);
+    // assert
+    EXPECT_FLOAT_EQ(x, 25.0f);
+}
+
+TEST(LeadingX, ARightToLeftRunStartsAtTheReferenceRightEdge) {
+    // arrange
+    const Rect reference = Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, 40.0f});
+    // act
+    const float x = leading_x(reference, 15.0f, 20.0f, ReadingDirection::RightToLeft);
+    // assert
+    EXPECT_FLOAT_EQ(x, 75.0f);
+}
+
+TEST(LeadingX, ARightToLeftRunOverflowsPastTheReferenceLeftEdge) {
+    // arrange
+    const Rect reference = Rect::from_origin_size(Point{10.0f, 20.0f}, Size{100.0f, 40.0f});
+    // act
+    const float x = leading_x(reference, 120.0f, 30.0f, ReadingDirection::RightToLeft);
+    // assert
+    EXPECT_FLOAT_EQ(x, -40.0f);
+}
+
 TEST(Transform, DefaultIsTheIdentity) {
     // arrange, act
     const Transform transform;

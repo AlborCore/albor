@@ -94,9 +94,13 @@ more.add_item("Reset View", "reset_view");
 ```
 
 `add_submenu(label, id)` adopts a row and a child `Menu` owned by the parent. The child starts
-collapsed and cascades beside its row when opened: to the right of the parent card first, then to
-the left when the popup root has no room, clamped vertically into the same root. It is an in-tree
-layer, so it stays part of the same popup tree, semantic tree and automation tree.
+collapsed and cascades beside its row when opened: overlapping the right edge of the parent card by
+the card radius first, then the left when the popup root has no room, clamped vertically into the
+same root. The child draws on top of the parent card and casts its own elevation shadow onto it even
+when the window server shadows the popup surface; the popup surface reserves the cascade extent
+and that cast, so the child opens beside its parent instead of being clamped over its rows; a press
+in the reserved room dismisses the popup. The child is an in-tree layer, so it stays part of the same
+popup tree, semantic tree and automation tree.
 
 The child opens on `Right`, on Return/Space over its row, on a press, after the pointer rests on
 the row for the hover delay, or through the row's `expand` action. `Left` and `Escape` close the
@@ -281,7 +285,7 @@ popup placement are the same ones documented above.
 ## MenuBar and ToolBar
 
 Horizontal strips that host controls. Both expose `padding`, `spacing`, `background` and
-`corner_radius`, and place visible children left to right. `MenuBar` announces `SemanticRole::MenuBar`
+`corner_radius`, and place visible children start to end in the reading direction. `MenuBar` announces `SemanticRole::MenuBar`
 and is the shell's top strip; `ToolBar` announces a semantic group and is the same container for
 ordinary controls.
 

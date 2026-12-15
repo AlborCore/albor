@@ -1,5 +1,7 @@
 #pragma once
 
+#include "albor/core/reading_direction.h"
+
 namespace albor
 {
     // a logical pixel extent, where px denotes logical pixels and phx physical ones (AD-27)
@@ -61,6 +63,9 @@ namespace albor
         // compare two rectangles component wise
         friend bool operator==(const Rect& lhs, const Rect& rhs) = default;
     };
+
+    // the left edge of a run measured from the leading edge of a reference rectangle (§8.2)
+    [[nodiscard]] float leading_x(const Rect& reference, float offset, float extent, ReadingDirection direction);
 
     // the four edge insets applied around content, in logical pixels (§8.2)
     struct Insets

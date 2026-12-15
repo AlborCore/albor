@@ -78,14 +78,16 @@ namespace albor
             const Align horizontal = resolve_align(child->horizontal_align(), Align::Stretch);
             // a stretch takes the whole content viewport, while an authored alignment keeps its measured width (§8.2)
             const float content_width = horizontal == Align::Stretch ? viewport.width : std::min(m_content_extent.width, viewport.width);
-            // the leading edge is the default position, which is where start and stretch both put the content (§8.2)
-            float x = viewport.x;
+            // the offset from the leading edge is what Start, Center and End resolve to (§8.2)
+            float child_offset = 0.0f;
             // a centred content splits the leftover width across both edges (§8.2)
             if (horizontal == Align::Center)
-                x += (viewport.width - content_width) * 0.5f;
+                child_offset = (viewport.width - content_width) * 0.5f;
             // an end aligned content meets the trailing edge, which is the leftover it did not take (§8.2)
             else if (horizontal == Align::End)
-                x += viewport.width - content_width;
+                child_offset = viewport.width - content_width;
+            // the leading edge of the viewport decides the origin, so a right to left content starts right (§8.2)
+            const float x = leading_x(viewport, child_offset, content_width, reading_direction());
             // the content sits at the offset and the resolved position, which is what moves it (§8.2)
             const Rect content = Rect::from_origin_size(Point{.x = x, .y = viewport.y - offset()}, Size{.width = content_width, .height = m_content_extent.height});
             // the content child is placed at the offset, which is what the viewport scrolls (§8.2)
@@ -446,8 +448,9 @@ namespace albor
     Rect ScrollView::content_viewport() const {
         // a bar that reserves takes its gutter from the content, which keeps the content out of it (§8.2)
         const float width = std::max(0.0f, m_bounds.width - (bar_reserved() ? bar_extent() : 0.0f));
-        // the content starts where the viewport starts, because only the trailing strip is reserved (§8.2)
-        return Rect::from_origin_size(Point{.x = m_bounds.x, .y = m_bounds.y}, Size{.width = width, .height = m_bounds.height});
+        // the content ends at the leading edge, so a right to left view puts its reserved gutter on the left (§8.2)
+        const float x = leading_x(m_bounds, 0.0f, width, reading_direction());
+        return Rect::from_origin_size(Point{.x = x, .y = m_bounds.y}, Size{.width = width, .height = m_bounds.height});
     }
 
     bool ScrollView::bar_reserved() const {
@@ -517,10 +520,10 @@ namespace albor
             return Rect{};
         // the strip is the width the current state draws at, which a hover widens (§6.1)
         const float extent = drawn_bar_extent();
-        // an overlay bar stands off the trailing edge, while a gutter bar sits against it (§8.2)
-        const float trailing = bar_overlay() ? bar_inset() : 0.0f;
-        // the strip starts where the extent and the standoff leave it inside the bounds (§6.2)
-        const float x = m_bounds.x + std::max(0.0f, m_bounds.width - trailing - extent);
+        // an overlay bar stands off the edge it sits on, while a gutter bar sits against it (§8.2)
+        const float standoff = bar_overlay() ? bar_inset() : 0.0f;
+        // the bar stays on the trailing edge, which a right to left view puts on the left (§8.2)
+        const float x = reading_direction() == ReadingDirection::RightToLeft ? m_bounds.x + standoff : m_bounds.x + std::max(0.0f, m_bounds.width - standoff - extent);
         return Rect::from_origin_size(Point{.x = x, .y = m_bounds.y}, Size{.width = extent, .height = m_bounds.height});
     }
 

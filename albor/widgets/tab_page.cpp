@@ -168,7 +168,7 @@ namespace albor
             return;
         }
         // the label measures as one unbroken run, because a tab header never wraps (§9.1)
-        m_label_layout = m_text_engine->measure(m_label, TextEngine::UNBOUNDED_WIDTH, font_size);
+        m_label_layout = m_text_engine->measure(m_label, TextEngine::UNBOUNDED_WIDTH, font_size, text_direction_for(reading_direction()));
     }
 
     const TextLayout& TabPage::label_layout() const {

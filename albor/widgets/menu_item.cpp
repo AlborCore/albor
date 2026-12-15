@@ -43,7 +43,7 @@ namespace albor
         if (m_text_engine == nullptr)
             return;
         // the run is measured unbounded, because the row sizes to its content (§9.1)
-        m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), label_font_spec());
+        m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), label_font_spec(), text_direction_for(reading_direction()));
     }
 
     float MenuItem::label_font_size() const {
@@ -67,9 +67,9 @@ namespace albor
         // a row with no engine keeps the minimum extent, because it cannot measure its text (§9.1)
         if (m_text_engine != nullptr) {
             // the label is one line measured unbounded, so the menu widens to its widest row rather than wrapping (§9.1)
-            m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), label_font_spec());
+            m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), label_font_spec(), text_direction_for(reading_direction()));
             // the accelerator is a short run that never wraps, because it is one spelling (§18.5)
-            m_shortcut_layout = m_text_engine->measure(m_shortcut, 0.0f, label_font_size());
+            m_shortcut_layout = m_text_engine->measure(m_shortcut, 0.0f, label_font_size(), text_direction_for(reading_direction()));
         }
         // the accelerator takes a gap only when it carries text, because two empty runs must not widen the row (§18.5)
         const float shortcut_width = m_shortcut_layout.empty() ? 0.0f : accelerator_gap() + m_shortcut_layout.size.width;
@@ -385,7 +385,7 @@ namespace albor
         m_label = std::move(label);
         // a new label is measured eagerly, because the row width follows its text (§9.1)
         if (m_text_engine != nullptr)
-            m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), label_font_spec());
+            m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), label_font_spec(), text_direction_for(reading_direction()));
         // a new label changes the row extent, so both layout passes run (§8.2)
         invalidate_layout();
     }
@@ -408,7 +408,7 @@ namespace albor
         m_shortcut = std::move(text);
         // a new accelerator is measured eagerly, because the row width follows it (§9.1)
         if (m_text_engine != nullptr)
-            m_shortcut_layout = m_text_engine->measure(m_shortcut, 0.0f, label_font_size());
+            m_shortcut_layout = m_text_engine->measure(m_shortcut, 0.0f, label_font_size(), text_direction_for(reading_direction()));
         // a new accelerator changes the row extent, so both layout passes run (§8.2)
         invalidate_layout();
     }
@@ -549,7 +549,7 @@ namespace albor
         m_default = is_default;
         // a bold label measures differently, so the row extent follows the face (§9.1)
         if (m_text_engine != nullptr)
-            m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), label_font_spec());
+            m_label_layout = m_text_engine->measure(m_label, 0.0f, label_font_size(), label_font_spec(), text_direction_for(reading_direction()));
         // the face is the only change, so both layout passes run through the new run (§8.2)
         invalidate_layout();
     }

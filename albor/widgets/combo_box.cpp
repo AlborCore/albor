@@ -356,16 +356,16 @@ namespace albor
         // the option runs are rebuilt in declaration order, because the popup paints that order (§9.1)
         m_item_layouts.resize(m_items.size());
         for (std::size_t index = 0; index < m_items.size(); index++)
-            m_item_layouts[index] = m_text_engine->measure(m_items[index], TextEngine::UNBOUNDED_WIDTH, font_size());
+            m_item_layouts[index] = m_text_engine->measure(m_items[index], TextEngine::UNBOUNDED_WIDTH, font_size(), text_direction_for(reading_direction()));
         // the trigger run follows the selected option, or the hint when nothing is selected (§9.1)
         if (m_selected >= 0 && static_cast<std::size_t>(m_selected) < m_item_layouts.size())
             m_selected_layout = m_item_layouts[static_cast<std::size_t>(m_selected)];
         else
             m_selected_layout = TextLayout{};
         // the hint is measured beside the selection, because an empty control still shows it (§9.1)
-        m_placeholder_layout = m_text_engine->measure(m_placeholder, TextEngine::UNBOUNDED_WIDTH, font_size());
+        m_placeholder_layout = m_text_engine->measure(m_placeholder, TextEngine::UNBOUNDED_WIDTH, font_size(), text_direction_for(reading_direction()));
         // the marker is one small run at the trailing edge, which is what opens the list (§9.1)
-        m_arrow_layout = m_text_engine->measure("v", TextEngine::UNBOUNDED_WIDTH, font_size());
+        m_arrow_layout = m_text_engine->measure("v", TextEngine::UNBOUNDED_WIDTH, font_size(), text_direction_for(reading_direction()));
     }
 
     const TextLayout& ComboBox::selected_layout() const {

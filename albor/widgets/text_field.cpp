@@ -76,6 +76,11 @@ namespace albor
     void TextField::measure(const SizeConstraints& constraints, Size& out_size) {
         // the follow policy reads the position before the new run changes the range (§8.2)
         const bool was_at_end = at_scroll_end();
+        // the direction the tree declares is what every run of the field is shaped in (§9.2)
+        const TextDirection direction = text_direction_for(reading_direction());
+        // a single line field keeps its run between edits, so a changed direction reshapes it here (§9.2)
+        if (!m_multiline && m_text_engine != nullptr && m_measure_direction != direction)
+            remeasure();
         // the metrics are asked for once, because every dimension reads them (§8.2)
         const ControlMetrics& m = metrics();
         // both gutters are reserved before wrapping, so neither a bar nor a number column reflows the run (§8.2)
@@ -86,16 +91,18 @@ namespace albor
             const float ceiling = constraints.maximum.width > 0.0f ? std::max(0.0f, constraints.maximum.width - m.text_field_padding * 2.0f - gutter) : 0.0f;
             // the ceiling is remembered, because the edit path must wrap at the same width the paint does (§8.2)
             m_measure_width = ceiling;
+            // the runs were shaped in the direction the tree declares, which a later measure compares against (§9.2)
+            m_measure_direction = direction;
             // both runs are laid out at that ceiling, because the hint wraps like the value (§8.2)
-            m_layout = m_text_engine->measure(m_value, ceiling, m_font_size, m_font_spec);
+            m_layout = m_text_engine->measure(m_value, ceiling, m_font_size, m_font_spec, direction);
             // a trailing hard break names one final empty row, which the text engine does not emit (§8.2)
             complete_trailing_line(m_layout, m_value);
-            m_placeholder_layout = m_text_engine->measure(m_placeholder, ceiling, m_font_size, m_font_spec);
+            m_placeholder_layout = m_text_engine->measure(m_placeholder, ceiling, m_font_size, m_font_spec, direction);
             // a trailing break in the hint also owns its final row (§8.2)
             complete_trailing_line(m_placeholder_layout, m_placeholder);
             // a composition is rewrapped too when its temporary labels widened the gutter (§8.2, §8.3)
             if (m_line_numbers && has_marked_text() && !m_marked_composed.empty()) {
-                m_marked_layout = m_text_engine->measure(m_marked_composed, ceiling, m_font_size, m_font_spec);
+                m_marked_layout = m_text_engine->measure(m_marked_composed, ceiling, m_font_size, m_font_spec, direction);
                 complete_trailing_line(m_marked_layout, m_marked_composed);
             }
         }
@@ -434,10 +441,12 @@ namespace albor
         const std::size_t first = std::max(span_start, line.start_byte);
         // the highlight stops at the last byte the span reaches on this line (§8.3)
         const std::size_t last = std::min(span_end, line.end_byte);
-        // the highlight runs from the first byte's pen and stops at the last one's (§9.1)
-        const float start_x = origin_x + line.origin.x + m_layout.run->x_at_byte(index, first);
-        // the right edge is the pen the last byte of the span sits at (§9.1)
-        const float end_x = origin_x + line.origin.x + m_layout.run->x_at_byte(index, last);
+        // the highlight covers every character the span intersects, which is what a mixed direction range needs (§9.2)
+        const std::pair<float, float> extent = m_layout.run->span_extent(index, first, last);
+        // the highlight starts at the first covered character's near edge, in visual order (§9.2)
+        const float start_x = origin_x + line.origin.x + extent.first;
+        // the highlight stops at the far edge of the last covered character (§9.2)
+        const float end_x = origin_x + line.origin.x + extent.second;
         // the run hangs where the text paint places it, carried up by the scroll (§8.2)
         const float draw_y = content_top() - m_scroll_offset;
         // the line box ties the highlight to the ascent and descent the line was measured at (§9.1)
@@ -798,7 +807,7 @@ namespace albor
                 // the mark sits where the replaced span stood, which is what an insertion method does (§8.3)
                 composed.insert(span_start, m_marked);
                 // the mark run shapes at the ceiling the value used, so it wraps the same way (§9.1)
-                m_marked_layout = m_text_engine->measure(composed, m_measure_width, m_font_size, m_font_spec);
+                m_marked_layout = m_text_engine->measure(composed, m_measure_width, m_font_size, m_font_spec, text_direction_for(reading_direction()));
                 // a composed string ending in a hard break also owns its final empty row (§8.2)
                 complete_trailing_line(m_marked_layout, composed);
                 // a non-empty mark gets labels for every provisional logical line (§8.2)
@@ -1803,9 +1812,12 @@ namespace albor
             // the bar covers the mark within the line, which the bytes of this line bound (§9.1)
             const std::size_t first = std::max(from, line.start_byte);
             const std::size_t last = std::min(to, line.end_byte);
-            // the underline starts where the caret held the composed run's bytes (§8.3)
-            const float start_x = text_origin().x + line.origin.x + m_marked_layout.run->x_at_byte(index, first);
-            const float end_x = text_origin().x + line.origin.x + m_marked_layout.run->x_at_byte(index, last);
+            // the underline covers every character the mark intersects, which is what a mixed direction mark needs (§9.2)
+            const std::pair<float, float> extent = m_marked_layout.run->span_extent(index, first, last);
+            // the underline starts at the first covered character's near edge, in visual order (§9.2)
+            const float start_x = text_origin().x + line.origin.x + extent.first;
+            // the underline stops at the far edge of the last covered character (§9.2)
+            const float end_x = text_origin().x + line.origin.x + extent.second;
             // the bar is one thin line under the baseline, which is where a mark reads (§8.3)
             context.draw_rect(Rect{.x = start_x, .y = draw_y + line.origin.y + 1.0f, .width = std::max(0.0f, end_x - start_x), .height = 1.0f}, {.fill = resolve(caret_colors(), m_caret_foreground)});
         }
@@ -2263,9 +2275,12 @@ namespace albor
                 // a line outside the range contributes no band (§9.1)
                 if (line.end_byte <= first || line.start_byte >= last)
                     continue;
-                // the band starts at the first covered pen and stops at the last (§9.1)
-                const float start_x = origin.x + line.origin.x + displayed.run->x_at_byte(index, std::max(first, line.start_byte));
-                const float end_x = origin.x + line.origin.x + displayed.run->x_at_byte(index, std::min(last, line.end_byte));
+                // the band covers every character the range intersects, which is what a mixed direction range needs (§9.2)
+                const std::pair<float, float> extent = displayed.run->span_extent(index, std::max(first, line.start_byte), std::min(last, line.end_byte));
+                // the band starts at the first covered character's near edge, in visual order (§9.2)
+                const float start_x = origin.x + line.origin.x + extent.first;
+                // the band stops at the far edge of the last covered character (§9.2)
+                const float end_x = origin.x + line.origin.x + extent.second;
                 // the line box ties the band to the ascent and descent the line was measured at (§9.1)
                 const float top = draw_y + line.origin.y - line.ascent;
                 // the band sits under the value, which is why it is recorded before the base run (§9.1)
@@ -2315,9 +2330,12 @@ namespace albor
                 // a line outside the range contributes no underline (§9.1)
                 if (line.end_byte <= first || line.start_byte >= last)
                     continue;
-                // the line starts at the first covered pen and stops at the last (§9.1)
-                const float start_x = origin.x + line.origin.x + displayed.run->x_at_byte(index, std::max(first, line.start_byte));
-                const float end_x = origin.x + line.origin.x + displayed.run->x_at_byte(index, std::min(last, line.end_byte));
+                // the underline covers every character the range intersects, which a mixed range needs (§9.2)
+                const std::pair<float, float> extent = displayed.run->span_extent(index, std::max(first, line.start_byte), std::min(last, line.end_byte));
+                // the underline starts at the first covered character's near edge, in visual order (§9.2)
+                const float start_x = origin.x + line.origin.x + extent.first;
+                // the underline stops at the far edge of the last covered character (§9.2)
+                const float end_x = origin.x + line.origin.x + extent.second;
                 // the underline sits just below the baseline, which is the line box's descent side (§9.1)
                 context.draw_rect(Rect{.x = start_x, .y = draw_y + line.origin.y + 1.0f, .width = std::max(0.0f, end_x - start_x), .height = 1.0f}, {.fill = colour});
             }
@@ -2558,7 +2576,7 @@ namespace albor
         // the suffix starts where that last line starts, so its shaped rows can replace it whole (§9.1)
         const std::string suffix = value.substr(last.start_byte);
         // only the tail is shaped, which is what makes appending to a long log linear rather than quadratic (§9.1)
-        const TextLayout tail = m_text_engine->measure(suffix, m_measure_width, m_font_size, m_font_spec);
+        const TextLayout tail = m_text_engine->measure(suffix, m_measure_width, m_font_size, m_font_spec, text_direction_for(reading_direction()));
         // a tail the engine could not shape falls back to a full measure, which keeps every byte placed (§9.1)
         if (tail.run == nullptr || tail.run->lines().empty())
             return false;
@@ -2575,7 +2593,7 @@ namespace albor
                 for (std::size_t index = m_line_number_layouts.size(); index < target_line_count; index++) {
                     // the label uses the field font, which keeps the column typographically consistent (§9.1)
                     const std::string number = std::to_string(index + 1);
-                    TextLayout label = m_text_engine->measure(number, 0.0f, m_font_size, m_font_spec);
+                    TextLayout label = m_text_engine->measure(number, 0.0f, m_font_size, m_font_spec, text_direction_for(reading_direction()));
                     // the widest new label decides whether the existing wrap width remains valid (§8.2)
                     appended_column_width = std::max(appended_column_width, label.size.width);
                     // the label is kept for the new logical line, which is what paint reads by index (§9.1)
@@ -2637,6 +2655,8 @@ namespace albor
     }
 
     void TextField::remeasure() {
+        // the runs about to be shaped follow the direction the tree declares, which measure compares against (§9.2)
+        m_measure_direction = text_direction_for(reading_direction());
         // the follow policy reads the old run before the new measure replaces it (§8.2)
         const bool was_at_end = at_scroll_end();
         // the labels follow the current logical line count and font selection (§8.2, §9.1)
@@ -2653,11 +2673,11 @@ namespace albor
         }
         // the runs are measured at the width the plate last wrapped at, so the edit path matches the paint (§8.2)
         const float width = m_multiline ? m_measure_width : 0.0f;
-        m_layout = m_text_engine->measure(m_value, width, m_font_size, m_font_spec);
+        m_layout = m_text_engine->measure(m_value, width, m_font_size, m_font_spec, text_direction_for(reading_direction()));
         // a trailing hard break names one final empty row, which the text engine does not emit (§8.2)
         complete_trailing_line(m_layout, m_value);
         // the hint run is measured too, because an empty field shows it (§8)
-        m_placeholder_layout = m_text_engine->measure(m_placeholder, width, m_font_size, m_font_spec);
+        m_placeholder_layout = m_text_engine->measure(m_placeholder, width, m_font_size, m_font_spec, text_direction_for(reading_direction()));
         // a trailing break in the hint also owns its final row (§8.2)
         complete_trailing_line(m_placeholder_layout, m_placeholder);
         // a fresh base run invalidates the composed one, because the mark is measured against a new value (§8.3)
@@ -2696,7 +2716,7 @@ namespace albor
         for (std::size_t index = m_line_number_layouts.size(); index < count; index++) {
             // the label is one-based, because the first logical row is line one (§8.2)
             const std::string number = std::to_string(index + 1);
-            TextLayout layout = m_text_engine->measure(number, 0.0f, m_font_size, m_font_spec);
+            TextLayout layout = m_text_engine->measure(number, 0.0f, m_font_size, m_font_spec, text_direction_for(reading_direction()));
             // the widest label determines the reserved number column (§8.2)
             m_line_number_column_width = std::max(m_line_number_column_width, layout.size.width);
             // the cached layout is replayed directly by the render stage (§6.1, §9.1)
@@ -2729,7 +2749,7 @@ namespace albor
         for (std::size_t index = reused; index < count; index++) {
             // the label follows the field's font selection (§9.1)
             const std::string number = std::to_string(index + 1);
-            TextLayout layout = m_text_engine->measure(number, 0.0f, m_font_size, m_font_spec);
+            TextLayout layout = m_text_engine->measure(number, 0.0f, m_font_size, m_font_spec, text_direction_for(reading_direction()));
             // the widest label reserves enough room for every provisional line number (§8.2)
             m_marked_line_number_column_width = std::max(m_marked_line_number_column_width, layout.size.width);
             // the label is cached for the row the composed run maps to (§9.1)
