@@ -133,7 +133,7 @@ namespace
         column->add_child(std::move(menu));
 
         // the third consumer is the keyboard, which the window routes through the registry the application owns (§18.5)
-        auto keys = std::make_unique<albor::Label>(&engine, &text, "Cmd+S saves, Cmd+E deletes, Cmd+Z undoes — all three share one object", "keys");
+        auto keys = std::make_unique<albor::Label>(&engine, &text, "Cmd/Ctrl+S saves, Cmd/Ctrl+E deletes, Cmd/Ctrl+Z undoes — all three share one object", "keys");
         column->add_child(std::move(keys));
 
         // withholding permission on one object is what greys out every consumer at once (§18.2)

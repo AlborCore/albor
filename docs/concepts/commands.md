@@ -105,7 +105,11 @@ Four rules are load-bearing:
 
 A command may carry an undo entry, so one invocation contributes one entry to the shared
 stack, and the registry owns the two history commands it stands on. The shortcut table lives
-on the registry too: one table, one resolution order, the same object a menu shows.
+on the registry too: one table, one resolution order, the same object a menu shows. An
+accelerator written with `Modifiers{.command = true}` names the platform primary modifier —
+Command on macOS and Control on Windows and Linux — so the same binding works on every desktop
+and menus spell it `Cmd+...` or `Ctrl+...`; an explicit `Modifiers{.control = true}` remains
+Control everywhere.
 
 An entry whose closure captures a widget carries an `UndoOwner` token. Destroying the widget
 revokes the token and removes its entries, so a document-wide stack cannot undo into a field

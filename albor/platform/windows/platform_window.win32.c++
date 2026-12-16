@@ -906,7 +906,7 @@ namespace albor
                 // a whole notch count is lines and anything finer is points, which the unit travels as (§8.3)
                 message.precision = delta % WHEEL_DELTA == 0 ? ScrollPrecision::Line : ScrollPrecision::Point;
                 // the scroll is notches for a line wheel and raw points for a precision one (§8.3)
-                message.scroll = message.precision == ScrollPrecision::Line ? static_cast<float>(delta / WHEEL_DELTA) : static_cast<float>(delta);
+                message.scroll = message.precision == ScrollPrecision::Line ? static_cast<float>(delta) / WHEEL_DELTA : static_cast<float>(delta);
                 state->listener->on_platform_event(message);
                 return 0;
             }

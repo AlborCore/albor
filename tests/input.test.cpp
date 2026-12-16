@@ -2364,7 +2364,11 @@ TEST(ShortcutRoutingChecks, AModifiedAcceleratorRunsBeforeTheFocusedNode) {
     controller.attach(root);
     controller.set_command_registry(&commands);
     Event key{.kind = EventKind::KeyDown, .key = Key::S};
+#if defined(__APPLE__)
     key.modifiers.command = true;
+#else
+    key.modifiers.control = true;
+#endif
     // act
     controller.deliver(key);
     // assert a modified key is an application shortcut, which the standards reserve before the caret (§18.5)
@@ -2372,6 +2376,58 @@ TEST(ShortcutRoutingChecks, AModifiedAcceleratorRunsBeforeTheFocusedNode) {
     EXPECT_EQ(route, InvocationSource::Keyboard);
     EXPECT_EQ(root.deliveries, std::size_t{0});
     EXPECT_EQ(controller.shortcut_invocations(), std::size_t{1});
+}
+
+TEST(ShortcutRoutingChecks, ACommandAcceleratorRoutesOnThePlatformPrimaryChord) {
+    // arrange a command bound to the platform primary modifier of the window (§18.5)
+    CommandRegistry commands;
+    auto save_owned = commands.declare("file.save", "Save");
+    Command& save = *save_owned;
+    std::size_t runs = 0;
+    save.set_action([&runs](const CommandInvocation&) { runs++; });
+    ASSERT_TRUE(commands.bind_shortcut(Shortcut{.key = Key::S, .modifiers = Modifiers{.command = true}}, "file.save"));
+    InputController controller;
+    RecordingNode root;
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{50.0f, 50.0f}));
+    controller.attach(root);
+    controller.set_command_registry(&commands);
+    Event key{.kind = EventKind::KeyDown, .key = Key::S};
+#if defined(__APPLE__)
+    key.modifiers.command = true;
+#else
+    key.modifiers.control = true;
+#endif
+    // act
+    controller.deliver(key);
+    // assert the platform primary chord invoked the command and claimed the key (§18.5)
+    EXPECT_EQ(runs, std::size_t{1});
+    EXPECT_EQ(controller.shortcut_invocations(), std::size_t{1});
+    EXPECT_EQ(root.deliveries, std::size_t{0});
+}
+
+TEST(ShortcutRoutingChecks, APhysicalCommandChordDoesNotTriggerAControlShortcut) {
+    // arrange an explicit control shortcut and a raw chord carrying only the command modifier (§18.5)
+    CommandRegistry commands;
+    auto save_owned = commands.declare("file.save", "Save");
+    Command& save = *save_owned;
+    std::size_t runs = 0;
+    save.set_action([&runs](const CommandInvocation&) { runs++; });
+    ASSERT_TRUE(commands.bind_shortcut(Shortcut{.key = Key::S, .modifiers = Modifiers{.control = true}}, "file.save"));
+    InputController controller;
+    RecordingNode root;
+    root.claims = true;
+    root.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{50.0f, 50.0f}));
+    controller.attach(root);
+    controller.set_command_registry(&commands);
+    Event key{.kind = EventKind::KeyDown, .key = Key::S};
+    key.modifiers.command = true;
+    // act
+    controller.deliver(key);
+    // assert the physical meta chord does not become the control shortcut and reaches the focused node (§18.5)
+    EXPECT_EQ(runs, std::size_t{0});
+    EXPECT_EQ(controller.shortcut_invocations(), std::size_t{0});
+    EXPECT_EQ(root.deliveries, std::size_t{1});
+    EXPECT_TRUE(key.handled);
 }
 
 TEST(ShortcutRoutingChecks, AnUnmodifiedAcceleratorRunsOnlyAfterTheCaretDeclines) {
@@ -2418,7 +2474,11 @@ TEST(ShortcutRoutingChecks, ADisabledCommandStillConsumesItsKey) {
     controller.set_command_registry(&commands);
     save.set_enabled(false);
     Event key{.kind = EventKind::KeyDown, .key = Key::S};
+#if defined(__APPLE__)
     key.modifiers.command = true;
+#else
+    key.modifiers.control = true;
+#endif
     // act
     controller.deliver(key);
     // assert the key does not fall through to another consumer, which would make a disabled item look live (§18.5)
@@ -2437,7 +2497,11 @@ TEST(ShortcutRoutingChecks, AnUnboundAcceleratorBelongsToTheCaret) {
     controller.attach(root);
     controller.set_command_registry(&commands);
     Event key{.kind = EventKind::KeyDown, .key = Key::S};
+#if defined(__APPLE__)
     key.modifiers.command = true;
+#else
+    key.modifiers.control = true;
+#endif
     // act
     controller.deliver(key);
     // assert a registry with no binding leaves the key exactly where it was (§18.5)
@@ -2462,7 +2526,11 @@ TEST(ShortcutRoutingChecks, TwoAcceleratorsIntoOneCommandContributeTwoHistoryEnt
     controller.set_command_registry(&commands);
     // act
     Event first{.kind = EventKind::KeyDown, .key = Key::S};
+#if defined(__APPLE__)
     first.modifiers.command = true;
+#else
+    first.modifiers.control = true;
+#endif
     controller.deliver(first);
     Event second{.kind = EventKind::KeyDown, .key = Key::F1};
     controller.deliver(second);

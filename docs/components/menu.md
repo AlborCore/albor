@@ -296,7 +296,10 @@ white card therefore leaves the toolbar and the menu bar grey, and an applicatio
 
 ## Shortcut display
 
-The item presents the one spelling the accelerator table owns:
+The item presents the one spelling the accelerator table owns. A shortcut declared with
+`Modifiers{.command = true}` names the platform primary accelerator modifier: `ShortcutTable::display`
+spells it `Cmd+S` on macOS and `Ctrl+S` on Windows and Linux, while raw input events keep `command`
+bound to the physical Command/Meta key:
 
 ```cpp
 const ShortcutTable& table = registry.shortcuts();

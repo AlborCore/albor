@@ -9798,7 +9798,11 @@ TEST(MenuChecks, OneCommandFeedsAMenuItemAButtonAndAnAccelerator) {
     EXPECT_EQ(item.label(), "Save");
     EXPECT_EQ(button.label(), "Save");
     EXPECT_EQ(item.shortcut_text(), registry.shortcuts().display(shortcut));
+#if defined(__APPLE__)
     EXPECT_EQ(item.shortcut_text(), "Cmd+S");
+#else
+    EXPECT_EQ(item.shortcut_text(), "Ctrl+S");
+#endif
     // act withholding permission on the one object disables both consumers (§18.7)
     command->set_enabled(false);
     // assert the menu row and the button report the same answer, because neither holds a copy (§18.7)
@@ -9910,8 +9914,13 @@ TEST(MenuChecks, AMenuWidensToTheWidestRowAndItsAccelerator) {
     Size intrinsic{};
     menu.measure(SizeConstraints::unconstrained(), intrinsic);
     // assert the menu widens to the label, the gap, the accelerator and both paddings (§8.2, §18.5)
+#if defined(__APPLE__)
     EXPECT_FLOAT_EQ(intrinsic.width, 200.0f + 24.0f + 50.0f + 24.0f + 8.0f);
     EXPECT_FLOAT_EQ(zoom_row.measured_size().width, 298.0f);
+#else
+    EXPECT_FLOAT_EQ(intrinsic.width, 200.0f + 24.0f + 60.0f + 24.0f + 8.0f);
+    EXPECT_FLOAT_EQ(zoom_row.measured_size().width, 308.0f);
+#endif
     // act the rows are measured tight at a card a fraction below the width the menu asked for (§5.2)
     const Size card{.width = intrinsic.width - 0.23f, .height = intrinsic.height};
     Size tight{};
@@ -9920,7 +9929,11 @@ TEST(MenuChecks, AMenuWidensToTheWidestRowAndItsAccelerator) {
     // assert the narrowed card does not change the height the accelerated row measured (§8.2)
     EXPECT_FLOAT_EQ(zoom_row.bounds().height, zoom_row.measured_size().height);
     // assert the accelerator the row presents is still the one the table spelled (§18.5)
+#if defined(__APPLE__)
     EXPECT_EQ(zoom_row.shortcut_text(), "Cmd+S");
+#else
+    EXPECT_EQ(zoom_row.shortcut_text(), "Ctrl+S");
+#endif
 }
 
 TEST(MenuChecks, AMenuKeepsEveryRowHeightWhenTheCardIsShorter) {
@@ -11345,7 +11358,11 @@ TEST(MenuChecks, AMenuRowTakesItsAcceleratorFromTheShortcutTable) {
     // act the row is adopted from the command and the table, with no explicit shortcut argument (§18.5)
     MenuItem& row = menu.add_item(*command, &registry.shortcuts());
     // assert the table spelled the accelerator the row presents (§18.5)
+#if defined(__APPLE__)
     EXPECT_EQ(row.shortcut_text(), "Cmd+S");
+#else
+    EXPECT_EQ(row.shortcut_text(), "Ctrl+S");
+#endif
 }
 
 TEST(MenuChecks, ACheckRowAnnouncesAndTogglesItsMark) {
@@ -12003,7 +12020,11 @@ TEST(MenuChecks, AChartCommandMenuActivatesItsNestedLeaf) {
     grid.set_checkable(true);
     grid.set_checked(true);
     // assert the accel, the disabled row and the marked row are the ones the consumer authored (§8.4, §18.5)
+#if defined(__APPLE__)
     EXPECT_EQ(zoom.shortcut_text(), "Cmd+1");
+#else
+    EXPECT_EQ(zoom.shortcut_text(), "Ctrl+1");
+#endif
     EXPECT_TRUE(out.visible());
     EXPECT_TRUE(out.disabled());
     EXPECT_TRUE(grid.checked());

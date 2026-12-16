@@ -75,6 +75,8 @@ from 2027-04-17, and a floor package built there would be rejected by the symbol
   without an input method would otherwise type nothing. Enter, tab and a control/alt/logo chord
   commit no text, because the tree routes them as named keys or accelerators. Both Linux adapters
   share the rule in `albor/platform/linux/common/input_normalization.cpp`.
+- Accelerators declared with the portable `command` modifier resolve to Control on Linux, because
+  desktop environments reserve Meta/Super chords; menus spell them `Ctrl+...` rather than `Cmd+...`.
 - The `xdg_wm_base` liveness ping is answered with a pong, so a compositor never marks the
   window unresponsive: KWin desaturates and titles such a window "Not Responding" after its
   timeout, which made a live 60 fps frame look frozen.
