@@ -1726,8 +1726,13 @@ namespace albor::compiler
 
     ValueType TypeChecker::type_expression(const Expression& expression, const Scope& scope, std::vector<std::string>& dependencies) {
         // a literal carries its own type, because its kind says what it is (§11.1)
-        if (const auto* literal = dynamic_cast<const LiteralExpression*>(&expression))
+        if (const auto* literal = dynamic_cast<const LiteralExpression*>(&expression)) {
+            // a physical length is surface-relative, so a binding depends on the scale that resolves it (§6, AD-27)
+            if (literal->kind == LiteralExpression::Kind::Length && literal->text.size() >= 3 && literal->text.compare(literal->text.size() - 3, 3, "phx") == 0 && !scope.in_draw && std::find(dependencies.begin(), dependencies.end(), SURFACE_SCALE_DEPENDENCY) == dependencies.end())
+                dependencies.push_back(std::string(SURFACE_SCALE_DEPENDENCY));
+            // the literal's kind decides its type, which the type rule below reads (§11.1)
             return type_literal(*literal);
+        }
         // a translation macro always produces a string, because that is what the catalog holds (§9.2)
         if (dynamic_cast<const TranslationExpression*>(&expression) != nullptr)
             return scalar(TypeKind::String);

@@ -26,11 +26,15 @@ field scrolls because something capped it, not because it was wrapped in a viewp
 | written | meaning |
 | --- | --- |
 | `12px` | **logical pixels** — the unit layout works in; scale with display density |
-| `12phx` | **physical device pixels** — lexed but refused by codegen (`E0502`); generated layouts use `px` only |
+| `12phx` | **physical device pixels** — a surface-relative length: resolved against the surface's scale factor when the binding evaluates, or at record time inside a `Canvas` draw block |
 
 `px` is the default choice. Properties that are lengths — `spacing`, `padding`, `font_size`,
-a `Canvas` extent, a viewport size — use logical pixels. The `phx` suffix is parsed but codegen
-refuses it today, so a 1-pixel hairline is authored in `px` and scaled by the surface.
+a `Canvas` extent, a viewport size — work in logical pixels. A `phx` value is never a build-time
+constant: the surface's scale turns it into logical pixels, so a `1phx` hairline stays one device
+pixel on every display, and a density change re-evaluates the binding that wrote it. A `Canvas`
+draw block resolves its `phx` arguments against the recorder's metrics when the command is
+recorded. A module-level `global` and a pure `fn` have no surface, so a `phx` literal there is
+refused with `E0502`; use `px` or pass a component binding.
 
 ## Containers
 

@@ -468,6 +468,11 @@ namespace albor::blend2d
         m_opacity = std::clamp(opacity, 0.0f, 1.0f);
     }
 
+    float Blend2DRenderContext::scale_factor() const {
+        // the surface ratio is the one the raster context scales logical points onto (§6.3, AD-27)
+        return m_device_scale;
+    }
+
     float Blend2DRenderContext::opacity() const {
         // the opacity is read back by content that composes its own on top of it (§6.1)
         return m_opacity;

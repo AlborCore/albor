@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cerrno>
 #include <charconv>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
@@ -1188,7 +1189,29 @@ namespace albor::devrt
         return factories().find(element) != factories().end();
     }
 
-    bool apply_property(UiNode& node, std::string_view element, std::string_view property, std::string_view value, const std::filesystem::path& asset_root) {
+    bool apply_property(UiNode& node, std::string_view element, std::string_view property, std::string_view value, const std::filesystem::path& asset_root, float surface_scale) {
+        // a marker check happens after a plain string escape, because a leading @ may be literal text (§12.1)
+        std::string resolved;
+        if (value.rfind(STRING_ESCAPE_PREFIX, 0) == 0) {
+            // the doubled prefix is unescaped to one @, which restores the string the author wrote (§12.1)
+            resolved.assign(value.substr(1));
+            value = resolved;
+        }
+        // a physical marker resolves against the surface ratio before any setter reads the number (§12.1, AD-27)
+        else if (value.rfind(PHYSICAL_VALUE_PREFIX, 0) == 0) {
+            // the physical number is parsed after the marker, because the marker carries the unit (§12.1, AD-27)
+            float physical = 0.0f;
+            if (!read_float(value.substr(PHYSICAL_VALUE_PREFIX.size()), physical))
+                return false;
+            // the value divides by the surface ratio, which turns physical pixels into logical ones (§12.1, AD-27)
+            const float scale = surface_scale > 0.0f ? surface_scale : 1.0f;
+            // the number is formatted in the c locale, which every setter reads back (§12.1)
+            char buffer[64];
+            std::snprintf(buffer, sizeof buffer, "%.9g", physical / scale);
+            // the resolved text replaces the marker, so the typed setters stay unaware of the marker (§12.1, AD-27)
+            resolved = buffer;
+            value = resolved;
+        }
         // the per element entry is tried first, because a property belongs to the element that declares it (§11.1)
         const std::string key = std::string(element) + "." + std::string(property);
         const auto found = setters().find(key);
@@ -1205,7 +1228,7 @@ namespace albor::devrt
         return common->second(node, value, asset_root);
     }
 
-    bool install_context_menu(UiNode& parent, const IrNode& definition, const std::filesystem::path& asset_root) {
+    bool install_context_menu(UiNode& parent, const IrNode& definition, const std::filesystem::path& asset_root, float surface_scale) {
         // only a field owns a declarative menu, because it is the first control with that capability (§8.3)
         auto* field = dynamic_cast<TextField*>(&parent);
         if (field == nullptr)
@@ -1213,7 +1236,7 @@ namespace albor::devrt
         // the definition is copied, because the IR frame the manifest was read from does not outlive the call (§12.1)
         auto declaration = std::make_shared<const IrNode>(definition);
         // the builder runs at open time, so it reads the current field and the static declaration (§8.3)
-        field->set_context_menu_builder([field, declaration, asset_root](Menu& menu) {
+        field->set_context_menu_builder([field, declaration, asset_root, surface_scale](Menu& menu) {
             // a hidden declaration opens nothing, which the preview and the compiled path agree on (§8.3)
             bool visible = true;
             for (const IrProperty& property : declaration->properties) {
@@ -1235,7 +1258,7 @@ namespace albor::devrt
                 if (property.name == "standard_items" || property.name == "visible")
                     continue;
                 // the property lands on the menu surface, or is dropped when the IR never carried it (§8.3)
-                static_cast<void>(apply_property(menu, "Menu", property.name, property.value, asset_root));
+                static_cast<void>(apply_property(menu, "Menu", property.name, property.value, asset_root, surface_scale));
             }
             // the standard group is the default, because a plain declaration still edits text (§8.3)
             bool standard = true;
@@ -1288,7 +1311,7 @@ namespace albor::devrt
                     MenuItem& item = menu.add_item(std::string{}, child.id);
                     // each static row property lands through the same table the layout path uses (§8.3)
                     for (const IrProperty& property : child.properties)
-                        static_cast<void>(apply_property(item, "MenuItem", property.name, property.value, asset_root));
+                        static_cast<void>(apply_property(item, "MenuItem", property.name, property.value, asset_root, surface_scale));
                 }
                 // a separator carries only its common visibility (§8.3)
                 else if (child.element == "MenuSeparator") {
@@ -1296,7 +1319,7 @@ namespace albor::devrt
                     MenuSeparator& separator = menu.add_separator();
                     // each written property is applied through the wildcard surface (§8.3)
                     for (const IrProperty& property : child.properties)
-                        static_cast<void>(apply_property(separator, "MenuSeparator", property.name, property.value, asset_root));
+                        static_cast<void>(apply_property(separator, "MenuSeparator", property.name, property.value, asset_root, surface_scale));
                 }
             }
         });

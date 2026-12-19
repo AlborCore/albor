@@ -354,6 +354,12 @@ recorder, all three native backends, the Blend2D reference and the parity suite 
 - A read back is bounded: `RenderSurface::read_pixels_for` and `RenderExecutor::flush_for` take a
   budget, and a surface that has not presented or whose device does not answer within it is
   refused. The three native backends bound their completion wait with the same deadline.
+- Lengths in the `.ui` language are logical pixels (`px`) by default, scaled by the surface's
+  `scale_factor`. A physical pixel literal (`phx`) is surface-relative, never a build-time constant:
+  codegen emits a resolution against the surface scale when the binding evaluates (re-evaluated
+  when the metrics change) and, inside a `Canvas` draw block, against the recorder's metrics when
+  the command is recorded. A module `global` and a pure `fn` have no surface, so a `phx` literal
+  there is refused with `E0502`, whose message names the rule and the `px` alternative.
 
 ---
 
@@ -670,3 +676,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.11 | 2026-12-14 | §8.3 records that the popup surface reserves the submenu extent, so a child card overlaps the parent card edge on top of it instead of being clamped over its rows and a press in the reserved room dismisses the popup (§18.2, #292). |
 | 1.12 | 2026-12-15 | §8.3 records the platform primary accelerator modifier: a shortcut's `command` resolves to Command on macOS and Control on Windows/Linux, raw event modifiers stay physical, and display spells the platform key (#348). |
 | 1.13 | 2026-12-19 | §9 records that every engine run is identified by its face content hash and draws as embedded outlines through the outline resolver, with no per-line platform font handle reaching a renderer; `ShapeSource::Platform` and the platform-outliner fallback are retired (#89). |
+| 1.14 | 2026-12-19 | §6 records the physical pixel length policy: `px` is logical, `phx` resolves against the surface scale when a binding evaluates or a Canvas draw command is recorded, and `E0502` refuses `phx` only in a module `global` or pure `fn`, which have no surface (#11). |

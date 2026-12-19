@@ -126,6 +126,11 @@ namespace albor::render
         return m_opacity;
     }
 
+    float AlborRenderContext::scale_factor() const {
+        // the surface ratio is the one the batch maps logical points onto (§6.3, AD-27)
+        return m_device_scale;
+    }
+
     void AlborRenderContext::push_layer(float opacity) {
         // the layer begins at the state the context stands at, which its pop returns to (§6.2)
         m_states.push_back(State{.transform = m_transform, .clip = m_clip, .clip_device = m_clip_device, .clip_scene = m_clip_scene, .opacity = m_opacity});

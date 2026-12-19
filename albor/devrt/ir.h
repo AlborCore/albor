@@ -10,6 +10,12 @@ namespace albor::devrt
     // the prefix an image property value carries, which tells it apart from a plain string (§12.1)
     inline constexpr std::string_view IMAGE_VALUE_PREFIX = "@image:";
 
+    // the prefix a physical length carries, which tells it apart from a resolved number (§12.1, AD-27)
+    inline constexpr std::string_view PHYSICAL_VALUE_PREFIX = "@phx:";
+
+    // the doubled prefix marks a plain string beginning with @, which keeps it apart from a marker (§12.1)
+    inline constexpr std::string_view STRING_ESCAPE_PREFIX = "@@";
+
     // one property the ir assigns, which a reload may apply (§12.1)
     struct IrProperty
     {

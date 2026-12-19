@@ -250,6 +250,18 @@ TEST(Blend2DRenderSurfaceChecks, AResizeChangesTheMetricsTheSurfacePresentsAt) {
     EXPECT_EQ(surface->metrics().pixel_size.width, 128u);
 }
 
+TEST(Blend2DRenderContextChecks, ReportsTheDeviceScaleForPhysicalLengths) {
+    // arrange a surface at two device pixels per logical point (§6.3, AD-27)
+    const std::unique_ptr<Blend2DRenderSurface> surface = Blend2DRenderSurface::create(scene_metrics(2.0f));
+    ASSERT_NE(surface, nullptr);
+    // act
+    RenderContext& context = surface->begin_frame();
+    // assert the context reports its surface ratio and resolves physical pixels onto logical ones (§6, AD-27)
+    EXPECT_FLOAT_EQ(context.scale_factor(), 2.0f);
+    EXPECT_FLOAT_EQ(context.logical_length(20.0f), 10.0f);
+    surface->end_frame();
+}
+
 TEST(Blend2DRenderContextChecks, ASaveCarriesTheStateBackToWhereItStood) {
     // arrange
     const std::unique_ptr<Blend2DRenderSurface> surface = Blend2DRenderSurface::create(scene_metrics(1.0f));

@@ -659,6 +659,19 @@ TEST(ShadowRasterChecks, AContextClampsAnOvershootOpacity) {
     surface->end_frame();
 }
 
+TEST(ShadowRasterChecks, AContextReportsTheSurfaceScaleForPhysicalLengths) {
+    // arrange a reference surface at two device pixels per logical point (§6.3, AD-27)
+    const WindowMetrics metrics = WindowMetrics::from_logical(Size{SURFACE_WIDTH, SURFACE_HEIGHT}, 2.0f);
+    auto surface = software::SoftwareRenderSurface::create(metrics);
+    ASSERT_NE(surface, nullptr);
+    // act
+    RenderContext& context = surface->begin_frame();
+    // assert the context reports its surface ratio and resolves physical pixels onto logical ones (§6, AD-27)
+    EXPECT_FLOAT_EQ(context.scale_factor(), 2.0f);
+    EXPECT_FLOAT_EQ(context.logical_length(20.0f), 10.0f);
+    surface->end_frame();
+}
+
 TEST(ShadowRasterChecks, AContextRefusesACastWithNoCanvas) {
     // arrange a scratch context over a refused raster, which absorbs draws into a pixel nobody reads (§6.2)
     const WindowMetrics refused = WindowMetrics::from_logical(Size{0.0f, 0.0f}, 1.0f);

@@ -388,16 +388,89 @@ component task_board {
     EXPECT_TRUE(has_code(diagnostics, "E0504"));
 }
 
-TEST(Codegen, APhysicalPixelLengthBlocksTheOutput) {
+TEST(Codegen, APhysicalPixelLengthResolvesAgainstTheSurface) {
     // arrange
     DiagnosticList diagnostics;
-    // a physical length needs the surface density, which a compiled build does not carry yet (AD-27)
-    const std::string_view source = "component C { Label { font_size: 20phx; } }";
+    // a physical length resolves against the surface density when the binding evaluates (AD-27)
+    const std::string_view source = "component C { Label { font_size: 3.5phx; } }";
     // act
     const std::vector<GeneratedFile> files = generate(source, diagnostics);
-    // assert
+    // assert the component generates instead of refusing the unit (AD-27)
+    EXPECT_TRUE(diagnostics.diagnostics().empty());
+    ASSERT_TRUE(has_file(files, "c.cpp"));
+    const GeneratedFile& cpp = file_named(files, "c.cpp");
+    // assert the emitted binding depends on the surface scale and resolves the physical length through it (AD-27)
+    EXPECT_TRUE(contains(cpp.content, "albor::SURFACE_SCALE_PROPERTY_ID"));
+    EXPECT_TRUE(contains(cpp.content, "logical_length(3.5f)"));
+}
+
+TEST(Codegen, APhysicalLengthInADrawBlockResolvesAtRecordTime) {
+    // arrange
+    DiagnosticList diagnostics;
+    // a draw block records its commands against the surface metrics the recorder owns (AD-27)
+    const std::string_view source = R"(
+component Meter {
+    Canvas {
+        width: 10px;
+        height: 10px;
+        draw: {
+            stroke_rect(0, 0, canvas_width, canvas_height, 1phx, #FFFFFF);
+        }
+    }
+}
+)";
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the physical stroke width resolves through the record context rather than a build-time number (AD-27)
+    EXPECT_TRUE(diagnostics.diagnostics().empty());
+    ASSERT_TRUE(has_file(files, "meter.cpp"));
+    const GeneratedFile& cpp = file_named(files, "meter.cpp");
+    EXPECT_TRUE(contains(cpp.content, "context.logical_length(1.0f)"));
+    // assert the draw block resolves at record time rather than binding the surface scale into the reactive graph (AD-27)
+    EXPECT_FALSE(contains(cpp.content, "SURFACE_SCALE_PROPERTY_ID"));
+}
+
+TEST(Codegen, APhysicalPixelLengthInAGlobalIsRefusedWithTheRule) {
+    // arrange
+    DiagnosticList diagnostics;
+    // a module global has no surface, so a physical length has nothing to resolve against (AD-27)
+    const std::string_view source = R"(
+global hairline: float = 1phx;
+component Ring { Column {} }
+)";
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the refusal still empties the output and reports E0502 (AD-27)
     EXPECT_TRUE(files.empty());
-    EXPECT_TRUE(has_code(diagnostics, "E0502"));
+    ASSERT_TRUE(has_code(diagnostics, "E0502"));
+    // assert the diagnostic states the surface rule and the logical alternative the author should write (AD-27)
+    bool names_surface = false;
+    bool names_px = false;
+    for (const Diagnostic& diagnostic : diagnostics.diagnostics()) {
+        if (diagnostic.code != "E0502")
+            continue;
+        names_surface = diagnostic.message.find("surface") != std::string::npos;
+        names_px = diagnostic.message.find("px") != std::string::npos;
+    }
+    EXPECT_TRUE(names_surface);
+    EXPECT_TRUE(names_px);
+}
+
+TEST(Codegen, APhysicalPixelLengthInAFunctionIsRefusedWithTheRule) {
+    // arrange
+    DiagnosticList diagnostics;
+    // a pure function has no surface either, so the same E0502 rule applies (AD-27)
+    const std::string_view source = R"(
+fn hairline(): float { return 1phx; }
+component Ring { Column {} }
+)";
+    // act
+    const std::vector<GeneratedFile> files = generate(source, diagnostics);
+    // assert the function is refused with E0502 and its message names the surface rule and px alternative (AD-27)
+    EXPECT_TRUE(files.empty());
+    ASSERT_TRUE(has_code(diagnostics, "E0502"));
+    EXPECT_NE(diagnostics.diagnostics().front().message.find("surface"), std::string::npos);
+    EXPECT_NE(diagnostics.diagnostics().front().message.find("px"), std::string::npos);
 }
 
 TEST(Codegen, ANativeElementBlocksTheOutput) {
@@ -871,7 +944,7 @@ component Beta { Column { spacing: 8px; } }
     // both facades stay separate, which is what a translation unit includes (§14.2)
     EXPECT_TRUE(contains(file_named(files, "alpha.h").content, "class Alpha final : public Component"));
     EXPECT_TRUE(contains(file_named(files, "beta.h").content, "class Beta final : public Component"));
-    // both implementations merge into one unit, which is the configured chunk (AD-03b)
+    // both implementations merge into the configured chunk unit (AD-03b)
     const GeneratedFile& chunk = file_named(files, "facades_0.cpp");
     EXPECT_TRUE(contains(chunk.content, "// generated group of components, do not edit (§14.2, AD-03b)"));
     EXPECT_TRUE(contains(chunk.content, "#include \"alpha.h\""));
@@ -927,11 +1000,11 @@ TEST(Codegen, AZeroChunkSizeFallsBackToPerComponentUnits) {
     EXPECT_FALSE(has_file(files, "facades_0.cpp"));
 }
 
-TEST(Codegen, ABreaksOnAPhysicalLengthDefault) {
-    // a default is scanned like an assignment, because its density is undefined (§11.3, AD-27)
+TEST(Codegen, APhysicalLengthDefaultBindsToTheSurfaceScale) {
+    // a default is bound like an assignment, because its physical length resolves against the surface (§11.3, AD-27)
     const std::string_view source = R"(
 component Ring {
-    in property<length> fat: 10phx;
+    in property<length> fat: 10.5phx;
     Column {}
 }
 )";
@@ -941,10 +1014,12 @@ component Ring {
     const SourceFile file = Parser(tokens, diagnostics).parse();
     const CheckedFile checked = TypeChecker(ElementCatalog::with_builtins(), diagnostics).check(file);
     const std::vector<GeneratedFile> files = generator.generate(checked);
-    // the physical length is rejected, which leaves nothing to generate (§11.3, AD-27)
-    ASSERT_EQ(diagnostics.count(), 1U);
-    EXPECT_STREQ(diagnostics.diagnostics().at(0).code.c_str(), "E0502");
-    EXPECT_TRUE(files.empty());
+    // the physical default binds to the surface scale instead of initialising a constant member (§11.3, AD-27)
+    ASSERT_EQ(diagnostics.count(), 0U);
+    ASSERT_TRUE(has_file(files, "ring.cpp"));
+    const GeneratedFile& cpp = file_named(files, "ring.cpp");
+    EXPECT_TRUE(contains(cpp.content, "albor::SURFACE_SCALE_PROPERTY_ID"));
+    EXPECT_TRUE(contains(cpp.content, "logical_length(10.5f)"));
 }
 
 TEST(Codegen, AEscapesControlBytesInsideAString) {

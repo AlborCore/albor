@@ -477,6 +477,24 @@ TEST(PreviewHostChecks, TheWrittenFontSizeIsApplied) {
     EXPECT_FLOAT_EQ(static_cast<Label*>(label)->font_size(), 18.0f);
 }
 
+TEST(PreviewHostChecks, APhysicalFontSizeResolvesAgainstTheSurfaceScale) {
+    // arrange an engine at double density and a label whose size is physical (§6, AD-27)
+    BindingEngine engine;
+    engine.set_surface_scale(2.0f);
+    const std::string source = R"UI(component Panel {
+    Label { font_size: 20phx; }
+})UI";
+    // act
+    preview::PreviewResult result = preview::build(source, engine);
+    // assert the physical size resolved to ten logical pixels against the engine's ratio (§9.1, AD-27)
+    ASSERT_NE(result.root, nullptr);
+    // the label is found by type (§12.2)
+    UiNode* label = find_first(*result.root, [](UiNode& node) { return dynamic_cast<Label*>(&node) != nullptr; });
+    // assert
+    ASSERT_NE(label, nullptr);
+    EXPECT_FLOAT_EQ(static_cast<Label*>(label)->font_size(), 10.0f);
+}
+
 TEST(PreviewHostChecks, TheWrittenSpacingIsApplied) {
     // arrange
     BindingEngine engine;

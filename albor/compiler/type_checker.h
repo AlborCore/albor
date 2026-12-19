@@ -16,6 +16,9 @@
 
 namespace albor::compiler
 {
+    // the dependency a binding declares when it resolves a physical length against the surface (§6, AD-27)
+    inline constexpr std::string_view SURFACE_SCALE_DEPENDENCY = "@surface_scale";
+
     // the checked tree shares the parser's expressions, because re-owning them would duplicate the whole ast (§11.1)
     using SharedExpression = std::shared_ptr<const Expression>;
 
