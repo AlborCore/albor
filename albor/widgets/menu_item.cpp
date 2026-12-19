@@ -152,8 +152,8 @@ namespace albor
         // a themed row takes the role colour the palette carries (§6.1)
         if (theme() != nullptr)
             label_color = resolve(theme()->palette().label_foreground, label_color);
-        // a disabled row is dimmed, because it stays visible but refuses activation (§18.2)
-        if (disabled())
+        // an unthemed disabled row keeps its inline fade, while a themed row reads its disabled role (§6.1)
+        if (disabled() && theme() == nullptr)
             label_color = Color::rgba(label_color.red * 0.55f, label_color.green * 0.55f, label_color.blue * 0.55f, label_color.alpha);
         // the effective inset and gutter are read once, because the leading column and the runs share them (§8.2)
         const float inset = padding();
@@ -199,8 +199,8 @@ namespace albor
         // a themed row takes the role colour the palette carries (§6.1)
         if (theme() != nullptr)
             mark_color = resolve(theme()->palette().label_foreground, mark_color);
-        // a disabled row dims the mark with the label, because the two are one state (§18.2)
-        if (disabled())
+        // an unthemed disabled row dims the mark with the label, because the two are one state (§18.2)
+        if (disabled() && theme() == nullptr)
             mark_color = Color::rgba(mark_color.red * 0.55f, mark_color.green * 0.55f, mark_color.blue * 0.55f, mark_color.alpha);
         // a check row draws the mark the platform uses for an independent toggle (§8.4)
         if (m_check_style == MenuItemCheckStyle::Check) {
@@ -252,8 +252,8 @@ namespace albor
         // a themed row takes the label role at reduced alpha, which is the same secondary text rule (§18.5)
         if (theme() != nullptr)
             color = resolve(theme()->palette().label_foreground, color);
-        // a disabled row fades the chevron with the label (§18.2)
-        if (disabled())
+        // an unthemed disabled row fades the chevron with the label (§18.2)
+        if (disabled() && theme() == nullptr)
             color = Color::rgba(color.red * 0.55f, color.green * 0.55f, color.blue * 0.55f, color.alpha);
         // the chevron sits at the trailing inset, centred on the row (§18.2)
         const float extent = std::max(2.0f, column * 0.45f);
@@ -336,6 +336,14 @@ namespace albor
             open_submenu();
         else
             activate(InvocationSource::Menu);
+    }
+
+    PointerFocusPolicy MenuItem::pointer_focus_policy() const {
+        // an authored policy wins, because a caller may opt in or out of pointer focus (§8.3)
+        if (pointer_focus_policy_authored())
+            return UiNode::pointer_focus_policy();
+        // the menu owns the row ring by default, so a pointer press must not take focus a second time (§8.3, §18.2)
+        return PointerFocusPolicy::None;
     }
 
     bool MenuItem::accepts_focus() const {
@@ -653,12 +661,12 @@ namespace albor
     }
 
     Color MenuItem::background() const {
-        // a disabled row draws no hover plate, because it cannot be chosen (§18.2)
-        if (disabled())
-            return Color::rgba(0.0f, 0.0f, 0.0f, 0.0f);
         // a themed row resolves the plate the design system names for its state (§6.1)
         if (theme() != nullptr)
             return resolve(theme()->palette().menu_item_plate, Color::rgba(0.0f, 0.0f, 0.0f, 0.0f));
+        // an unthemed disabled row draws no hover plate, because it cannot be chosen (§18.2)
+        if (disabled())
+            return Color::rgba(0.0f, 0.0f, 0.0f, 0.0f);
         // a pressed row is stronger than a hovered one, which is the state hierarchy §8.3 describes (§6.1)
         if (pressed())
             return Color::rgba(0.20f, 0.55f, 0.90f, 0.28f);

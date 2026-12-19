@@ -2836,6 +2836,72 @@ TEST(MainWindow, AKeyboardMenuTraversesAndActivatesThroughTheOwner) {
     EXPECT_TRUE(application.destroy_window(owner));
 }
 
+TEST(MainWindow, AKeyboardOpenedMenuTraversesIntoASubmenuAndActivatesItsLeaf) {
+    // arrange a focused button that opens a menu with a submenu from the keyboard (§8.3, §18.2)
+    InstalledScope scope;
+    albor::Application& application = albor::Application::instance();
+    albor::Button* host = nullptr;
+    albor::RootBuilder form = [&host](albor::BindingEngine& engine, albor::TextEngine& text) {
+        auto column = std::make_unique<albor::ColumnLayout>();
+        auto button = std::make_unique<albor::Button>(&engine, &text, "Chart");
+        host = button.get();
+        column->add_child(std::move(button));
+        return column;
+    };
+    const albor::WindowHandle owner = application.create_window(albor::WindowOptions{}, form);
+    ASSERT_TRUE(owner.valid());
+    application.pump();
+    albor::WindowStage* owner_stage = application.stage(owner);
+    ASSERT_NE(owner_stage, nullptr);
+    owner_stage->focus().request_focus(host, albor::FocusReason::Keyboard);
+    ASSERT_EQ(owner_stage->focus().focused(), host);
+    albor::WindowHandle popup{};
+    albor::MenuItem* more_row = nullptr;
+    albor::Menu* submenu = nullptr;
+    albor::MenuItem* first_leaf = nullptr;
+    albor::MenuItem* second_leaf = nullptr;
+    int activations = 0;
+    host->set_on_context_menu([&](albor::Point) {
+        // the popup carries the branch and leaves the leaf action for the keyboard route to run (§18.2)
+        popup = application.open_popup(
+            *host, albor::Rect::from_origin_size(albor::Point{10.0f, 10.0f}, albor::Size{120.0f, 40.0f}), albor::Size{300.0f, 200.0f},
+            [&](albor::BindingEngine& engine, albor::TextEngine& text) -> std::unique_ptr<albor::UiNode> {
+                auto built = std::make_unique<albor::Menu>(&engine, &text);
+                submenu = &built->add_submenu("More", "more_row");
+                first_leaf = &submenu->add_item("Reset View", "reset_row");
+                second_leaf = &submenu->add_item("Zoom In", "zoom_row");
+                second_leaf->set_on_activate([&activations] { activations++; });
+                more_row = dynamic_cast<albor::MenuItem*>(built->child_at(0));
+                return built;
+            },
+            albor::Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), [] {});
+    });
+    // act shift f10 opens the menu at the focused host (§8.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::F10, .modifiers = albor::Modifiers{.shift = true}});
+    ASSERT_TRUE(popup.valid());
+    ASSERT_NE(more_row, nullptr);
+    ASSERT_NE(submenu, nullptr);
+    ASSERT_NE(first_leaf, nullptr);
+    ASSERT_NE(second_leaf, nullptr);
+    // act down focuses the branch row and right opens its child (§8.3, §18.2)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_TRUE(more_row->focused());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowRight});
+    ASSERT_TRUE(submenu->visible());
+    ASSERT_TRUE(first_leaf->focused());
+    // act down moves to the nested leaf and return runs it (§8.3, §18.3)
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::ArrowDown});
+    ASSERT_TRUE(second_leaf->focused());
+    application.window(owner)->on_platform_event(albor::Event{.kind = albor::EventKind::KeyDown, .key = albor::Key::Return});
+    // assert the nested leaf ran once, the surface closed and the owner kept its focus (§5.1, §8.3)
+    EXPECT_EQ(activations, 1);
+    EXPECT_FALSE(application.window(popup)->visible());
+    EXPECT_EQ(owner_stage->focus().focused(), host);
+    // cleanup the popup and owner are both released (§5.1)
+    application.destroy_popup(popup);
+    EXPECT_TRUE(application.destroy_window(owner));
+}
+
 TEST(MainWindow, APointerOpenedMenuTraversesByKeyboard) {
     // arrange a button that opens a menu from a secondary press (§8.3)
     InstalledScope scope;
