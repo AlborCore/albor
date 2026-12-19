@@ -17,8 +17,8 @@
   - **Windows 10 1809 (build 17763) or later** with the Microsoft Visual C++ 2015-2022
     Redistributable.
   - **RHEL/AlmaLinux 9 or later** (glibc 2.34, GLIBCXX 3.4.29, CXXABI 1.3.13, Wayland 1.21) with the
-    Wayland, xkbcommon and Pango/Cairo/D-Bus development packages. Ubuntu 24.04 is the
-    current configuration; [Linux](linux.md) records the baseline and its container.
+    Wayland, xkbcommon, XCB, Vulkan and Pango/Cairo/D-Bus development packages. Ubuntu 24.04 is
+    the current configuration; [Linux](linux.md) records the baseline and its container.
 
   See [Status and platforms](status.md) for the build baselines and toolchains.
 - **No shader toolchain is needed to build** — the Metal, Direct3D and Vulkan shaders ship as
@@ -262,15 +262,17 @@ the next frame. That is the [binding model](concepts/bindings.md) in one sentenc
 
 Complete, buildable applications live in the repository's `examples/` directory:
 
-| example | what it demonstrates |
-| --- | --- |
-| `hello-window` | an empty window with no generated component |
-| `hello-world` | the same window through the default GPU target and through `albor-blend2d` |
-| `greeting` | a compiled `.ui` component with signals, labels and a timer |
-| `form` | the main-window facade and the alignment patterns of `widget_form.ui` |
-| `reactive-counter` | hand-written C++ components on the reactive property engine |
-| `chart` | a manifest-declared native component with custom rendering |
-| `commands` | one shared `Command` bound across button, menu row and shortcut |
+| example | what it demonstrates | platforms |
+| --- | --- | --- |
+| `hello-window` | an empty window with no generated component | macOS |
+| `hello-world` | the same window through the default GPU target and through `albor-blend2d` | macOS, Windows, Linux |
+| `greeting` | a compiled `.ui` component with signals, labels and a timer | macOS |
+| `form` | the main-window facade and the alignment patterns of `widget_form.ui` | macOS, Windows, Linux |
+| `reactive-counter` | hand-written C++ components on the reactive property engine | macOS |
+| `chart` | a manifest-declared native component with custom rendering | macOS |
+| `commands` | one shared `Command` bound across button, menu row and shortcut | macOS |
+| `vertical-slice` | the shared pages and shell controls assembled into one window | macOS, Windows |
+| `app-icon` | application icon and identity from generated assets | macOS, Windows, Linux |
 
 After `cmake --build --preset debug`, each example binary mirrors its source path under the
 build directory, for example:
@@ -279,7 +281,8 @@ build directory, for example:
 ./.build-debug/examples/hello-world/hello-world-albor
 ```
 
-The `greeting` example is macOS-only; most other examples build on every desktop platform.
+The table records each example's platform gate; `hello-world`, `form` and `app-icon` build on every
+desktop platform.
 
 ## Where to go next
 

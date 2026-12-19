@@ -355,10 +355,10 @@ design (BDG-03, BDG-04). See [Tooling](tooling.md#hot-reload) and
   [Status and platforms](status.md). On Windows the workflow pins the
   MSVC toolset (14.44) and SDK (10.0.22621.0); the Visual Studio 17.14 release named there is the
   matching image release, not an independently pinned input.
-- On Linux, the Wayland, xkbcommon and Pango/Cairo/D-Bus development packages. libdecor and
-  the Wayland protocol XMLs are vendored into the framework, so no libdecor package, plugin
-  directory or `wayland-protocols` package is needed. [Linux](linux.md) lists the packages
-  and the Alma 9 container.
+- On Linux, the Wayland, xkbcommon, XCB, Vulkan and Pango/Cairo/D-Bus development packages.
+  libdecor and the Wayland protocol XMLs are vendored into the framework, so no libdecor
+  package, plugin directory or `wayland-protocols` package is needed. [Linux](linux.md) lists
+  the packages and the Alma 9 container.
 - **No shader toolchain is needed to build.** The Metal `.metallib`, Direct3D `.dxbc` and
   Vulkan `.spv` are committed artifacts with stamps. Only a change to a shader source needs the
   matching compiler; see [Tooling](tooling.md#the-shaders).

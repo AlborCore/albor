@@ -12,10 +12,11 @@ This guide is the user-facing documentation of the framework. It grows with the 
 every new feature lands here alongside its code.
 
 !!! note "Status"
-    Albor is under heavy development. macOS, Windows and Linux (Wayland Tier 1, X11 Tier 2)
-    are implemented, with Metal, Direct3D 11 and Vulkan GPU backends. See
-    [Status and platforms](status.md) for what ships today, and the repository `README.md`
-    for the same table at the source.
+    Albor is in pre-release. macOS, Windows and Linux (Wayland Tier 1, X11 Tier 2) are
+    implemented, with Metal, Direct3D 11 and Vulkan GPU backends. The stable-tag blockers
+    are closed; the remaining contract gaps and enhancements are accepted pre-release
+    limitations. See [Status and platforms](status.md) for what ships today, and the
+    repository `README.md` for the same picture at the source.
 
 ## How this guide is organised
 
@@ -27,7 +28,7 @@ every new feature lands here alongside its code.
 - **[Consuming Albor](consuming.md)** — link the framework from another project, choose a
   renderer, and use the advanced composition targets.
 - **[The .ui language](ui-language/index.md)** — the complete language: components,
-  properties, expressions, types, handlers, control flow.
+  properties, expressions, types, fonts, handlers, control flow and tooltips.
 - **Concepts** — the cross-cutting machinery:
   [properties and bindings](concepts/bindings.md),
   [commands](concepts/commands.md),
@@ -38,20 +39,17 @@ every new feature lands here alongside its code.
   [application icons and identity](concepts/application-identity.md),
   [internationalization](concepts/i18n.md),
   [native components](concepts/native-components.md).
-- **Components** — one section per element the language ships: containers
-  ([Column](components/column.md), [Row](components/row.md),
-  [Padding](components/padding.md), [Stack](components/stack.md),
-  [Grid](components/grid.md), [Panel](components/panel.md),
-  [ScrollView](components/scroll-view.md), [ListBox](components/list-box.md)) and leaves
-  ([Label](components/label.md), [Button](components/button.md),
-  [ComboBox](components/combo-box.md), [TextField](components/text-field.md),
-  [Slider](components/slider.md), [CheckBox](components/checkbox.md),
-  [Canvas](components/canvas.md)).
+- **Components** — one section per element the language ships: the seventeen containers,
+  thirteen leaves and the declaration-only `ContextMenu`, listed in the
+  [catalogue](components/index.md#catalogue) — from [Column](components/column.md) and
+  [SizedBox](components/sized-box.md) through [Menu](components/menu.md) and
+  [TextField](components/text-field.md).
 - **[Tooling](tooling.md)** — the codegen driver, the dev runtime, the language server
   and how they are wired into a build.
 - **[Automation and MCP](automation.md)** — drive a running application by semantic
   identity: discovery, the MCP session, every command and message examples.
-- **[Status and platforms](status.md)** — what is implemented, what is planned.
+- **[Status and platforms](status.md)** — what ships today, support levels and accepted
+  pre-release limitations.
 - **[Linux](linux.md)** — the Wayland adapter, the dependencies, the container workflow and
   the headless Weston suite.
 

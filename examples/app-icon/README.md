@@ -30,7 +30,7 @@ application.set_application_id(std::string(albor::generated::APPLICATION_ID));
 | --- | --- |
 | Windows | the window icon in the title bar, Alt-Tab switcher and taskbar; the identity groups the taskbar button |
 | macOS | the application image in the Dock and the application switcher; there is no per-window title-bar icon, so any titled window's icon becomes the process image |
-| Linux Wayland | the toplevel `app_id`, which the compositor matches against a desktop entry |
+| Linux Wayland | the toplevel `app_id`, which the compositor matches against a desktop entry, and the `IconSet` through `xdg-toplevel-icon-v1` where the compositor advertises `xdg_toplevel_icon_manager_v1` |
 | Linux X11 | `WM_CLASS` and `_NET_WM_ICON`, which the window manager, taskbar and launcher read |
 
 ## What the application still packages
@@ -79,7 +79,8 @@ identity; `set_application_id` cannot replace it, so the two should agree.
 ### Linux — desktop entry and launcher icon
 
 The compositor resolves the launcher icon from the `.desktop` entry whose basename matches the
-toplevel `app_id`:
+toplevel `app_id`; the desktop entry remains required for the launcher icon, taskbar grouping and
+compositors without `xdg-toplevel-icon-v1`:
 
 ```ini
 # share/applications/org.albor.examples.appicon.desktop

@@ -1,8 +1,8 @@
 # Albor Framework Design
 
 **Status:** Audited contract. Linked from `AGENTS.md`, `README.md` and `docs/index.md`.
-**Version:** 1.8
-**Date:** 2026-12-11
+**Version:** 1.14
+**Date:** 2026-12-19
 **Scope:** Normative contract for framework code, platform parity, and feature acceptance.
 
 This document starts its own history here. It does not inherit, summarise, or rely on any earlier

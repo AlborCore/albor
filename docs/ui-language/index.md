@@ -89,6 +89,7 @@ the `.cpp`.
 | font family, weight, fallback, embedded registration | [Fonts](fonts.md) |
 | signals, `on_` blocks, the four handler statements | [Signals and handlers](handlers.md) |
 | `if`, `visible`, `Repeat` | [Control flow](control-flow.md) |
+| element tooltips and hover presentation | [Tooltips](tooltips.md) |
 | `ContextMenu` declarations on a capable control | [Components](components.md#contextmenu-declarations) |
 | `draw: { … }` blocks and their primitive calls | [Drawing in `.ui`: Canvas](../concepts/rendering.md#drawing-in-ui-canvas) |
 
