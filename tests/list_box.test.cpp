@@ -1029,6 +1029,8 @@ TEST(ListBoxChecks, ASelectedThemedListPaintsReadableRowsAndASelectionBand) {
             row->arrange(Rect::from_origin_size(Point{.x = 0.0f, .y = static_cast<float>(index) * 20.0f}, Size{.width = 300.0f, .height = 20.0f}));
     const WindowMetrics metrics = WindowMetrics::from_logical(Size{300.0f, 40.0f}, 1.0f);
     SceneBuilder builder;
+    // the resolver expands the platform label bytes into outlines, which a window stage installs (§6.4, AD-34)
+    builder.set_outline_resolver(text->glyph_outline_resolver());
     const std::shared_ptr<const FrameScene> scene = builder.build(box, metrics, Color::rgb(0.925f, 0.925f, 0.930f));
     auto surface = software::SoftwareRenderSurface::create(metrics);
     ASSERT_NE(surface, nullptr);

@@ -2143,7 +2143,7 @@ TEST(PictureRecorder, AnEmbeddedRunWithoutAResolverKeepsTheTextCommand) {
     ShapedRun::Line line;
     line.glyphs.push_back(ShapedGlyph{.id = 3u, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0u});
     TextLayout layout;
-    layout.run = ShapedRun::make({line}, 16.0f, 0x5eedu, ShapeSource::Embedded);
+    layout.run = ShapedRun::make({line}, 16.0f, 0x5eedu);
     PictureRecorder recorder;
     // act the run is recorded with no resolver, which keeps the legacy text command (§6.2)
     recorder.draw_text(layout, Point{0.0f, 0.0f}, Paint{});
@@ -2152,24 +2152,24 @@ TEST(PictureRecorder, AnEmbeddedRunWithoutAResolverKeepsTheTextCommand) {
     EXPECT_EQ(recorder.commands()[0].kind(), DrawCommandKind::Text);
 }
 
-TEST(PictureRecorder, APlatformRunNeverReachesTheResolver) {
-    // arrange a platform run whose line a renderer resolves by typeface rather than outline (§9.1)
+TEST(PictureRecorder, ARunWithoutAFontIdentityNeverReachesTheResolver) {
+    // arrange a run with no font identity, which cannot be turned into outlines by a resolver (§6.4)
     ShapedRun::Line line;
     line.glyphs.push_back(ShapedGlyph{.id = 3u, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0u});
     TextLayout layout;
-    layout.run = ShapedRun::make({line}, 16.0f, 0x5eedu, ShapeSource::Platform);
+    layout.run = ShapedRun::make({line}, 16.0f);
     std::size_t resolved = 0u;
     PictureRecorder recorder;
-    // the resolver counts every call, because a platform run must never reach it (§9.1)
+    // the resolver counts every call, because a run with no font identity must never reach it (§6.4)
     recorder.set_outline_resolver([&resolved](const GlyphOutlineKey&) {
-        // every call is counted, which the assertion below must see as zero (§9.1)
+        // every call is counted, which the assertion below must see as zero (§6.4)
         resolved++;
-        // the outline is unused, because a platform run stays a text command (§9.1)
+        // the outline is unused, because the run stays a text command (§6.2)
         return std::shared_ptr<const GlyphOutline>{};
     });
-    // act the platform run is recorded through the ordinary text call (§9.1)
+    // act the run is recorded through the ordinary text call (§6.2)
     recorder.draw_text(layout, Point{0.0f, 0.0f}, Paint{});
-    // assert the run stays a text command and the resolver was never asked (§9.1)
+    // assert the run stays a text command and the resolver was never asked (§6.4)
     ASSERT_EQ(recorder.commands().size(), 1u);
     EXPECT_EQ(recorder.commands()[0].kind(), DrawCommandKind::Text);
     EXPECT_EQ(resolved, 0u);
@@ -2184,7 +2184,7 @@ TEST(PictureRecorder, AnEmbeddedRunKeepsItsLinesAndRecorderState) {
     second.origin = Point{.x = 0.0f, .y = 32.0f};
     second.glyphs.push_back(ShapedGlyph{.id = 2u, .position = Point{.x = 4.0f, .y = 5.0f}, .cluster = 1u});
     TextLayout layout;
-    layout.run = ShapedRun::make({first, second}, 16.0f, 0x5eedu, ShapeSource::Embedded);
+    layout.run = ShapedRun::make({first, second}, 16.0f, 0x5eedu);
     const std::shared_ptr<const GlyphOutline> outline = std::make_shared<const GlyphOutline>(0x5eedu, 1u, 16.0f, GlyphOutlineData{.verbs = {PathVerb::MoveTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::Close}, .points = {Point{.x = 0.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 10.0f}, Point{.x = 0.0f, .y = 10.0f}}});
     PictureRecorder recorder;
     // the resolver answers every glyph, because the test checks placement rather than identity (§6.2)
@@ -2210,7 +2210,7 @@ TEST(PictureRecorder, AnEmptyOutlineIsNotRecorded) {
     line.glyphs.push_back(ShapedGlyph{.id = 1u, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0u});
     line.glyphs.push_back(ShapedGlyph{.id = 2u, .position = Point{.x = 10.0f, .y = 0.0f}, .cluster = 1u});
     TextLayout layout;
-    layout.run = ShapedRun::make({line}, 16.0f, 0x5eedu, ShapeSource::Embedded);
+    layout.run = ShapedRun::make({line}, 16.0f, 0x5eedu);
     const std::shared_ptr<const GlyphOutline> empty = std::make_shared<const GlyphOutline>(0x5eedu, 1u, 16.0f, GlyphOutlineData{});
     const std::shared_ptr<const GlyphOutline> outline = std::make_shared<const GlyphOutline>(0x5eedu, 2u, 16.0f, GlyphOutlineData{.verbs = {PathVerb::MoveTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::LineTo, PathVerb::Close}, .points = {Point{.x = 0.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 0.0f}, Point{.x = 10.0f, .y = 10.0f}, Point{.x = 0.0f, .y = 10.0f}}});
     PictureRecorder recorder;

@@ -127,13 +127,13 @@ namespace albor
     }
 
     void SceneRecorder::draw_text(const TextLayout& layout, Point origin, const Paint& paint) {
-        // an embedded run the platform renderer cannot hold expands into outlines instead (§15, AD-34)
-        if (layout.run != nullptr && layout.run->font_hash() != 0 && layout.run->shape_source() == ShapeSource::Embedded) {
-            // the expansion is the AD-34 path, and it is what makes embedded text reach a surface (§6.4)
+        // an engine run carries face bytes and expands into outlines when a resolver is installed (§15, AD-34)
+        if (layout.run != nullptr && layout.run->font_hash() != 0) {
+            // the expansion is the AD-34 path, and a recorder without a resolver refuses the run (§6.4)
             record_embedded_run(layout, origin, paint);
             return;
         }
-        // a platform run goes through the text command at the mapped origin, drawn by the typeface a renderer holds (§9.1)
+        // a run with no font identity goes through the text command at the mapped origin (§9.1)
         record(DrawCommand::text(layout, to_scene(origin), paint));
     }
 

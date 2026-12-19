@@ -21,7 +21,6 @@
 #include <unicode/utf8.h>
 
 #include "albor/core/file_bytes.h"
-#include "albor/render/font_handle.h"
 #include "albor/render/shaped_run.h"
 #include "albor/resources/embedded_font.h"
 #include "albor/text/line_break.h"
@@ -37,10 +36,10 @@ namespace albor::harfbuzz
         // one resolved face, which is the blob, face, font and metrics every family resolves to (§9.1, AD-34)
         struct ResolvedFace
         {
-            // the bytes the blob borrows, which the face reads without a file and a run keeps alive (§15, AD-34)
+            // the bytes the blob borrows, which the engine keeps alive for its whole life (§15, AD-34)
             std::shared_ptr<const std::vector<std::uint8_t>> bytes;
 
-            // the font a run draws from, which outlives this engine because a shaped run holds it (§9.1, AD-34)
+            // the outliner the engine owns, which walks a glyph's outline from those bytes (§9.1, AD-34)
             std::shared_ptr<const FontFace> outliner;
 
             // the blob wrapping those bytes (§9.1)
@@ -94,7 +93,7 @@ namespace albor::harfbuzz
             // a face with no glyph is unusable, so the font is never built over it (§9.1)
             if (resolved.face == nullptr || hb_face_get_glyph_count(resolved.face) == 0)
                 return resolved;
-            // the outliner is built over the same bytes, so a run outlives the engine that resolved it (§9.1, AD-34)
+            // the outliner is built over the same bytes, so the engine owns the walk for its life (§9.1, AD-34)
             resolved.outliner = HarfbuzzFontFace::create(resolved.bytes);
             // the units per em convert design units into logical pixels, and a zero would divide by nothing (§9.1, AD-27)
             if (hb_face_get_upem(resolved.face) > 0)
@@ -317,9 +316,9 @@ namespace albor::harfbuzz
         // a face that did not load leaves an engine that cannot shape (§9.1)
         if (!engine->ready())
             return nullptr;
-        // the renderer draws the platform typeface, because this engine resolved one (§9.1, AD-28)
+        // the engine requires the platform face it resolved, because it shapes from those bytes (§9.1, AD-28)
         engine->m_state->require_typeface = true;
-        // the resolved typeface is what the run carries for the renderer (§9.1, AD-28)
+        // the resolver is kept with the engine, so the platform typeface outlives the bytes read from it (§9.1, AD-28)
         engine->m_state->resolver = std::move(resolver);
         // the bytes join the registry, so a backend draws the run by content without a platform typeface (§15, AD-34)
         register_platform_bytes(engine->m_state->face, family, weight);
@@ -343,7 +342,7 @@ namespace albor::harfbuzz
         m_state->face = build_face(read_font_bytes(font_path));
         // the bytes are enough to draw, so a platform typeface is resolved only when the platform offers one (§9.1, AD-34)
         m_state->require_typeface = false;
-        // a resolved typeface still marks the run as one a backend resolves by content (§9.1, AD-34)
+        // the resolver is optional, because every run draws from the face's own bytes (§9.1, AD-34)
         resolve_typeface(family_name, weight);
     }
 
@@ -702,11 +701,9 @@ namespace albor::harfbuzz
         }
 
         // shape one row, splitting it into level runs shaped in their own direction and placed visually (§9.2)
-        ShapedRun::Line shape_row(const ResolvedFace& face, bool draws_platform, std::string_view text, const BidiParagraph* paragraph, std::size_t start, std::size_t end, float font_size, TextDirection direction) {
+        ShapedRun::Line shape_row(const ResolvedFace& face, std::string_view text, const BidiParagraph* paragraph, std::size_t start, std::size_t end, float font_size, TextDirection direction) {
             // the row carries the metrics of its line even when it holds no glyph, which a blank row needs (§9.1)
             ShapedRun::Line line;
-            // an embedded run carries no font, because the renderer draws its glyphs as outlines (§15, AD-34)
-            line.font = draws_platform ? FontHandle::from_face(face.outliner) : FontHandle{};
             // the baseline sits at the ascender, which is where every glyph of the line hangs from (§9.1)
             line.origin = Point{.x = 0.0f, .y = face.ascender * font_size};
             // the ascent of the line is the scaled ascender, which places the row's top (§9.1)
@@ -823,8 +820,6 @@ namespace albor::harfbuzz
         const auto cached = m_state->cache.find(lookup);
         if (cached != m_state->cache.end())
             return cached->second;
-        // the typeface is the engine's own only for its face, because a foreign face draws as outlines (§9.1, AD-34)
-        const void* typeface = face == &m_state->face && m_state->resolver != nullptr ? m_state->resolver->typeface() : nullptr;
         // the rows of the run, each of which the walk below stacks under the one before it (§8.2)
         std::vector<ShapedRun::Line> lines;
         // the ceiling bounds the run only when the caller asked for one below the unbounded sentinel (§8.2)
@@ -883,7 +878,7 @@ namespace albor::harfbuzz
                     // the candidate is measured over the glyphs it would draw, which drop its break byte (§8.2)
                     const std::size_t probe_end = trim_row_end(text, line_start, offset.first, true);
                     // the probe is the row the candidate would produce (§8.2)
-                    const ShapedRun::Line probe = shape_row(*face, typeface != nullptr, text, paragraph, line_start, probe_end, font_size, direction);
+                    const ShapedRun::Line probe = shape_row(*face, text, paragraph, line_start, probe_end, font_size, direction);
                     // a probe that fits is kept, and the first is always kept so the walk always advances (§8.2)
                     if (probe.width <= max_width || line_end == line_start) {
                         line_end = offset.first;
@@ -903,7 +898,7 @@ namespace albor::harfbuzz
             // the row draws the glyphs before its break, which keeps a newline out of the run (§9.1)
             const std::size_t content_end = trim_row_end(text, line_start, line_end, bounded);
             // the settled row is shaped over its glyph range, because the break byte is not a glyph (§9.1)
-            ShapedRun::Line row = shape_row(*face, typeface != nullptr, text, paragraph, line_start, content_end, font_size, direction);
+            ShapedRun::Line row = shape_row(*face, text, paragraph, line_start, content_end, font_size, direction);
             // the span ends at the break, so the next row starts where this one broke (§9.1)
             row.end_byte = line_end;
             // the row's baseline sits under every row before it, which stacks the rows down the run (§8.2)
@@ -934,8 +929,8 @@ namespace albor::harfbuzz
         const float first_descent = lines.front().descent;
         // the shaped run is what the render stage replays verbatim (§9.1, AD-18)
         TextLayout layout;
-        // the run replays its rows with the face's hash, drawing through a typeface or as outlines (§9.1, AD-18, AD-34)
-        layout.run = ShapedRun::make(std::move(lines), font_size, face->font_hash, typeface != nullptr ? ShapeSource::Platform : ShapeSource::Embedded);
+        // the run replays its rows with the face's hash, drawing as outlines through the resolver (§9.1, AD-18, AD-34)
+        layout.run = ShapedRun::make(std::move(lines), font_size, face->font_hash);
         // the size is the widest row by the stacked height of every row (§8.2)
         layout.size = Size{.width = widest, .height = total_height};
         // the ascent is the first row's, which a caller places content by (§9.1)

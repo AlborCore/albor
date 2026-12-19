@@ -3276,7 +3276,7 @@ TEST(DrawTextChecks, AReplayedEmbeddedPictureDrawsOutlines) {
     // arrange an embedded run whose line carries no typeface, which a raw text replay would skip (§9.1, AD-34)
     ShapedRun::Line line;
     line.glyphs.push_back(ShapedGlyph{.id = 1u, .position = Point{.x = 0.0f, .y = 0.0f}, .cluster = 0u});
-    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f, 0x5eedu, ShapeSource::Embedded);
+    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f, 0x5eedu);
     TextLayout layout;
     layout.run = run;
     layout.size = Size{10.0f, 10.0f};

@@ -153,8 +153,9 @@ TEST(DualEngineConformanceChecks, AFileEngineNeedsNoPlatformFamily) {
     const TextLayout measured = engine->measure("Albor", 0.0f, 16.0f);
     ASSERT_NE(measured.run, nullptr);
     EXPECT_TRUE(resources::FontRegistry::find_hash(measured.run->font_hash()) != nullptr);
-    // assert the run draws as outlines, because no platform face stands behind its family (§9.1, AD-34)
-    EXPECT_EQ(measured.run->shape_source(), ShapeSource::Embedded);
+    // assert the engine leaves the line handle empty, because the run draws from its registered bytes (§9.1, AD-34)
+    ASSERT_FALSE(measured.run->lines().empty());
+    EXPECT_FALSE(measured.run->lines().front().font.valid());
     // exit
     resources::FontRegistry::clear();
 }
@@ -990,10 +991,10 @@ TEST(RetainedPictureChecks, AnEmbeddedRunRecordsOutlinesAtRecordTime) {
     // the engine shapes from the registered bytes rather than a platform face (§15, AD-34)
     const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_embedded(FONT_FAMILY);
     ASSERT_NE(engine, nullptr);
-    // the run carries no platform typeface, which is the state the picture must preserve (§9.1, AD-34)
+    // the run carries no font handle, which is the state the picture must preserve (§9.1, AD-34)
     const TextLayout layout = engine->measure("Albor", 0.0f, 40.0f);
     ASSERT_NE(layout.run, nullptr);
-    ASSERT_EQ(layout.run->shape_source(), ShapeSource::Embedded);
+    EXPECT_FALSE(layout.run->lines().front().font.valid());
     harfbuzz::EmbeddedGlyphProvider provider;
     PictureRecorder recorder;
     // the resolver is installed, which is the seam a caller uses to make the picture portable (§6.2)
@@ -1009,6 +1010,31 @@ TEST(RetainedPictureChecks, AnEmbeddedRunRecordsOutlinesAtRecordTime) {
         EXPECT_EQ(command.kind(), DrawCommandKind::GlyphOutline);
     // assert the resolver was reached, because an empty picture would pass a weaker check (§6.2)
     EXPECT_EQ(provider.engine_count(), 1u);
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(RetainedPictureChecks, APlatformResolvedRunRecordsOutlinesAtRecordTime) {
+    // arrange a platform-resolved engine, whose run must expand without a per-line font handle (§9.1, AD-34)
+    resources::FontRegistry::clear();
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_platform("");
+    ASSERT_NE(engine, nullptr);
+    const TextLayout layout = engine->measure("Albor", 0.0f, 40.0f);
+    ASSERT_NE(layout.run, nullptr);
+    EXPECT_FALSE(layout.run->lines().front().font.valid());
+    ASSERT_NE(layout.run->font_hash(), 0u);
+    PictureRecorder recorder;
+    // the engine resolver expands the registered platform bytes, which is what makes the picture portable (§6.2, AD-34)
+    recorder.set_outline_resolver(engine->glyph_outline_resolver());
+    // act the run is recorded into the retained picture through the ordinary text call (§6.1)
+    recorder.draw_text(layout, Point{0.0f, 0.0f}, Paint{.fill = Color::rgb(1.0f, 1.0f, 1.0f)});
+    ResourceFactory factory;
+    const std::shared_ptr<const PictureResource> picture = factory.create_picture(recorder);
+    // assert the picture carries one outline per glyph rather than a raw text command (§6.2, AD-34)
+    ASSERT_NE(picture, nullptr);
+    EXPECT_EQ(picture->command_count(), layout.run->glyph_count());
+    for (const DrawCommand& command : picture->commands())
+        EXPECT_EQ(command.kind(), DrawCommandKind::GlyphOutline);
     // exit
     resources::FontRegistry::clear();
 }
@@ -1293,28 +1319,40 @@ TEST(EmbeddedTextCallerChecks, AnEmbeddedRunPutsInkOnTheSurfaceThroughTheOrdinar
     resources::FontRegistry::clear();
 }
 
-TEST(EmbeddedTextCallerChecks, ARunTheRendererCanDrawStillGoesThroughTheTextCommand) {
-    // arrange a run the renderer can draw, which is the path that must not change (§9.1, AD-28)
+TEST(EmbeddedTextCallerChecks, APlatformResolvedRunDrawsAsOutlinesThroughTheResolver) {
+    // arrange a platform-resolved run, which used to carry a per-line platform font handle (§9.1, AD-34)
     if (!has_font())
         GTEST_SKIP() << "no conformance font on this host";
+    resources::FontRegistry::clear();
     const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_platform("");
     ASSERT_NE(engine, nullptr);
     const TextLayout layout = engine->measure("Albor", 0.0f, 20.0f);
     ASSERT_NE(layout.run, nullptr);
-    // assert the run carries a registered identity, which is what lets a backend without the platform draw it (§15, AD-34)
+    // assert the engine leaves the line handle empty and registers the platform bytes by content hash (§15, AD-34)
+    ASSERT_FALSE(layout.run->lines().empty());
+    EXPECT_FALSE(layout.run->lines().front().font.valid());
     ASSERT_NE(layout.run->font_hash(), 0u);
-    ASSERT_TRUE(resources::FontRegistry::find_hash(layout.run->font_hash()) != nullptr);
+    EXPECT_TRUE(resources::FontRegistry::find_hash(layout.run->font_hash()) != nullptr);
     SceneBuilder builder;
+    // the composition root installs the engine resolver, which is what expands every run to outlines (§6.4, AD-34)
+    builder.set_outline_resolver(engine->glyph_outline_resolver());
     EmbeddedTextNode node;
     node.m_layout = layout;
-    // act
+    // act the run is recorded through the ordinary scene build (§6.1)
     const std::shared_ptr<const FrameScene> scene = builder.build(node, WindowMetrics::from_logical(Size{200.0f, 80.0f}, 1.0f), Color::rgb(0.0f, 0.0f, 0.0f));
     ASSERT_NE(scene, nullptr);
-    // assert the text command is still what a drawable run produces, because the fix must not touch it (§6.4)
+    // assert every glyph became an outline and no text command reaches the renderer (§6.4, AD-34)
+    std::size_t outlines = 0u;
     bool any_text = false;
-    for (const DrawCommand& command : scene->commands())
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() == DrawCommandKind::GlyphOutline)
+            outlines++;
         any_text = any_text || command.kind() == DrawCommandKind::Text;
-    EXPECT_TRUE(any_text);
+    }
+    EXPECT_EQ(outlines, layout.run->glyph_count());
+    EXPECT_FALSE(any_text);
+    // exit
+    resources::FontRegistry::clear();
 }
 
 TEST(EmbeddedTextCallerChecks, ARecorderWithoutAResolverDrawsNothingRatherThanSilently) {
@@ -1330,8 +1368,57 @@ TEST(EmbeddedTextCallerChecks, ARecorderWithoutAResolverDrawsNothingRatherThanSi
     recorder.draw_text(engine->measure("Albor", 0.0f, 40.0f), Point{0.0f, 0.0f}, {.fill = Color::rgba(1.0f, 1.0f, 1.0f, 1.0f)});
     // assert nothing was recorded, because a run drawn by no path is worse than one that is refused (§6.4)
     EXPECT_EQ(recorder.outline_command_count(), 0u);
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_NE(scene, nullptr);
+    EXPECT_TRUE(scene->commands().empty());
     // exit
     resources::FontRegistry::clear();
+}
+
+TEST(EmbeddedTextCallerChecks, APlatformResolvedRunWithoutAResolverRecordsNothing) {
+    // arrange a platform-resolved run recorded by a recorder with no resolver installed (§6.4, AD-34)
+    resources::FontRegistry::clear();
+    const std::unique_ptr<harfbuzz::HarfbuzzTextEngine> engine = harfbuzz::HarfbuzzTextEngine::create_platform("");
+    ASSERT_NE(engine, nullptr);
+    const TextLayout layout = engine->measure("Albor", 0.0f, 40.0f);
+    ASSERT_NE(layout.run, nullptr);
+    ASSERT_NE(layout.run->font_hash(), 0u);
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 80.0f}, 1.0f));
+    // act the run is drawn with no resolver installed (§6.4)
+    recorder.draw_text(layout, Point{0.0f, 0.0f}, {.fill = Color::rgba(1.0f, 1.0f, 1.0f, 1.0f)});
+    // assert the recorder refused the run rather than recording a text command (§6.4)
+    EXPECT_EQ(recorder.outline_command_count(), 0u);
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_NE(scene, nullptr);
+    EXPECT_TRUE(scene->commands().empty());
+    // exit
+    resources::FontRegistry::clear();
+}
+
+TEST(EmbeddedTextCallerChecks, ASceneRecorderKeepsATextCommandForARunWithNoFontIdentity) {
+    // arrange a run with no font identity and a recorder whose resolver must never be asked (§6.4)
+    ShapedRun::Line line;
+    line.glyphs.push_back(ShapedGlyph{.id = 1u, .position = Point{0.0f, 0.0f}, .cluster = 0u});
+    TextLayout layout;
+    layout.run = ShapedRun::make({line}, 16.0f);
+    layout.size = Size{10.0f, 10.0f};
+    std::size_t resolved = 0u;
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 80.0f}, 1.0f));
+    // the resolver counts every call, because a run with no identity must stay a text command (§6.4)
+    recorder.set_outline_resolver([&resolved](const GlyphOutlineKey&) {
+        // every call is counted, which the assertion below must see as zero (§6.4)
+        resolved++;
+        // the outline is unused, because the run stays a text command (§6.2)
+        return std::shared_ptr<const GlyphOutline>{};
+    });
+    // act the run is recorded through the ordinary text call (§6.2)
+    recorder.draw_text(layout, Point{0.0f, 0.0f}, Paint{.fill = Color::rgb(1.0f, 1.0f, 1.0f)});
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    ASSERT_NE(scene, nullptr);
+    // assert the scene carries one text command and the resolver was never asked (§6.4)
+    ASSERT_EQ(scene->commands().size(), 1u);
+    EXPECT_EQ(scene->commands()[0].kind(), DrawCommandKind::Text);
+    EXPECT_EQ(resolved, 0u);
 }
 
 TEST(EmbeddedTextCallerChecks, ThePipelineInstallsTheResolverAnApplicationGivesIt) {
@@ -1636,7 +1723,6 @@ TEST(GoldenCorpusChecks, TheVendoredLayoutMatchesTheCheckedInCorpus) {
         // assert the run carries the identity a renderer keys on, which is part of the recorded layout (§15, AD-34)
         ASSERT_NE(layout.run, nullptr);
         EXPECT_EQ(layout.run->font_hash(), engine->font_hash());
-        EXPECT_EQ(layout.run->shape_source(), ShapeSource::Embedded);
         EXPECT_EQ(layout.run->font_size(), 20.0f);
         // assert the metrics match the checked-in values exactly, because layout identity carries no tolerance (§15)
         EXPECT_EQ(layout.size.width, entry.width);
@@ -2545,7 +2631,7 @@ TEST(SoftwareTextChecks, ARunTheAtlasCannotResolveFallsBackToBlend2D) {
     // arrange a run whose font hash the build does not carry, which the atlas cannot rasterize (§6.3)
     ShapedRun::Line line;
     line.glyphs.push_back(ShapedGlyph{.id = 1u, .position = Point{0.0f, 0.0f}, .cluster = 0u});
-    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f, 999999u, ShapeSource::Embedded);
+    const std::shared_ptr<const ShapedRun> run = ShapedRun::make({line}, 16.0f, 999999u);
     const TextLayout layout{.run = run, .size = Size{20.0f, 20.0f}, .ascent = 16.0f, .descent = 4.0f};
     // act the run is drawn, and the atlas refuses it, so blend2d draws the fallback rather than dropping the text (§6.3)
     const std::unique_ptr<software::SoftwareRenderSurface> surface = software::SoftwareRenderSurface::create(WindowMetrics::from_logical(Size{80.0f, 40.0f}, 1.0f));
