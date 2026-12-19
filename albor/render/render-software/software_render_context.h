@@ -35,6 +35,7 @@ namespace albor::software
         [[nodiscard]] const Rect& clip() const override;
         void set_opacity(float opacity) override;
         [[nodiscard]] float opacity() const override;
+        [[nodiscard]] float scale_factor() const override;
         void push_layer(float opacity) override;
         void pop_layer() override;
         void draw_rect(const Rect& rect, const Paint& paint) override;

@@ -80,8 +80,10 @@ keys address it by ([Components](../ui-language/components.md#identity)).
 ## Units
 
 Length properties (`spacing`, `padding`, `font_size`, a viewport size, a canvas extent)
-use `px` — logical pixels that scale with display density. The `phx` suffix is lexed but
-refused by codegen today (`E0502`); see [Layout](../concepts/layout.md#units).
+work in `px` — logical pixels that scale with display density. A `phx` literal is a physical
+device pixel length resolved against the surface's scale factor when the binding evaluates or a
+`Canvas` draw command is recorded; it is refused with `E0502` only in a module `global` or pure
+`fn`, where there is no surface. See [Layout](../concepts/layout.md#units).
 
 ## Assignment is a binding
 

@@ -63,7 +63,7 @@ and, in a derived component, inherited names ([inheritance](components.md#inheri
 | `float` | a floating-point number; never narrows to int on its own |
 | `string` | text |
 | `color` | an RGBA colour |
-| `length` | a length literal (`12px` logical; `12phx` is parsed but refused by codegen, see [Layout](../concepts/layout.md)) |
+| `length` | a length literal (`12px` logical; `12phx` physical, resolved against the surface density, see [Layout](../concepts/layout.md)) |
 | `command` | a reference to a shared command object ([Commands](../concepts/commands.md)) |
 | `vector<T>` | an ordered collection of `T` |
 | `Snapshot<T>` | an immutable shared value handed across threads |

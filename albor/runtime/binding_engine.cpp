@@ -230,6 +230,28 @@ namespace albor
             mark_dirty(binding);
     }
 
+    float BindingEngine::surface_scale() const {
+        // the ratio is the one a frame installed from its metrics, or the identity before any frame (§6, AD-27)
+        return m_surface_scale;
+    }
+
+    void BindingEngine::set_surface_scale(float scale) {
+        // a non positive ratio cannot map logical pixels onto a surface, so the identity stands in (§6, AD-27)
+        const float resolved = scale > 0.0f ? scale : 1.0f;
+        // an unchanged ratio leaves every binding clean, which keeps a steady frame cheap (§6.1)
+        if (resolved == m_surface_scale)
+            return;
+        // the new ratio is stored before the notification, so dependents read the ratio they resolve against (§6, AD-27)
+        m_surface_scale = resolved;
+        // every binding that resolves a physical length re-evaluates against the new surface (§6, AD-27)
+        notify_changed(SURFACE_SCALE_PROPERTY_ID);
+    }
+
+    float BindingEngine::logical_length(float physical) const {
+        // a physical length divides by the surface ratio, because layout and paint work in logical pixels (§6, AD-27)
+        return m_surface_scale > 0.0f ? physical / m_surface_scale : physical;
+    }
+
     void BindingEngine::invalidate(BindingId binding) {
         // an animation presence write marks its own binding without walking the graph (AD-04d)
         mark_dirty(binding);

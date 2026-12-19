@@ -23,7 +23,6 @@ limitation of the pre-release, not a defect that may be raised by a change.
 | Issue | Pre-release | Rationale |
 | --- | --- | --- |
 | #7 manifest consistency suite | neither | delivered by `build/check-manifest-consistency.py`; no longer blocks stable |
-| #11 physical pixel lengths | accepted | AD-27 defers density to the surface; codegen refuses the unit deliberately |
 | #97 devrt/preview font-selection properties | accepted | Dev/Test tooling only, excluded from Release at link time |
 | #115–#116 sweep slab-split and `ear_clip` fallbacks | accepted | both fallbacks are confined to group fills and to the simple rect, rounded-rect and image contours that reach `ear_clip`; no known input paints a wrong region, and a non-simple contour must settle the refusal policy before it is introduced |
 | #121 HarfBuzz GPU glyph rasterizer | neither | the evaluation is a decision record that concluded against adoption; no code is expected and the issue is closed |

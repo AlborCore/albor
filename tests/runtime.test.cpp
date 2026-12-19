@@ -162,6 +162,49 @@ TEST(BindingEngine, AnEmptyEngineHasNoBindings) {
     EXPECT_EQ(engine.size(), 0u);
 }
 
+TEST(BindingEngine, APhysicalLengthResolvesAgainstTheSurfaceScale) {
+    // arrange
+    BindingEngine engine;
+    // assert a detached engine works at the identity ratio, which leaves a logical length unchanged (§6, AD-27)
+    EXPECT_FLOAT_EQ(engine.surface_scale(), 1.0f);
+    EXPECT_FLOAT_EQ(engine.logical_length(20.0f), 20.0f);
+    // act
+    engine.set_surface_scale(2.0f);
+    // assert a physical length divides by the surface ratio, which turns device pixels into logical ones (§6, AD-27)
+    EXPECT_FLOAT_EQ(engine.surface_scale(), 2.0f);
+    EXPECT_FLOAT_EQ(engine.logical_length(20.0f), 10.0f);
+    // act, assert a fractional ratio resolves the same way, because fractional scaling is a surface property (§6, AD-27)
+    engine.set_surface_scale(1.5f);
+    EXPECT_FLOAT_EQ(engine.logical_length(15.0f), 10.0f);
+    // act, assert a non-positive ratio falls back to the identity rather than dividing by zero (§6, AD-27)
+    engine.set_surface_scale(0.0f);
+    EXPECT_FLOAT_EQ(engine.surface_scale(), 1.0f);
+    EXPECT_FLOAT_EQ(engine.logical_length(20.0f), 20.0f);
+}
+
+TEST(BindingEngine, AScaleChangeNotifiesPhysicalLengthBindings) {
+    // arrange
+    BindingEngine engine;
+    (void)engine.begin_component();
+    const PropertyId target = engine.next_property_id();
+    float resolved = 0.0f;
+    // act a binding that resolves a physical length declares the surface scale as its dependency (§6, AD-27)
+    const BindingId binding = engine.bind(target, std::vector<PropertyId>{SURFACE_SCALE_PROPERTY_ID}, [&resolved, &engine] { resolved = engine.logical_length(20.0f); });
+    engine.settle();
+    // assert the first settle resolved the physical length at the identity ratio (§6, AD-27)
+    ASSERT_NE(binding, 0u);
+    EXPECT_FLOAT_EQ(resolved, 20.0f);
+    // act a new surface ratio notifies the dependent binding and re-resolves its value (§6, AD-27)
+    engine.set_surface_scale(2.0f);
+    // assert the dependent binding is dirty until the next settle, which recomputes it (§7.3, AD-27)
+    EXPECT_EQ(engine.dirty_count(), 1u);
+    engine.settle();
+    EXPECT_FLOAT_EQ(resolved, 10.0f);
+    // act, assert an unchanged ratio leaves the binding clean, which keeps a steady frame cheap (§6.1)
+    engine.set_surface_scale(2.0f);
+    EXPECT_EQ(engine.dirty_count(), 0u);
+}
+
 TEST(BindingEngine, BindingRegistersOneBinding) {
     // arrange
     BindingEngine engine;

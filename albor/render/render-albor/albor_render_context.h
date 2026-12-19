@@ -42,6 +42,8 @@ namespace albor::render
         void set_opacity(float opacity) override;
         [[nodiscard]] float opacity() const override;
 
+        [[nodiscard]] float scale_factor() const override;
+
         void push_layer(float opacity) override;
         void pop_layer() override;
 

@@ -77,6 +77,11 @@ namespace albor
         return m_opacity;
     }
 
+    float SceneRecorder::scale_factor() const {
+        // the metrics carry the density the scene is recorded for, so a physical length resolves against it (§6, AD-27)
+        return m_metrics.scale_factor > 0.0f ? m_metrics.scale_factor : 1.0f;
+    }
+
     void SceneRecorder::push_layer(float opacity) {
         // the layer begins at the state the recorder stands at, which its pop returns to (§6.2)
         save();

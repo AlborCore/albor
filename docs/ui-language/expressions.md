@@ -15,13 +15,16 @@ true                    // bool
 #0A82FF                 // colour: six hex digits, opaque
 #0A82FFCC               // colour: eight hex digits, with alpha
 12px                    // length: logical pixels, scale with display density
-12phx                   // length: parsed, but refused by codegen (E0502)
+12phx                   // length: physical device pixels, resolved against the surface density
 @image("logo.png")      // image: an embedded PNG beside the .ui file
 ```
 
 !!! note "Which unit when"
-    `px` is the unit the layout works in, and it scales with the display. `phx` is parsed but
-    codegen refuses it today, so a 1-pixel hairline is authored in `px`.
+    `px` is the unit the layout works in, and it scales with the display. `phx` is a physical
+    device pixel length: codegen resolves it against the surface's scale factor when the binding
+    evaluates, and inside a `Canvas` draw block when the command is recorded. A module `global`
+    or pure `fn` has no surface, so a `phx` literal there is refused with `E0502`; use `px` or
+    pass a component binding.
 
 ## Names
 

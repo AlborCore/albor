@@ -1,0 +1,38 @@
+import task;
+
+// the physical length fixture, which proves every emitted surface resolution compiles in its scope (AD-27)
+
+component PhysicalLength {
+    in property<length> hairline: 1phx;
+    inout property<float> offset: 0.0;
+    inout property<vector<Task>> tasks;
+
+    Column {
+        spacing: 2phx;
+
+        Label { text: "hairline"; font_size: 12phx; }
+
+        Button {
+            text: "press";
+            on_clicked: {
+                offset = 2phx;
+            }
+        }
+
+        if bool(2phx) {
+            Label { text: "shown"; }
+        }
+
+        Repeat(task in tasks) {
+            Label { text: task.title; font_size: 3phx; }
+        }
+
+        Canvas {
+            width: 20phx;
+            height: 10phx;
+            draw: {
+                stroke_rect(0, 0, canvas_width, canvas_height, 1phx, #FFFFFF);
+            }
+        }
+    }
+}

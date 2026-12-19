@@ -45,8 +45,14 @@ component Panel {
     // the negation case, whose sign is part of the value (§11.1)
     constexpr std::string_view NEGATIVE = "component Panel { Column { spacing: -4px; } }";
 
-    // the physical length case, which has no build time value (§11.1, AD-27)
+    // the physical length case, which travels as a surface-resolved marker (§11.1, AD-27)
     constexpr std::string_view PHYSICAL = "component Panel { Column { spacing: 4phx; } }";
+
+    // the negative physical length case, whose sign travels with the marker (§11.1, AD-27)
+    constexpr std::string_view PHYSICAL_NEGATIVE = "component Panel { Column { spacing: -4phx; } }";
+
+    // the marker text case, whose leading @ must survive as literal text rather than resolve as a length (§12.1)
+    constexpr std::string_view MARKER_TEXT = R"(component Panel { Label { text: "@phx:4"; } })";
 
     // the translucent colour case, whose alpha the reader does not take (§12.1)
     constexpr std::string_view TRANSLUCENT = "component Panel { Label { foreground: #FF000080; } }";
@@ -156,15 +162,40 @@ TEST(IrSerializerChecks, ANegativeLengthKeepsItsSign) {
     EXPECT_EQ(ir->properties.front().value, "-4");
 }
 
-TEST(IrSerializerChecks, APhysicalLengthIsRefusedRatherThanAppliedWrong) {
-    // arrange a physical length, which has no build time value (§11.1, AD-27)
+TEST(IrSerializerChecks, APhysicalLengthTravelsAsAPhysicalMarker) {
+    // arrange a physical length, which the dev runtime resolves against the surface (§11.1, AD-27)
     DiagnosticList diagnostics;
     const SourceFile file = parse(PHYSICAL, diagnostics);
     ASSERT_TRUE(diagnostics.diagnostics().empty());
-    // act, assert the property is dropped rather than written in a unit the reader cannot parse (§12.1)
+    // act the physical length serializes into an explicit marker the reader resolves (§12.1, AD-27)
     const std::optional<devrt::IrNode> ir = serialize_component(file.components.front());
     ASSERT_TRUE(ir.has_value());
-    EXPECT_TRUE(ir->properties.empty());
+    ASSERT_EQ(ir->properties.size(), 1u);
+    EXPECT_EQ(ir->properties.front().value, "@phx:4");
+}
+
+TEST(IrSerializerChecks, ANegativePhysicalLengthKeepsItsSignInTheMarker) {
+    // arrange a physical length written with a sign, which the reader parses as part of the marker (§11.1, AD-27)
+    DiagnosticList diagnostics;
+    const SourceFile file = parse(PHYSICAL_NEGATIVE, diagnostics);
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    // act the physical length serializes with its sign behind the marker (§12.1, AD-27)
+    const std::optional<devrt::IrNode> ir = serialize_component(file.components.front());
+    ASSERT_TRUE(ir.has_value());
+    ASSERT_EQ(ir->properties.size(), 1u);
+    EXPECT_EQ(ir->properties.front().value, "@phx:-4");
+}
+
+TEST(IrSerializerChecks, AStringBeginningWithTheMarkerIsEscaped) {
+    // arrange literal text that begins with the physical marker, which must stay text in the dev runtime (§12.1)
+    DiagnosticList diagnostics;
+    const SourceFile file = parse(MARKER_TEXT, diagnostics);
+    ASSERT_TRUE(diagnostics.diagnostics().empty());
+    // act the string doubles its leading @, so the reader cannot mistake it for a length (§12.1)
+    const std::optional<devrt::IrNode> ir = serialize_component(file.components.front());
+    ASSERT_TRUE(ir.has_value());
+    ASSERT_EQ(ir->properties.size(), 1u);
+    EXPECT_EQ(ir->properties.front().value, "@@phx:4");
 }
 
 TEST(IrSerializerChecks, ATranslucentColourIsRefusedRatherThanAppliedOpaque) {

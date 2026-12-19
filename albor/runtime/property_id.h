@@ -29,6 +29,9 @@ namespace albor
         return id.base != 0xFFFFFFFFu;
     }
 
+    // the reserved dependency a binding reads when it resolves a physical length against the surface (§6, AD-27)
+    inline constexpr PropertyId SURFACE_SCALE_PROPERTY_ID{.base = 0, .slot = 0};
+
     // the allocator that hands out component scoped property identifiers (§7.2, AD-04b)
     class PropertyIdAllocator
     {

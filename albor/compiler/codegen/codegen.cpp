@@ -776,8 +776,8 @@ namespace albor::compiler
             // reject a type codegen cannot translate, which is a native or a collection type (§11.3)
             void validate_type(const ValueType& type, const SourceSpan& span);
 
-            // walk one expression for physical lengths, which have no runtime density yet (§11.3, AD-27)
-            void scan_expression(const Expression& expression);
+            // walk one expression for physical lengths, rejecting them where no surface exists (§11.3, AD-27)
+            void scan_expression(const Expression& expression, bool surface_bound = true);
 
             // walk one expression for colour use, which decides the paint and print includes (§11.3)
             void scan_color(const Expression& expression);
@@ -1757,7 +1757,7 @@ namespace albor::compiler
                     validate_type(parameter, signal.span);
                 }
             }
-            // each default is scanned for physical lengths, because their density is undefined (§11.3, AD-27)
+            // each default is scanned for physical lengths, because they need a surface to resolve (§11.3, AD-27)
             for (const CheckedProperty& property : m_component.properties) {
                 // a default is scanned only when one exists, which an empty default skips (§11.3, AD-27)
                 if (property.has_default)
@@ -1775,8 +1775,8 @@ namespace albor::compiler
                     m_uses_image = m_uses_image || carries_image(global.type);
                     // the type is validated the same way, because a module value is checked like a property (§11.1)
                     validate_type(global.type, global.span);
-                    // the value is scanned for physical lengths, because their density is undefined (§11.3, AD-27)
-                    scan_expression(*global.value);
+                    // the global is scanned without a surface, because a module value resolves no density (§11.3, AD-27)
+                    scan_expression(*global.value, false);
                 }
             // the file-level functions are scanned too, because a body may embed an asset or name an image (§6.4)
             if (m_functions != nullptr)
@@ -1788,7 +1788,7 @@ namespace albor::compiler
                         m_uses_image = m_uses_image || carries_image(parameter.second);
                     // a body embeds the asset its return expression names, which the shared table reads once (§6.4)
                     if (function.return_value != nullptr)
-                        scan_expression(*function.return_value);
+                        scan_expression(*function.return_value, false);
                 }
             // the tree is walked, which finds a repeat, a native element or a physical length (§11.3)
             if (m_component.root != nullptr) {
@@ -1807,7 +1807,7 @@ namespace albor::compiler
         void ComponentEmitter::validate_node(const CheckedNode& node) {
             // a conditional materializes a body while its condition holds, so the condition is scanned (§11.1)
             if (node.kind == TreeNodeKind::Conditional) {
-                // the condition is scanned for physical lengths, because their density is undefined (§11.1, AD-27)
+                // the condition is scanned for physical lengths, because they need a surface to resolve (§11.1, AD-27)
                 if (node.condition != nullptr) {
                     scan_expression(*node.condition);
                     scan_color(*node.condition);
@@ -1863,7 +1863,7 @@ namespace albor::compiler
                 m_uses_image = m_uses_image || carries_image(assignment.type);
                 // the value type is rejected, because a native or a collection value cannot be built (§11.3)
                 validate_type(assignment.type, assignment.span);
-                // the value is scanned for physical lengths, because their density is undefined (§11.3, AD-27)
+                // the value is scanned for physical lengths, because they need a surface to resolve (§11.3, AD-27)
                 scan_expression(*assignment.value);
                 // the value is scanned for colour use, which the include set depends on (§11.3)
                 scan_color(*assignment.value);
@@ -1876,14 +1876,14 @@ namespace albor::compiler
                 for (const CheckedStatement& statement : handler.body) {
                     // an assignment carries its value, which is scanned (§11.3)
                     if (statement.value != nullptr) {
-                        // the value is scanned for physical lengths, because their density is undefined (§11.3, AD-27)
+                        // the value is scanned for physical lengths, because they need a surface to resolve (§11.3, AD-27)
                         scan_expression(*statement.value);
                         // the value is scanned for colour use, which the include set depends on (§11.3)
                         scan_color(*statement.value);
                     }
                     // an invocation carries its arguments, which are scanned in order (§11.3)
                     for (const SharedExpression& argument : statement.arguments) {
-                        // the argument is scanned for physical lengths, because their density is undefined (§11.3, AD-27)
+                        // the argument is scanned for physical lengths, which need a surface to resolve (§11.3, AD-27)
                         scan_expression(*argument);
                         // the argument is scanned for colour use, which the include set depends on (§11.3)
                         scan_color(*argument);
@@ -1913,7 +1913,7 @@ namespace albor::compiler
                     m_uses_image = m_uses_image || carries_image(assignment.type);
                     // the value type is rejected when it cannot be built (§11.3)
                     validate_type(assignment.type, assignment.span);
-                    // the value is scanned for physical lengths, because their density is undefined (§11.3)
+                    // the value is scanned for physical lengths, because they need a surface to resolve (§11.3)
                     scan_expression(*assignment.value);
                     // the value is scanned for colour and translation use, which the includes depend on (§11.3)
                     scan_color(*assignment.value);
@@ -1933,7 +1933,7 @@ namespace albor::compiler
                     for (const CheckedStatement& statement : handler.body) {
                         // an assignment carries a value, which is scanned (§11.3)
                         if (statement.value != nullptr) {
-                            // the value is scanned for physical lengths, because their density is undefined (§11.3)
+                            // the value is scanned for physical lengths, because they need a surface to resolve (§11.3)
                             scan_expression(*statement.value);
                             // the value is scanned for colour and translation use (§11.3)
                             scan_color(*statement.value);
@@ -2045,7 +2045,7 @@ namespace albor::compiler
             m_blocked = true;
         }
 
-        void ComponentEmitter::scan_expression(const Expression& expression) {
+        void ComponentEmitter::scan_expression(const Expression& expression, bool surface_bound) {
             // an embedded image is read here, before the include set and the output are fixed (§6.4)
             if (const auto* image = dynamic_cast<const ImageExpression*>(&expression)) {
                 // an image reaches the facade, which needs the handle header even without a property (§6.4)
@@ -2055,48 +2055,48 @@ namespace albor::compiler
                     // a missing asset empties the output, because the generated binding has no handle (§11.3)
                     m_blocked = true;
             }
-            // a physical length is reported, because its density is not known at build time (§11.3, AD-27)
-            if (const auto* literal = dynamic_cast<const LiteralExpression*>(&expression); literal != nullptr && literal->kind == LiteralExpression::Kind::Length && ends_with(literal->text, "phx")) {
-                // the problem points at the literal, because that is what carries the unit (§11.3, AD-27)
-                m_diagnostics.add(Diagnostic::Severity::Error, literal->span, "E0502", "a physical pixel length cannot be generated yet");
+            // a physical length resolves against the surface, so only a scope with no surface refuses it (§11.3, AD-27)
+            if (const auto* literal = dynamic_cast<const LiteralExpression*>(&expression); literal != nullptr && literal->kind == LiteralExpression::Kind::Length && ends_with(literal->text, "phx") && !surface_bound) {
+                // the message names the surface rule and the px alternative, so the author can choose (§11.3, AD-27)
+                m_diagnostics.add(Diagnostic::Severity::Error, literal->span, "E0502", "a physical pixel length resolves against the surface at record time and has no surface in a module global or function; use px or pass a component binding");
                 // the blocking flag is set, which empties the generated output (§11.3, AD-27)
                 m_blocked = true;
             }
             // a conversion wraps a value, which is walked behind it (§11.3)
             if (const auto* conversion = dynamic_cast<const ConversionExpression*>(&expression)) {
                 // the wrapped value is walked, because the whole expression is scanned (§11.3)
-                scan_expression(*conversion->value);
+                scan_expression(*conversion->value, surface_bound);
             }
             // a colour operation has two operands, which are both walked (§11.3)
             if (const auto* call = dynamic_cast<const CallExpression*>(&expression)) {
                 // every argument is walked in written order, because a bound operand is a dependency (§11.3, AD-04a)
                 for (const ExpressionPtr& argument : call->arguments)
-                    scan_expression(*argument);
+                    scan_expression(*argument, surface_bound);
             }
             // a binary application has two operands, which are both walked (§11.3)
             if (const auto* binary = dynamic_cast<const BinaryExpression*>(&expression)) {
                 // the left operand comes first, which is the written order (§11.3)
-                scan_expression(*binary->left);
+                scan_expression(*binary->left, surface_bound);
                 // the right operand follows, which is the written order (§11.3)
-                scan_expression(*binary->right);
+                scan_expression(*binary->right, surface_bound);
             }
             // a unary application has one operand, which is walked behind it (§11.3)
             if (const auto* unary = dynamic_cast<const UnaryExpression*>(&expression))
-                scan_expression(*unary->value);
+                scan_expression(*unary->value, surface_bound);
             // a grouping has an inner expression, which is walked behind it (§11.3)
             if (const auto* grouping = dynamic_cast<const GroupingExpression*>(&expression))
-                scan_expression(*grouping->inner);
+                scan_expression(*grouping->inner, surface_bound);
             // a bracketed list has elements, each of which is walked because the whole expression is scanned (§8.1)
             if (const auto* array = dynamic_cast<const ArrayExpression*>(&expression))
                 for (const ExpressionPtr& element : array->elements)
-                    scan_expression(*element);
+                    scan_expression(*element, surface_bound);
             // a field read walks its object, because the object may hold anything a scan must refuse (§11.2)
             if (const auto* access = dynamic_cast<const FieldAccessExpression*>(&expression))
-                scan_expression(*access->object);
+                scan_expression(*access->object, surface_bound);
             // a construction carries field values, which are walked because any may hold a length (§11.1)
             if (const auto* construction = dynamic_cast<const RecordConstructionExpression*>(&expression))
                 for (const ConstructionField& field : construction->fields)
-                    scan_expression(*field.value);
+                    scan_expression(*field.value, surface_bound);
         }
 
         void ComponentEmitter::scan_color(const Expression& expression) {
@@ -4762,10 +4762,22 @@ namespace albor::compiler
             // a colour is emitted as its constructor, which scales the channels (§11.3)
             if (literal.kind == LiteralExpression::Kind::Color)
                 return emit_color_literal(literal.text);
-            // a length is emitted as its number, because layout is logical and the surface owns the density (§11.3, AD-27)
+            // a length resolves against the surface or stays logical, since layout is logical (§11.3, AD-27)
             if (literal.kind == LiteralExpression::Kind::Length) {
-                // the trailing unit is removed, because only the logical number reaches the C++ (§11.3, AD-27)
+                // the trailing unit is removed, because only the number reaches the C++ (§11.3, AD-27)
                 std::string_view text = literal.text;
+                // a physical unit names the recorder or engine that resolves it against the surface (§11.3, AD-27)
+                if (ends_with(text, "phx")) {
+                    // the physical number loses its unit and reads as the length the surface resolves (§11.3, AD-27)
+                    text.remove_suffix(3);
+                    // a draw block resolves at record time through the recorder metrics (§6.4, AD-27)
+                    if (m_draw_extent)
+                        return "context.logical_length(" + shortest_float(parse_number(text)) + ")";
+                    // every other expression resolves through the engine that owns the surface ratio (§11.3, AD-27)
+                    const std::string engine = m_object.empty() ? "owner->engine()" : m_object + "->owner->engine()";
+                    // the call divides the physical number by the surface ratio the frame installed (§11.3, AD-27)
+                    return "(" + engine + "->logical_length(" + shortest_float(parse_number(text)) + "))";
+                }
                 // the two logical units spell the tail, which the number precedes (§11.3, AD-27)
                 if (ends_with(text, "px"))
                     text.remove_suffix(2);
@@ -4943,6 +4955,12 @@ namespace albor::compiler
                 // a comma joins the earlier ids, which is how an array initialiser reads (§13.3)
                 if (!out.empty())
                     out += ", ";
+                // a surface sentinel names the reserved scale dependency, which the engine keys on (§6, AD-27)
+                if (dependency == SURFACE_SCALE_DEPENDENCY) {
+                    // the reserved id is emitted without a property member, because no declaration owns it (§6, AD-27)
+                    out += "albor::SURFACE_SCALE_PROPERTY_ID";
+                    continue;
+                }
                 // the dependency id is the property member id, which the engine keys on (§13.3)
                 out += "m_" + property_name(dependency) + ".id()";
             }

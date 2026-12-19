@@ -76,6 +76,15 @@ namespace albor
         // mark every binding that depends on a property dirty, which a property write calls (§7.3)
         void notify_changed(PropertyId source);
 
+        // hand out the ratio the surface maps logical pixels onto, for bindings that resolve a physical length (§6, AD-27)
+        [[nodiscard]] float surface_scale() const;
+
+        // replace the surface ratio and notify the bindings that read a physical length (§6, AD-27)
+        void set_surface_scale(float scale);
+
+        // resolve a physical pixel length onto the logical pixels layout and paint use (§6, AD-27)
+        [[nodiscard]] float logical_length(float physical) const;
+
         // mark one binding dirty without a property change, which an animation presence write calls (AD-04d)
         void invalidate(BindingId binding);
 
@@ -170,5 +179,8 @@ namespace albor
 
         // whether the last settle found a cycle or spent its budget with work remaining (§7.3, AD-04c)
         bool m_cycle_detected = false;
+
+        // the ratio the surface maps logical pixels onto, which starts at the identity (§6, AD-27)
+        float m_surface_scale = 1.0f;
     };
 } // namespace albor

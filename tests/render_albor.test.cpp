@@ -976,6 +976,17 @@ TEST(AlborRenderContextChecks, TreatsANonPositiveDeviceScaleAsUnit) {
     EXPECT_EQ(context.device_transform(), Transform{});
 }
 
+TEST(AlborRenderContextChecks, ReportsTheDeviceScaleForPhysicalLengths) {
+    // arrange a context over a two-to-one surface (§6.3, AD-27)
+    FrameBatch batch;
+    const Rect extent = Rect::from_origin_size(Point{0.0f, 0.0f}, Size{100.0f, 80.0f});
+    // act
+    const AlborRenderContext context(batch, extent, 2.0f);
+    // assert the context reports its surface ratio and resolves physical pixels onto logical ones (§6, AD-27)
+    EXPECT_FLOAT_EQ(context.scale_factor(), 2.0f);
+    EXPECT_FLOAT_EQ(context.logical_length(20.0f), 10.0f);
+}
+
 TEST(AlborRenderContextShadowChecks, PlacesACastFromItsOwnSpaceUnderAShear) {
     // arrange a context standing under a shear, which slants every caster it draws (§6.2)
     FrameBatch batch;

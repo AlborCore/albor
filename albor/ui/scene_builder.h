@@ -55,6 +55,9 @@ namespace albor
         // override: read back the current opacity
         [[nodiscard]] float opacity() const override;
 
+        // override: hand out the ratio the recorded surface maps logical pixels onto (§6, AD-27)
+        [[nodiscard]] float scale_factor() const override;
+
         // override: begin a layer the later draws composite into, which restores this state at the matching pop
         void push_layer(float opacity) override;
 

@@ -54,6 +54,18 @@ namespace albor::compiler
             return std::string(buffer);
         }
 
+        // spell a plain string for the line oriented IR, escaping one that could look like a value marker (§12.1)
+        std::optional<std::string> string_value(std::string_view text) {
+            // a decoded string cannot carry a newline through a line oriented format, so it is refused (§12.1)
+            if (text.find('\n') != std::string::npos)
+                return std::nullopt;
+            // a string beginning with @ doubles its first character, so it survives the marker checks (§12.1)
+            if (!text.empty() && text.front() == '@')
+                return "@" + std::string(text);
+            // every other string is written as decoded, which is what the reader takes (§12.1)
+            return std::string(text);
+        }
+
         // turn one literal into the spelling the dev runtime's setters read, applying a written negation (§12.1)
         std::optional<std::string> literal_value(const LiteralExpression& literal, bool negative) {
             switch (literal.kind) {
@@ -65,15 +77,19 @@ namespace albor::compiler
                 // a truth word is read as written, and a negation is not a value the reader takes (§12.1)
                 return negative ? std::nullopt : std::optional<std::string>(literal.text);
             case LiteralExpression::Kind::String:
-                // a decoded string cannot carry a newline through a line oriented format, so it is refused (§12.1)
-                if (negative || literal.text.find('\n') != std::string::npos)
-                    return std::nullopt;
-                // the decoded text is the value the definition carries (§12.1)
-                return literal.text;
+                // a negation has no meaning for text, and the decoded string is escaped for the reader (§12.1)
+                return negative ? std::nullopt : string_value(literal.text);
             case LiteralExpression::Kind::Length: {
                 // the unit is dropped, because the reader takes the logical number (§12.1, AD-27)
                 std::string text = literal.text;
-                // a physical length has no build time value, so it is refused rather than applied wrong (§12.1, AD-27)
+                // a physical length keeps a marker, because the dev runtime resolves it against the surface (§12.1, AD-27)
+                if (text.size() >= 3 && text.compare(text.size() - 3, 3, "phx") == 0) {
+                    // the physical unit is removed, because the marker carries the unit for the reader (§12.1, AD-27)
+                    text.erase(text.size() - 3);
+                    // the physical value carries the written negation, because the reader parses a signed number (§12.1)
+                    return std::string(devrt::PHYSICAL_VALUE_PREFIX) + (negative ? "-" + text : text);
+                }
+                // a unit other than the two logical characters has no build time value (§12.1, AD-27)
                 if (text.size() < 2 || text.compare(text.size() - 2, 2, "px") != 0)
                     return std::nullopt;
                 // the two character unit is removed, which is what the reader parses (§12.1, AD-27)
@@ -267,8 +283,12 @@ namespace albor::compiler
                 if (literal == nullptr) {
                     // a translation is looked up before the named value sets, because it is a string (§9.2)
                     if (const auto* translation = dynamic_cast<const TranslationExpression*>(assignment.value.get())) {
+                        // the source text is escaped like any other string, so a leading marker survives (§12.1)
+                        const std::optional<std::string> source = string_value(translation->text);
+                        if (!source)
+                            continue;
                         // the source text is the default a reader sees without a catalogue (§9.2)
-                        ir.properties.push_back(devrt::IrProperty{.name = assignment.name, .value = translation->text});
+                        ir.properties.push_back(devrt::IrProperty{.name = assignment.name, .value = *source});
                         continue;
                     }
                 }
@@ -359,8 +379,12 @@ namespace albor::compiler
                 if (literal == nullptr) {
                     // a translation is looked up before the named value sets, because it is a string (§9.2)
                     if (const auto* translation = dynamic_cast<const TranslationExpression*>(assignment.value.get())) {
+                        // the source text is escaped like any other string, so a leading marker survives (§12.1)
+                        const std::optional<std::string> source = string_value(translation->text);
+                        if (!source)
+                            continue;
                         // the source text is the default a reader sees without a catalogue (§9.2)
-                        ir.properties.push_back(devrt::IrProperty{.name = assignment.name, .value = translation->text});
+                        ir.properties.push_back(devrt::IrProperty{.name = assignment.name, .value = *source});
                         continue;
                     }
                 }

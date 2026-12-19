@@ -66,6 +66,20 @@ namespace albor
         // read back the current opacity, which a test asserts against a test double (§6.1)
         [[nodiscard]] virtual float opacity() const = 0;
 
+        // hand out the ratio the surface maps logical pixels onto, which a surface context reports (§6, AD-27)
+        [[nodiscard]] virtual float scale_factor() const {
+            // a context with no surface of its own works at the identity ratio (§6, AD-27)
+            return 1.0f;
+        }
+
+        // resolve a physical pixel length onto the logical pixels commands record in (§6, AD-27)
+        [[nodiscard]] float logical_length(float physical) const {
+            // a physical length divides by the surface ratio, which is the recorder's density (§6, AD-27)
+            const float scale = scale_factor();
+            // a non positive ratio falls back to the identity, which keeps the draw finite (§6, AD-27)
+            return scale > 0.0f ? physical / scale : physical;
+        }
+
         // begin a layer the later draws composite into, which restores this state at the matching pop (§6.2)
         virtual void push_layer(float opacity) = 0;
 

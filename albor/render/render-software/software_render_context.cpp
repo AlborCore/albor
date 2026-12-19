@@ -128,6 +128,11 @@ namespace albor::software
         return m_inner.opacity();
     }
 
+    float SoftwareRenderContext::scale_factor() const {
+        // the surface ratio is the one the atlas rasterizes at, which the reference records against (§6.3, AD-27)
+        return m_scale;
+    }
+
     void SoftwareRenderContext::push_layer(float opacity) {
         // the layer is the blend2d context's, so its offscreen composite is the reference every backend matches (§6.2)
         m_inner.push_layer(opacity);

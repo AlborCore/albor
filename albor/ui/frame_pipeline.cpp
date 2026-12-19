@@ -38,6 +38,8 @@ namespace albor
     }
 
     std::shared_ptr<const FrameScene> FramePipeline::build_if_dirty(WindowMetrics metrics) {
+        // the surface ratio reaches the graph first, so a physical length resolves against this frame (§6, AD-27)
+        m_engine.set_surface_scale(metrics.scale_factor);
         // the reactive graph settles first, because a binding may have invalidated a node (§7.3, §6.1)
         m_engine.settle();
         // a clean tree needs no frame, so nothing is built (§6.1)
@@ -48,6 +50,8 @@ namespace albor
     }
 
     std::shared_ptr<const FrameScene> FramePipeline::build(WindowMetrics metrics) {
+        // the surface ratio reaches the graph first, so a physical length resolves against this frame (§6, AD-27)
+        m_engine.set_surface_scale(metrics.scale_factor);
         // the reactive graph settles before anything is recorded, because a binding may still be dirty (§7.3, §6.1)
         m_engine.settle();
         // a full-frame request is spent by this build, so a later frame is incremental again (§6.1)

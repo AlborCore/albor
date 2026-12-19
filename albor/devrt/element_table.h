@@ -31,11 +31,11 @@ namespace albor::devrt
     [[nodiscard]] bool known_element(std::string_view element);
 
     // apply one property assignment to a node, reporting whether it landed, because a name and a value are refused (§12.1)
-    bool apply_property(UiNode& node, std::string_view element, std::string_view property, std::string_view value, const std::filesystem::path& asset_root = {});
+    bool apply_property(UiNode& node, std::string_view element, std::string_view property, std::string_view value, const std::filesystem::path& asset_root = {}, float surface_scale = 1.0f);
 
     // name the element a live node was built from, which is empty for a node the closed set does not describe (§12.1)
     [[nodiscard]] std::string_view element_of(const UiNode& node);
 
     // install a declarative menu on a field, reporting whether the parent is a control that owns one (§8.3, §12.1)
-    bool install_context_menu(UiNode& parent, const IrNode& definition, const std::filesystem::path& asset_root = {});
+    bool install_context_menu(UiNode& parent, const IrNode& definition, const std::filesystem::path& asset_root = {}, float surface_scale = 1.0f);
 } // namespace albor::devrt

@@ -1650,6 +1650,17 @@ TEST(SceneRecorder, TheSceneCarriesTheMetricsItWasBuiltFor) {
     EXPECT_FLOAT_EQ(recorder.scene()->metrics().logical_size.width, 1024.0f);
 }
 
+TEST(SceneRecorder, APhysicalLengthResolvesAgainstTheSurfaceScale) {
+    // arrange a recorder for a two-to-one surface (§6, AD-27)
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{800.0f, 600.0f}, 2.0f));
+    // act a rectangle written in physical pixels resolves to half its logical extent before recording (§6, AD-27)
+    recorder.draw_rect(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{recorder.logical_length(20.0f), recorder.logical_length(20.0f)}), Paint{});
+    // assert the recorder reports the surface ratio and records the resolved logical geometry (§6, AD-27)
+    EXPECT_FLOAT_EQ(recorder.scale_factor(), 2.0f);
+    ASSERT_EQ(recorder.scene()->command_count(), 1u);
+    EXPECT_EQ(recorder.scene()->commands().front().bounds(), (Rect{0.0f, 0.0f, 10.0f, 10.0f}));
+}
+
 TEST(SceneRecorder, TheSceneCarriesTheBackgroundItWasGiven) {
     // arrange
     SceneRecorder recorder(WindowMetrics::from_logical(Size{800.0f, 600.0f}, 1.0f));
@@ -2367,6 +2378,34 @@ TEST(FramePipeline, BuildingProducesAFrame) {
     // assert
     ASSERT_NE(scene, nullptr);
     EXPECT_EQ(pipeline.frame_count(), 1u);
+}
+
+TEST(FramePipeline, ABuildInstallsTheSurfaceScaleBeforeSettling) {
+    // arrange an engine, pipeline and binding that resolves a physical length against the surface (§6.1, AD-27)
+    BindingEngine engine;
+    FramePipeline pipeline(engine, std::make_unique<TestNode>());
+    UiNode* root = &pipeline.root();
+    (void)engine.begin_component();
+    const PropertyId target = engine.next_property_id();
+    float resolved = 0.0f;
+    const BindingId binding = engine.bind(target, std::vector<PropertyId>{SURFACE_SCALE_PROPERTY_ID}, [&resolved, &engine, root] {
+        resolved = engine.logical_length(20.0f);
+        root->invalidate();
+    });
+    // act the first build installs the one-to-one ratio before the graph settles (§6.1, AD-27)
+    const std::shared_ptr<const FrameScene> scene = pipeline.build(WindowMetrics::from_logical(Size{800.0f, 600.0f}, 1.0f));
+    // assert the binding resolved the physical length against that surface ratio (§6, AD-27)
+    ASSERT_NE(scene, nullptr);
+    ASSERT_NE(binding, 0u);
+    EXPECT_FLOAT_EQ(engine.surface_scale(), 1.0f);
+    EXPECT_FLOAT_EQ(resolved, 20.0f);
+    // act a dirty build for a two-to-one surface updates the ratio before it settles the graph (§6.1, AD-27)
+    const std::shared_ptr<const FrameScene> scaled = pipeline.build_if_dirty(WindowMetrics::from_logical(Size{800.0f, 600.0f}, 2.0f));
+    // assert the binding re-resolved the physical length and its invalidation produced a rebuilt frame (§6, AD-27)
+    ASSERT_NE(scaled, nullptr);
+    EXPECT_EQ(pipeline.frame_count(), 2u);
+    EXPECT_FLOAT_EQ(engine.surface_scale(), 2.0f);
+    EXPECT_FLOAT_EQ(resolved, 10.0f);
 }
 
 TEST(FramePipeline, AnInvalidationRequestsAFrame) {

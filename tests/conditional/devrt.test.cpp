@@ -507,6 +507,60 @@ TEST(DevElementChecks, AnAssignmentIsTrimmedOfTheSpacingItWasWrittenWith) {
     EXPECT_TRUE(apply_property(*column, "Column", "padding", "\t4\n"));
 }
 
+TEST(DevElementChecks, APhysicalLengthResolvesAgainstTheSurfaceScale) {
+    // arrange a column, whose spacing is a float (§8.2)
+    BindingEngine engine;
+    TestTextEngine text;
+    std::unique_ptr<UiNode> column = create_node("Column", engine, text);
+    ASSERT_NE(column, nullptr);
+    // act the physical marker resolves at two device pixels per logical point (§12.1, AD-27)
+    const bool applied = apply_property(*column, "Column", "spacing", "@phx:4", {}, 2.0f);
+    // assert the spacing is the logical value the surface maps four physical pixels onto (§8.2, AD-27)
+    ASSERT_TRUE(applied);
+    EXPECT_FLOAT_EQ(static_cast<ColumnLayout*>(column.get())->gap(), 2.0f);
+}
+
+TEST(DevElementChecks, ANegativePhysicalMarkerKeepsItsSign) {
+    // arrange a column, whose spacing is a float (§8.2)
+    BindingEngine engine;
+    TestTextEngine text;
+    std::unique_ptr<UiNode> column = create_node("Column", engine, text);
+    ASSERT_NE(column, nullptr);
+    // act the negative physical marker resolves against two device pixels per logical point (§12.1, AD-27)
+    const bool applied = apply_property(*column, "Column", "spacing", "@phx:-4", {}, 2.0f);
+    // assert the sign survives the resolution, because the marker reads a signed number (§8.2, AD-27)
+    ASSERT_TRUE(applied);
+    EXPECT_FLOAT_EQ(static_cast<ColumnLayout*>(column.get())->gap(), -2.0f);
+}
+
+TEST(DevElementChecks, APlainStringStartingWithTheMarkerSurvives) {
+    // arrange a label whose literal text begins with the physical marker (§12.1)
+    BindingEngine engine;
+    TestTextEngine text;
+    std::unique_ptr<UiNode> label = create_node("Label", engine, text);
+    ASSERT_NE(label, nullptr);
+    // act the escaped string restores its single leading @ rather than resolving as a length (§12.1)
+    const bool applied = apply_property(*label, "Label", "text", "@@phx:4");
+    // assert the label shows the literal text the author wrote (§12.1)
+    ASSERT_TRUE(applied);
+    EXPECT_EQ(static_cast<Label*>(label.get())->text(), "@phx:4");
+}
+
+TEST(DevReloadChecks, APhysicalPropertyResolvesAgainstTheEngineScale) {
+    // arrange a reload fixture at two device pixels per logical point (§12.1, AD-27)
+    ReloadFixture fixture;
+    fixture.engine.set_surface_scale(2.0f);
+    std::unique_ptr<UiNode> root = std::make_unique<ColumnLayout>();
+    // act the definition carries a physical spacing and an escaped marker string (§12.1, AD-27)
+    const ReloadReport report = apply_reload(*root, *parse_ir("node Column id=root\n  prop spacing @phx:4\n  node Label id=title\n    prop text @@phx:4\n"), fixture.context);
+    // assert the reload added the label and resolved only the physical property (§12.1, AD-27)
+    ASSERT_EQ(report.added, 1u);
+    EXPECT_FLOAT_EQ(static_cast<ColumnLayout*>(root.get())->gap(), 2.0f);
+    UiNode* title = find_by_id(*root, "title");
+    ASSERT_NE(title, nullptr);
+    EXPECT_EQ(static_cast<Label*>(title)->text(), "@phx:4");
+}
+
 TEST(DevElementChecks, EveryTypedPropertyRefusesAValueItCannotHold) {
     // arrange the engines a window owns, which is what a rebuilt node is built over (§8.1, §9.1)
     BindingEngine engine;

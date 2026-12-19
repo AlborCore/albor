@@ -55,36 +55,40 @@ namespace albor::preview
     namespace
     {
         // the number a written literal spells, which is the same reading codegen performs (§11.3, AD-27)
-        double number_of(const compiler::LiteralExpression& literal) {
+        double number_of(const compiler::LiteralExpression& literal, float surface_scale) {
             // a length carries a unit tail, which the checker validated and codegen strips (§11.3, AD-27)
             std::string_view text = literal.text;
+            // a physical unit divides by the surface ratio, which turns device pixels into logical ones (§11.3, AD-27)
+            const bool physical = text.size() >= 3 && text.substr(text.size() - 3) == "phx";
             // either unit is trimmed, because only the number reaches the runtime (§11.3, AD-27)
-            if (text.size() >= 2 && (text.substr(text.size() - 2) == "px" || text.substr(text.size() - 2) == "phx"))
-                text.remove_suffix(2);
+            if (physical || (text.size() >= 2 && text.substr(text.size() - 2) == "px"))
+                text.remove_suffix(physical ? 3 : 2);
             // the remainder is the number, which is what a length resolves to (§11.3, AD-27)
-            return std::strtod(std::string(text).c_str(), nullptr);
+            const double number = std::strtod(std::string(text).c_str(), nullptr);
+            // a logical length is already logical, while a physical one divides by the ratio (§11.3, AD-27)
+            return physical ? number / (surface_scale > 0.0f ? surface_scale : 1.0f) : number;
         }
 
         // the number an expression spells, including a written negation or grouping, which a preview can resolve (§12.2)
-        bool number_of_expression(const compiler::Expression& expression, double& result) {
+        bool number_of_expression(const compiler::Expression& expression, double& result, float surface_scale) {
             // a literal is the common case, because a preview shows the author's static values (§12.2)
             if (const auto* literal = dynamic_cast<const compiler::LiteralExpression*>(&expression); literal != nullptr) {
                 // the literal text is the number, with any length suffix removed by the shared reader (§12.2)
-                result = number_of(*literal);
+                result = number_of(*literal, surface_scale);
                 return true;
             }
             // a negation flips the operand, because the parser keeps the sign outside the literal (§11.1)
             if (const auto* unary = dynamic_cast<const compiler::UnaryExpression*>(&expression); unary != nullptr && unary->op == compiler::UnaryOperator::Negate)
-                return number_of_expression(*unary->value, result) ? (result = -result, true) : false;
+                return number_of_expression(*unary->value, result, surface_scale) ? (result = -result, true) : false;
             // a grouping is transparent to the number, because the parentheses change no value (§11.1)
             if (const auto* grouping = dynamic_cast<const compiler::GroupingExpression*>(&expression); grouping != nullptr)
-                return number_of_expression(*grouping->inner, result);
+                return number_of_expression(*grouping->inner, result, surface_scale);
             // an arithmetic application resolves when both operands are static (§12.2)
             if (const auto* binary = dynamic_cast<const compiler::BinaryExpression*>(&expression); binary != nullptr) {
                 // both operands must resolve, because a binding has no preview value (§12.2)
                 double left = 0.0;
                 double right = 0.0;
-                if (!number_of_expression(*binary->left, left) || !number_of_expression(*binary->right, right))
+                if (!number_of_expression(*binary->left, left, surface_scale) || !number_of_expression(*binary->right, right, surface_scale))
                     return false;
                 // the operator decides the result, which mirrors the compiled arithmetic (§11.1)
                 switch (binary->op) {
@@ -116,17 +120,6 @@ namespace albor::preview
             }
             // anything else is a binding, which the preview does not evaluate (§12.2)
             return false;
-        }
-
-        // report whether a written length used the physical suffix, which the framework refuses (§8.2, AD-27)
-        bool physical(const compiler::CheckedAssignment& assignment) {
-            // the value is read as a literal, because only a literal carries a unit (§8.2)
-            const auto* literal = dynamic_cast<const compiler::LiteralExpression*>(assignment.value.get());
-            // a value that is not a literal has no unit (§8.2)
-            if (literal == nullptr)
-                return false;
-            // the physical suffix is what the checker rejects, so a preview must not draw it (§8.2, AD-27)
-            return literal->text.size() >= 3 && literal->text.substr(literal->text.size() - 3) == "phx";
         }
 
         // the static text an expression spells, which a preview can resolve without a binding (§12.2)
@@ -197,9 +190,9 @@ namespace albor::preview
         }
 
         // build the static menu a preview shows from a declaration, which carries structure and labels only (§8.3)
-        std::function<void(Menu&)> context_menu_builder(TextField* field, std::shared_ptr<const compiler::CheckedNode> declaration) {
+        std::function<void(Menu&)> context_menu_builder(TextField* field, std::shared_ptr<const compiler::CheckedNode> declaration, float surface_scale) {
             // the builder captures the field and the immutable declaration, because it runs after the build (§8.3)
-            return [field, declaration = std::move(declaration)](Menu& menu) {
+            return [field, declaration = std::move(declaration), surface_scale](Menu& menu) {
                 // a hidden declaration opens nothing, which the compiled builder also decides at open time (§8.3)
                 bool visible = true;
                 if (const compiler::CheckedAssignment* assignment = assignment_named(*declaration, "visible"); assignment != nullptr)
@@ -216,7 +209,7 @@ namespace albor::preview
                         continue;
                     // a non numeric card property has no preview value, which the default keeps (§12.2)
                     double number = 0.0;
-                    if (!number_of_expression(*assignment.value, number))
+                    if (!number_of_expression(*assignment.value, number, surface_scale))
                         continue;
                     // the padding, the gap, the radius, the hairline and the ceiling are the numbers a card carries (§8.2)
                     if (assignment.name == "padding")
@@ -454,6 +447,8 @@ namespace albor::preview
 
         // build one node from a checked element, which instantiates the real widget (§12.2)
         std::unique_ptr<UiNode> instantiate(const compiler::CheckedNode& node, BindingEngine& engine, TextEngine* text_engine, const std::filesystem::path& source_path) {
+            // the engine carries the surface ratio the preview resolves a physical length against (§6, AD-27)
+            const float surface_scale = engine.surface_scale();
             // the widget is built by element name, which is the whole of the factory (§12.2)
             std::unique_ptr<UiNode> built;
             // the containers are layouts, which take no engine (§8)
@@ -524,7 +519,7 @@ namespace albor::preview
                 for (const compiler::CheckedAssignment& assignment : node.assignments) {
                     // only a static bound can be applied here, because a preview evaluates no binding (§12.2)
                     double number = 0.0;
-                    if (!number_of_expression(*assignment.value, number) || (assignment.name != "min" && assignment.name != "max" && assignment.name != "step"))
+                    if (!number_of_expression(*assignment.value, number, surface_scale) || (assignment.name != "min" && assignment.name != "max" && assignment.name != "step"))
                         continue;
                     // the authored range and step land before the value they contain (§8)
                     if (assignment.name == "min")
@@ -537,9 +532,6 @@ namespace albor::preview
             }
             // each written assignment is applied, which is what makes the preview show the author's values (§12.2)
             for (const compiler::CheckedAssignment& assignment : node.assignments) {
-                // a physical length is skipped, because the checker refuses one (§8.2, AD-27)
-                if (physical(assignment))
-                    continue;
                 // a text field takes its styled ranges before the other text properties apply (§9.1)
                 if (auto* field = dynamic_cast<TextField*>(built.get()); field != nullptr && assignment.name == "decorations") {
                     // the static ranges are what the preview paints, because it evaluates no binding (§12.2)
@@ -558,7 +550,7 @@ namespace albor::preview
                 if (auto* menu = dynamic_cast<Menu*>(built.get()); menu != nullptr) {
                     // a non numeric card property has no preview value, which the default keeps (§12.2)
                     double number = 0.0;
-                    if (!number_of_expression(*assignment.value, number))
+                    if (!number_of_expression(*assignment.value, number, surface_scale))
                         continue;
                     // the inset, the gap, the radius, the hairline and the ceiling are the numbers a card carries (§8.2)
                     if (assignment.name == "padding")
@@ -625,19 +617,19 @@ namespace albor::preview
                         continue;
                     // a column takes its gap, which is the space between children (§8.2)
                     if (auto* column = dynamic_cast<ColumnLayout*>(built.get()))
-                        column->set_gap(static_cast<float>(number_of(*numeric)));
+                        column->set_gap(static_cast<float>(number_of(*numeric, surface_scale)));
                     // a row takes the same gap in the other axis (§8.2)
                     else if (auto* row = dynamic_cast<RowLayout*>(built.get()))
-                        row->set_gap(static_cast<float>(number_of(*numeric)));
+                        row->set_gap(static_cast<float>(number_of(*numeric, surface_scale)));
                     // a grid takes the same gap between its cells (§8.2)
                     else if (auto* grid = dynamic_cast<GridLayout*>(built.get()))
-                        grid->set_gap(static_cast<float>(number_of(*numeric)));
+                        grid->set_gap(static_cast<float>(number_of(*numeric, surface_scale)));
                     // a radio group takes its gap between choices (§8.2)
                     else if (auto* group = dynamic_cast<RadioGroup*>(built.get()))
-                        group->set_spacing(static_cast<float>(number_of(*numeric)));
+                        group->set_spacing(static_cast<float>(number_of(*numeric, surface_scale)));
                     // a panel takes the gap between its stacked children (§8.2)
                     else if (auto* panel = dynamic_cast<Panel*>(built.get()))
-                        panel->set_spacing(static_cast<float>(number_of(*numeric)));
+                        panel->set_spacing(static_cast<float>(number_of(*numeric, surface_scale)));
                 }
                 // the shape a grid was written with, which decides how many cells it divides into (§8.2)
                 else if (assignment.name == "columns" || assignment.name == "rows") {
@@ -648,9 +640,9 @@ namespace albor::preview
                     if (auto* grid = dynamic_cast<GridLayout*>(built.get())) {
                         // the column count and the row count are each written on their own axis (§8.2)
                         if (assignment.name == "columns")
-                            grid->set_columns(static_cast<int>(number_of(*numeric)));
+                            grid->set_columns(static_cast<int>(number_of(*numeric, surface_scale)));
                         else
-                            grid->set_rows(static_cast<int>(number_of(*numeric)));
+                            grid->set_rows(static_cast<int>(number_of(*numeric, surface_scale)));
                     }
                 }
                 // the padding a container was written with, which wraps its children (§8.2)
@@ -660,13 +652,13 @@ namespace albor::preview
                         continue;
                     // a padding layout takes the inset directly (§8.2)
                     if (auto* padding = dynamic_cast<PaddingLayout*>(built.get()))
-                        padding->set_padding(static_cast<float>(number_of(*numeric)));
+                        padding->set_padding(static_cast<float>(number_of(*numeric, surface_scale)));
                     // a column takes its padding as an inset around the children (§8.2)
                     else if (auto* column = dynamic_cast<ColumnLayout*>(built.get()))
-                        column->set_padding(static_cast<float>(number_of(*numeric)));
+                        column->set_padding(static_cast<float>(number_of(*numeric, surface_scale)));
                     // a panel takes the inset between its face and its children (§8.2)
                     else if (auto* panel = dynamic_cast<Panel*>(built.get()))
-                        panel->set_padding(static_cast<float>(number_of(*numeric)));
+                        panel->set_padding(static_cast<float>(number_of(*numeric, surface_scale)));
                 }
                 // a written run, which a label shows and a button carries (§9.1, §8)
                 else if (assignment.name == "text") {
@@ -691,21 +683,21 @@ namespace albor::preview
                 else if (assignment.name == "icon_size" && numeric != nullptr) {
                     // the button is the widget that carries the icon square (§8.2)
                     if (auto* button = dynamic_cast<Button*>(built.get()))
-                        button->set_icon_size(static_cast<float>(number_of(*numeric)));
+                        button->set_icon_size(static_cast<float>(number_of(*numeric, surface_scale)));
                 }
                 // the size a run was written at, which a label and a field both carry (§9.1)
                 else if (assignment.name == "font_size" && numeric != nullptr) {
                     // the label that shows text takes the size it was written at (§9.1)
                     if (auto* label = dynamic_cast<Label*>(built.get()))
-                        label->set_font_size(static_cast<float>(number_of(*numeric)));
+                        label->set_font_size(static_cast<float>(number_of(*numeric, surface_scale)));
                     // the field that edits text takes the same size, because one number names one widget (§9.1)
                     else if (auto* field = dynamic_cast<TextField*>(built.get()))
-                        field->set_font_size(static_cast<float>(number_of(*numeric)));
+                        field->set_font_size(static_cast<float>(number_of(*numeric, surface_scale)));
                 }
                 // a progress fraction, which a preview shows as the author wrote it (§8)
                 else if (auto* progress = dynamic_cast<ProgressBar*>(built.get()); progress != nullptr && assignment.name == "value" && numeric != nullptr) {
                     // the progress bar is the read only widget that carries the fraction (§8)
-                    progress->set_value(static_cast<float>(number_of(*numeric)));
+                    progress->set_value(static_cast<float>(number_of(*numeric, surface_scale)));
                 }
                 // an unknown-length progress mode, which a preview shows as the author wrote it (§7.3)
                 else if (auto* indeterminate = dynamic_cast<ProgressBar*>(built.get()); indeterminate != nullptr && assignment.name == "indeterminate" && numeric != nullptr) {
@@ -727,7 +719,7 @@ namespace albor::preview
                     // a written dimension resolves like any number, where zero keeps the natural extent (§8.2)
                     else {
                         double number = 0.0;
-                        if (!number_of_expression(*assignment.value, number))
+                        if (!number_of_expression(*assignment.value, number, surface_scale))
                             continue;
                         if (assignment.name == "width")
                             image->set_width(static_cast<float>(number));
@@ -738,7 +730,7 @@ namespace albor::preview
                 // a sized box constraint dimension, which sizes or bounds the box (§8.2)
                 else if (auto* sized_box = dynamic_cast<SizedBoxLayout*>(built.get()); sized_box != nullptr && (assignment.name == "width" || assignment.name == "height" || assignment.name == "min_width" || assignment.name == "min_height" || assignment.name == "max_width" || assignment.name == "max_height")) {
                     double number = 0.0;
-                    if (number_of_expression(*assignment.value, number)) {
+                    if (number_of_expression(*assignment.value, number, surface_scale)) {
                         const float val = static_cast<float>(number);
                         if (assignment.name == "width")
                             sized_box->set_width(val);
@@ -758,30 +750,30 @@ namespace albor::preview
                 else if (auto* value_stepper = dynamic_cast<NumericStepper*>(built.get()); value_stepper != nullptr && assignment.name == "value") {
                     // a static value, including a written negation, reaches the stepper (§8, §12.2)
                     double number = 0.0;
-                    if (number_of_expression(*assignment.value, number))
+                    if (number_of_expression(*assignment.value, number, surface_scale))
                         value_stepper->set_value(static_cast<float>(number));
                 }
                 else if (auto* value_radio = dynamic_cast<RadioButton*>(built.get()); value_radio != nullptr && assignment.name == "value") {
                     // a static value, including a written negation, reaches the choice (§8, §12.2)
                     double number = 0.0;
-                    if (number_of_expression(*assignment.value, number))
+                    if (number_of_expression(*assignment.value, number, surface_scale))
                         value_radio->set_value(static_cast<int>(number));
                 }
                 // a numeric range, which only a stepper carries (§8)
                 else if (auto* range_stepper = dynamic_cast<NumericStepper*>(built.get()); range_stepper != nullptr && numeric != nullptr && (assignment.name == "min" || assignment.name == "max" || assignment.name == "step")) {
                     // the lower bound, the upper bound and the step are each one number (§8)
                     if (assignment.name == "min")
-                        range_stepper->set_minimum(static_cast<float>(number_of(*numeric)));
+                        range_stepper->set_minimum(static_cast<float>(number_of(*numeric, surface_scale)));
                     else if (assignment.name == "max")
-                        range_stepper->set_maximum(static_cast<float>(number_of(*numeric)));
+                        range_stepper->set_maximum(static_cast<float>(number_of(*numeric, surface_scale)));
                     else if (assignment.name == "step")
-                        range_stepper->set_step(static_cast<float>(number_of(*numeric)));
+                        range_stepper->set_step(static_cast<float>(number_of(*numeric, surface_scale)));
                 }
                 // a selected tab or radio choice, which a preview shows as the author wrote it (§8)
                 else if (assignment.name == "selected") {
                     // the static number is resolved through grouping and negation, as the checker accepted it (§12.2)
                     double number = 0.0;
-                    if (!number_of_expression(*assignment.value, number))
+                    if (!number_of_expression(*assignment.value, number, surface_scale))
                         continue;
                     // the tab view and the radio group are the two widgets that carry a single selection (§8)
                     if (auto* tabs = dynamic_cast<TabView*>(built.get()))
@@ -886,7 +878,7 @@ namespace albor::preview
             }
             // a field owns the declaration, which is installed rather than added to the layout (§8.3)
             if (auto* field = dynamic_cast<TextField*>(built.get()); field != nullptr && node.context_menu != nullptr)
-                field->set_context_menu_builder(context_menu_builder(field, node.context_menu));
+                field->set_context_menu_builder(context_menu_builder(field, node.context_menu, surface_scale));
             // each child is built and adopted, which is the preorder a compiled build uses (§11.3)
             for (const std::shared_ptr<compiler::CheckedNode>& child : node.children) {
                 // a missing child carries nothing, which the expander may leave when a component has no root (§12.1)
