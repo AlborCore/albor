@@ -44,6 +44,7 @@ nav:
       - Fonts: ui-language/fonts.md
       - Signals and handlers: ui-language/handlers.md
       - Control flow: ui-language/control-flow.md
+      - Tooltips: ui-language/tooltips.md
   - Concepts:
       - Properties and bindings: concepts/bindings.md
       - Commands: concepts/commands.md
@@ -65,6 +66,7 @@ nav:
       - Image: components/image.md
       - Label: components/label.md
       - ListBox: components/list-box.md
+      - Menu: components/menu.md
       - NumericStepper: components/numeric-stepper.md
       - Padding: components/padding.md
       - Panel and Card: components/panel.md
@@ -72,10 +74,12 @@ nav:
       - RadioGroup and RadioButton: components/radio-group.md
       - Row: components/row.md
       - ScrollView: components/scroll-view.md
+      - SizedBox: components/sized-box.md
       - Slider: components/slider.md
       - Stack: components/stack.md
       - TabView: components/tab-view.md
       - TextField: components/text-field.md
   - Tooling: tooling.md
   - Automation and MCP: automation.md
+  - Linux: linux.md
   - Status and platforms: status.md

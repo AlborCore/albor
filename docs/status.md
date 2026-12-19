@@ -23,13 +23,14 @@ limitation of the pre-release, not a defect that may be raised by a change.
 | Issue | Pre-release | Rationale |
 | --- | --- | --- |
 | #7 manifest consistency suite | neither | delivered by `build/check-manifest-consistency.py`; no longer blocks stable |
+| #89 ShapeSource::Platform and platform-outliner fallback | neither | retired in #351; the issue is closed |
 | #97 devrt/preview font-selection properties | accepted | Dev/Test tooling only, excluded from Release at link time |
 | #115–#116 sweep slab-split and `ear_clip` fallbacks | accepted | both fallbacks are confined to group fills and to the simple rect, rounded-rect and image contours that reach `ear_clip`; no known input paints a wrong region, and a non-simple contour must settle the refusal policy before it is introduced |
 | #121 HarfBuzz GPU glyph rasterizer | neither | the evaluation is a decision record that concluded against adoption; no code is expected and the issue is closed |
 | #257 Codecov coverage | neither | already delivered in #258; the issue is stale and closed |
 | #263 pre-release readiness | neither | delivered as `v0.0.1`; the issue is closed |
 | #329 Windows dev-symbol scan | accepted | the Release link already fails on a referenced dev symbol; the archive scan is CI hardening |
-| #20, #31–#36, #89, #114, #119, #122, #232 | accepted | enhancements, benchmarks and documentation outside the pre-release contract |
+| #20, #31–#36, #114, #119, #122, #232 | accepted | enhancements, benchmarks and documentation outside the pre-release contract |
 
 A consumer of the pre-release should read the platform tables below for the current per-platform
 levels; "Full" there means implemented and covered by the suites that run today, not that every
@@ -100,12 +101,14 @@ are the framework's choice. The target map and advanced composition are on
 ## macOS support
 
 The macOS runtime and build baseline are in the Platforms table above. This section records the
-clipboard surface, which the macOS platform suite and the shared contract suite prove against the
-native pasteboard.
+platform-specific surfaces the macOS suite and the shared contract suite prove.
 
 | abstraction | level | notes |
 | --- | --- | --- |
+| Application icon and identity | Full | `NSApp.applicationIconImage`; any titled window's icon becomes the application image, while the bundle identifier and Finder icon remain application packaging (`Info.plist` and `.icns`) |
 | Clipboard | Full | `NSPasteboard` general pasteboard; an empty copy clears the surface, a string that cannot be encoded leaves it empty, and 12 platform tests prove the contract against the real pasteboard. The shared 8-test `PlatformClipboardContract` suite runs here too |
+| Native file dialogs | Full | `NSOpenPanel` and `NSSavePanel` run modally and are owned by the parent window; a filter's extensions are unioned because macOS offers no per-filter choice |
+| Accessibility | Full with gaps | `NSAccessibility` bridge over the shared semantic tree; menu and menu bar roles, menu row check and expanded states and popup publication are exposed; only structure is announced, so state, name, selection and focus changes raise no event |
 | Menu | Full | the shared in-tree card: check, radio, icon, default and accelerator rows; nested submenus with Right/Left/Escape traversal and hover delay; scrolling with `maximum_height`; outside press, trigger toggle and wheel dismissal; same widget suite and popup placement tests on all three platforms (§8, §18.2) |
 
 ## Linux support
@@ -192,7 +195,7 @@ those configurations (BDG-04); **Not supported** means there is no Windows imple
 | LSP, preview host and inspector | Dev/Test | excluded from Release at link time |
 | Automation core and MCP server | Dev/Test | named-pipe transport; 15 transport tests and ten host tests, including a deferred capture reply, a client that leaves with a reply pending, a capture that answers a budget refusal without wedging the pump, a lost device and an expired read refusal, a reply the last window's command wrote surviving the stop, and screenshots; layout bounds, pointer/key input and typed value, state and range reads |
 | Accessibility | Full with gaps | UI Automation; suite tests including a client walk; range and text writes, expand/collapse and radio-group selection patterns exposed; a publish that changed the roots raises `ChildrenInvalidated` on the window; menu and menu bar roles and popup publication are exposed; only structure is announced, so state, name, selection and focus changes raise no event |
-| Examples (`hello-world`, `form`, `vertical-slice`, `app-icon`) | Full | all build on macOS; the vertical slice is driven end to end through the MCP automation host and captures PNG frames; `app-icon` sets the application icon and identity from the generated asset |
+| Examples (`hello-world`, `form`, `vertical-slice`, `app-icon`) | Full | all build on Windows; the vertical slice is driven end to end through the MCP automation host and captures PNG frames; `app-icon` sets the application icon and identity from the generated asset |
 
 Windows has a `windows-coverage` job alongside `macos-coverage`: the instrumented suite runs
 under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov flag. The
@@ -217,7 +220,7 @@ under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov 
 | Layout: measure & arrange, containers | `layout/` | shipped — every container mirrors in the tree's reading direction, and Start/End follow it |
 | Text, measurement, shaping | `text/` | shipped — HarfBuzz shaping over ICU bidi paragraphs, embedded faces, platform font resolvers and the direction-aware caret on all three platforms |
 | Standard widgets | `widgets/` | shipped — thirty layout elements plus the declaration-only `ContextMenu` |
-| Animation core | `animation/` | baseline |
+| Animation core | `animation/` | shipped — time-based, repeating and periodic animations with the property animation channel |
 | Compiler frontend, `.ui` parser, typed IR | `compiler/` | shipped |
 | Manifest parser, validator, glue generator | `manifest/` | shipped |
 | C++ code generator, facade emission | `compiler/` | shipped |
@@ -230,11 +233,11 @@ under OpenCppCoverage and uploads a Cobertura report with the `windows` Codecov 
 ## Language coverage
 
 The [`.ui` language](ui-language/index.md) is complete for every shipped element:
-components, typed properties, signals and handlers, expressions and bindings, control flow
-(`if`, `Repeat`, virtualized `Repeat`), native components through manifests, and
-internationalization through `@tr`. Two forms are settled in the grammar and ship today:
-component composition and inheritance with `@children` — see
-[Components](ui-language/components.md#composition-vs-inheritance) and
+components and composition, typed properties, signals and handlers, expressions and bindings,
+records and value sets, functions and globals, control flow (`if`, `Repeat`, virtualized
+`Repeat`), commands, `ContextMenu` declarations, tooltips, native components through manifests,
+and internationalization through `@tr`. Composition and inheritance with `@children` ship today:
+see [Components](ui-language/components.md#composition-vs-inheritance) and
 [Inheritance](ui-language/components.md#inheritance).
 
 ## Build configurations

@@ -296,7 +296,7 @@ the id `-` and cannot be addressed by any other command.
 
 ### semantic.tree
 
-Dumps the semantic tree of the active window, one line per node, in depth-first
+Dumps the semantic tree of the active tree, one line per node, in depth-first
 order.
 
 - **Arguments:** none.
@@ -1237,13 +1237,13 @@ reply timeout.
 The client is also published as a regular Python package. `tools/automation-harness/pyproject.toml`
 builds an `albor-automation` wheel and source archive; each stable release attaches both to its
 GitHub release, and the package has no third-party dependencies (Python 3.10 or newer). A consumer
-installs the wheel attached to a release:
+installs the wheel attached to the release tag it wants:
 
 ```sh
-pip install https://github.com/AlborCore/albor/releases/download/v0.0.1/albor_automation-0.0.1-py3-none-any.whl
+pip install "https://github.com/AlborCore/albor/releases/download/vX.Y.Z/albor_automation-X.Y.Z-py3-none-any.whl"
 ```
 
-Substitute the tag and version of the release you want. The wheel needs no `sys.path` setup:
+Substitute the release tag and version for `vX.Y.Z` and `X.Y.Z`. The wheel needs no `sys.path` setup:
 
 ```python
 from albor_automation import TestSession, expect, launch
@@ -1349,9 +1349,11 @@ answer in a content block. A tool call is therefore exactly one raw command.
   handler is reached.
 - **No Release path.** The automation core and host are excluded at link time from
   Release, so a production build has no socket, no token and no command surface.
-- **One active window.** The newest bound main window owns the semantic and input
-  surface. A popup does not replace its owner. A hand-drawn window can be captured
-  but has no semantic tree.
+- **One active tree.** The newest visible bound tree owns the semantic and input
+  surface; a shown popup that carries a semantic tree becomes active, and hiding it falls
+  back to the newest remaining visible tree (the owner when it is the only main window).
+  A popup without a semantic tree never replaces the main tree. A hand-drawn window can
+  be captured but has no semantic tree.
 - **Synchronous UI thread.** Commands run on the UI thread between frames.
   `capture.screenshot` reads the frame there within a stated budget, refuses when
   it expires, and encodes the PNG on a worker, so its reply arrives on a later

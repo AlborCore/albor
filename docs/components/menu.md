@@ -287,9 +287,9 @@ popup placement are the same ones documented above.
 ## MenuBar and ToolBar
 
 Horizontal strips that host controls. Both expose `padding`, `spacing`, `background` and
-`corner_radius`, and place visible children start to end in the reading direction. `MenuBar` announces `SemanticRole::MenuBar`
-and is the shell's top strip; `ToolBar` announces a semantic group and is the same container for
-ordinary controls.
+`corner_radius`, and place visible children start to end in the reading direction. `MenuBar`
+announces `SemanticRole::MenuBar` and is the shell's top strip; `ToolBar` announces a semantic
+group and is the same container for ordinary controls.
 
 A `Menu` is a floating card, so it resolves the panel plate and the panel cast. A `MenuBar` and a
 `ToolBar` are strips of window chrome, so they resolve the canvas plate; a preset that paints a

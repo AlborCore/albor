@@ -46,8 +46,13 @@ refused with `E0502`; use `px` or pass a component binding.
 | [Grid](../components/grid.md) | in cells | `spacing`, `columns`, `rows`; a table layout |
 | [Padding](../components/padding.md) | one child, inset | `padding` (uniform `px` or asymmetric `Insets`) |
 | [SizedBox](../components/sized-box.md) | one child, sized | `width`, `height`, `min_width`, `min_height`, `max_width`, `max_height` |
+| [Panel](../components/panel.md) / [Card](../components/panel.md) | one child, padded | themed section; `padding`, `background`, `corner_radius`, border |
 | [ScrollView](../components/scroll-view.md) | one content child, scrollable | viewport, offset, scrollbar policy |
 | [ListBox](../components/list-box.md) | a list of rows, scrollable | selection, row height, scrollbar policy |
+| [TabView](../components/tab-view.md) | one selected page | tab strip; `selected`, `vertical` |
+| [RadioGroup](../components/radio-group.md) | its choices in a row or column | single selection; `selected`, `vertical`, `spacing` |
+| [MenuBar](../components/menu.md#menubar-and-toolbar) / [ToolBar](../components/menu.md#menubar-and-toolbar) | a horizontal strip | `padding`, `spacing`, `background`, `corner_radius` |
+| [Menu](../components/menu.md#menu) | a vertical list of rows | popup card; submenus and optional scrolling |
 
 Every element also carries the common properties:
 
@@ -68,9 +73,9 @@ the space they leave. On the cross axis, `Align.stretch` fills the parent's cont
 
 The tree carries one reading direction, which the window composition root installs from
 `i18n::direction()` when it builds the tree. `Row`, `Column`, `Grid`, `SizedBox`, `Panel`,
-`ScrollView`, `ToolBar`, `MenuBar`, `RadioGroup` and `TabView` arrange their children in it: the
-first child sits at the leading edge, `Align.start` means that edge and `Align.end` the trailing
-one. A `Column` keeps its vertical order while its cross-axis alignment swaps; a `Grid` fills its
+`ScrollView`, `ListBox`, `ToolBar`, `MenuBar`, `RadioGroup` and `TabView` arrange their children
+in it: the first child sits at the leading edge, `Align.start` means that edge and `Align.end`
+the trailing one. A `Column` keeps its vertical order while its cross-axis alignment swaps; a `Grid` fills its
 columns from the right; a `SizedBox` places its child against the leading edge; a `ScrollView`
 keeps its bar on the trailing edge, which a right-to-left tree puts on the left; a horizontal
 `TabView` strip flows from the right and a vertical one moves to the leading side. `Center` and

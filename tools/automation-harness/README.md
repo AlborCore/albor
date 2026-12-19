@@ -14,11 +14,11 @@ compile and link time.
 Every stable release attaches a wheel and a source archive:
 
 ```sh
-pip install https://github.com/AlborCore/albor/releases/download/v0.0.1/albor_automation-0.0.1-py3-none-any.whl
+pip install "https://github.com/AlborCore/albor/releases/download/vX.Y.Z/albor_automation-X.Y.Z-py3-none-any.whl"
 ```
 
-Replace the version with the release you want. Python 3.10 or newer is required; the
-package has no third-party dependencies.
+Replace the tag and version with the release you want. Python 3.10 or newer is required;
+the package has no third-party dependencies.
 
 ## Use
 

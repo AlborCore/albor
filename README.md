@@ -20,13 +20,16 @@ conventional desktop controls with first-class support for high-throughput custo
 rendering (schematics, CAD views, waveforms, plots), real multi-window behavior with
 modality, and a two-stage render pipeline that never blocks the UI thread on drawing.
 
-> **Status: pre-release, under active development.** The current external target is a pre-release; a stable tag is withheld while the blockers in [Status](docs/status.md#pre-release-scope) remain open. macOS (AppKit + Metal) and Windows
+> **Status: pre-release.** The stable-tag blockers in [Status](docs/status.md#pre-release-scope)
+> are closed; a stable tag is now a release decision, and the remaining contract gaps and
+> enhancements are accepted pre-release limitations. macOS (AppKit + Metal) and Windows
 > (Win32 + Direct3D) are implemented and built in CI; Linux ships Wayland (Tier 1) and
-> X11 (Tier 2) with `render-albor` on Vulkan, built with lavapipe and Weston/Xvfb in CI.
-> `render-albor`, the in-repo GPU 2D renderer, draws shapes, retained
-> resources, outlined text, shadows, composited layers and all Porter-Duff composition
-> modes, and is gated against a software reference by a parity suite. The architecture
-> and acceptance contract is [`docs/framework-design.md`](docs/framework-design.md).
+> X11 (Tier 2) with `render-albor` on Vulkan and the Blend2D CPU renderer, built with
+> lavapipe and Weston/Xvfb in CI. `render-albor`, the in-repo GPU 2D renderer, draws
+> shapes, retained resources, outlined text, shadows, composited layers and all
+> Porter-Duff composition modes, and is gated against a software reference by a parity
+> suite. The architecture and acceptance contract is
+> [`docs/framework-design.md`](docs/framework-design.md).
 
 ## Why Albor exists
 
@@ -186,8 +189,11 @@ knows nothing about the extension beyond the registration hooks present in every
 
 Complete, buildable versions live in [`examples/`](examples/) — a hand-built reactive
 counter, a manifest-driven chart with custom line-batch rendering, the compiled
-`GreetingPanel` above, and the same window linked against each in-repo renderer
+`GreetingPanel` above, the shared-command example, the application-icon and
+vertical-slice samples, and the same window linked against each in-repo renderer
 (`hello-world-albor` for the GPU backend, `hello-world-blend2d` for the raster one).
+The examples table in [Getting started](docs/getting-started.md#the-examples) lists
+each target's platform support.
 
 ## What is implemented
 
@@ -195,24 +201,33 @@ counter, a manifest-driven chart with custom line-batch rendering, the compiled
 | --- | --- |
 | application, event loop, tasks, timers | done (§4) |
 | startup facade: one call wires window, surface, pipeline, executor and input | done (§4.1, §6.1) |
+| window roles, modality, close request and explicit chrome flags | done (§5.1, §5.2, BDG-10) |
+| application icon and identity, including embedded icon assets | done (§5.3, BDG-10) |
+| native file dialogs on macOS, Windows and Linux portals | done (§5.3, §8.3) |
 | dev runtime extension: self-installing, patches a live tree in place | done (§12.1) |
-| macOS platform: AppKit window, display-link pacing, input | done (§5) |
+| macOS platform: AppKit window, display-link pacing, input, clipboard, file dialogs, appearance | done (§5) |
 | `render-albor` GPU backend: fills, strokes, outlined text, retained resources, images, shadows, layers, fill rules, 11 composition modes | done on macOS, Windows and Linux (§6.2, BDG-09) |
 | software reference (Blend2D + HarfBuzz glyph atlas) and Blend2D windowed backend | done (§6.3) |
 | GPU/software parity suite, headless CI | done (§13.2) |
 | reactive properties, eager-push binding engine, snapshots | done (§7) |
 | ui tree, components, event routing, focus | done (§8) |
-| measure/arrange layout, row/column/stack/grid/padding | done (§8.2) |
-| widgets: Button, Label, CheckBox, RadioButton, RadioGroup, Slider, NumericStepper, Canvas, Image, TextField, ComboBox, Panel, Card, ListBox, ScrollView, ProgressBar, TabView, Tab, TabTitle | done (§8) |
+| measure/arrange layout: Row, Column, Padding, SizedBox, Stack, Grid, Panel, ScrollView, ListBox, TabView, RadioGroup, MenuBar, Menu and ToolBar | done (§8.2) |
+| reading direction: locale-driven right-to-left mirroring across containers | done (§8.2, §9.2) |
+| physical pixel lengths (`phx`) resolved against the surface scale | done (§6, §11) |
+| standard elements: thirty layout elements (seventeen containers and thirteen leaves, including MenuBar, Menu, MenuItem, MenuSeparator, ToolBar, SizedBox, TabView, RadioGroup and NumericStepper), plus the declaration-only ContextMenu | done (§8) |
+| menu system: shared-command rows, local actions, submenus, keyboard traversal, type-ahead, scrolling, themed metrics and accessibility | done (§8.3, §10.1, §18.2) |
+| tooltips: universal `tooltip` property, hover lifecycle and accessibility | done (§5.1, §8.3, §10.1) |
+| TextField: multi-line editing, line numbers, styled ranges, follow-end scrolling and declarative context menu | done (§8.3) |
+| text clipboard on macOS, Windows, Wayland and X11 | done (§8.3, BDG-10) |
 | semantic tree, explicit keys, semantic provider | done (§10.1) |
 | `.ui` compiler, manifest, glue generator, codegen | done (phase 4, §11) |
-| text shaping (HarfBuzz), embedded font registration and weights, i18n catalog | done (§9) |
+| text shaping (HarfBuzz + ICU bidi), embedded and platform font resolution, i18n catalog and locale direction | done (§9) |
 | animation engine, theme system and widget states | done (§7.3) |
 | inspector, LSP, preview host, automation core, MCP adapter | done (Dev/Test only, phase 5) |
 | accessibility: macOS NSAccessibility, Windows UI Automation and Linux AT-SPI bridges | done (§10.2, BDG-10) |
-| Win32 platform: window, clipboard, event loop, text encoding, named-pipe automation | implemented and built in CI; Direct3D backend ships (§5.3) |
+| Win32 platform: window, clipboard, event loop, text encoding, file dialogs, named-pipe automation | implemented and built in CI; Direct3D backend ships (§5.3) |
 | Wayland and X11 platforms with the Vulkan and Blend2D renderers | implemented; the Linux CI jobs run the offscreen suite on lavapipe and the windowed suite under Weston and Xvfb. |
-| out-of-process dev service that delivers definitions to the extension | planned (GAP-03) |
+| out-of-process dev service that delivers definitions to the extension | accepted pre-release limitation (GAP-03) |
 
 ## Building
 
@@ -225,9 +240,9 @@ The supported runtime floors and the build baselines that enforce them are pinne
 | --- | --- | --- |
 | macOS | 13.3 | `macos-15`, Xcode 16.4 |
 | Windows | Windows 10 1809 (build 17763); VC++ 2015-2022 redistributable | `windows-2022`, VS 2022 / MSVC 14.44, Windows SDK 10.0.22621.0 |
-| Linux Wayland | RHEL/Alma 9+ (glibc 2.34, GLIBCXX 3.4.29, CXXABI 1.3.13, Wayland 1.21) | `ubuntu-24.04` current; `almalinux:9` baseline |
+| Linux (Wayland Tier 1, X11 Tier 2) | RHEL/Alma 9+ (glibc 2.34, GLIBCXX 3.4.29, CXXABI 1.3.13, Wayland 1.21) | `ubuntu-24.04` current; `almalinux:9` baseline |
 
-On Linux the adapter needs the Wayland, xkbcommon and Pango/Cairo/D-Bus development
+On Linux the adapter needs the Wayland, xkbcommon, XCB, Vulkan and Pango/Cairo/D-Bus development
 packages; libdecor and the Wayland protocol XMLs are vendored, so there is no libdecor
 package, runtime plugin or CMake flag. [`docs/linux.md`](docs/linux.md) carries the package
 list, the Alma 9 container and `build/check-linux-floor.sh`.
@@ -312,6 +327,8 @@ feature), and the pinned `REF` names a commit that exists on GitHub.
 
 - [`docs/`](docs/index.md) — the user guide, including
   [Consuming Albor](docs/consuming.md) for third-party applications.
+- [`docs/status.md`](docs/status.md) — per-platform support levels, CI toolchains and the accepted
+  pre-release limitations.
 - [`docs/framework-design.md`](docs/framework-design.md) — the architecture and acceptance
   contract; the single source of truth for boundaries, module ownership and open gaps
   (`BDG-NN`, `GAP-NN` and `§N` are cited throughout code and reviews).
