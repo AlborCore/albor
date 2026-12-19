@@ -2201,9 +2201,9 @@ namespace albor
         // no visible line records an empty run, which draws nothing (§6.2)
         if (lines.empty())
             return TextLayout{};
-        // the subset shares the font and source of the run, so the renderer replays the same face (§9.1)
+        // the subset shares the font identity of the run, so the renderer replays the same face (§9.1)
         TextLayout subset;
-        subset.run = ShapedRun::make(std::move(lines), displayed.run->font_size(), displayed.run->font_hash(), displayed.run->shape_source());
+        subset.run = ShapedRun::make(std::move(lines), displayed.run->font_size(), displayed.run->font_hash());
         // the extents stay those of the whole run, because the glyph positions are absolute to the line (§9.1)
         subset.size = displayed.size;
         subset.ascent = displayed.ascent;
@@ -2244,9 +2244,9 @@ namespace albor
         // a range that covers no shaped glyph draws nothing, which is the empty subset (§9.1)
         if (lines.empty())
             return TextLayout{};
-        // the subset shares the font and source of the run, so the renderer replays the same face (§9.1)
+        // the subset shares the font identity of the run, so the renderer replays the same face (§9.1)
         TextLayout subset;
-        subset.run = ShapedRun::make(std::move(lines), displayed.run->font_size(), displayed.run->font_hash(), displayed.run->shape_source());
+        subset.run = ShapedRun::make(std::move(lines), displayed.run->font_size(), displayed.run->font_hash());
         // the extents stay those of the whole run, because the glyph positions are absolute to the line (§9.1)
         subset.size = displayed.size;
         subset.ascent = displayed.ascent;
@@ -2628,8 +2628,8 @@ namespace albor
         float width = 0.0f;
         for (const ShapedRun::Line& line : lines)
             width = std::max(width, line.width);
-        // the composed run shares the font and source, because only the value appended to it (§9.1)
-        m_layout.run = ShapedRun::make(std::move(lines), m_layout.run->font_size(), m_layout.run->font_hash(), m_layout.run->shape_source());
+        // the composed run shares the font identity, because only the value appended to it (§9.1)
+        m_layout.run = ShapedRun::make(std::move(lines), m_layout.run->font_size(), m_layout.run->font_hash());
         // the height is the shifted tail height, which equals the full measure's row count (§9.1)
         m_layout.size = Size{.width = width, .height = baseline_shift + tail.size.height};
         // the run ends with a numbered empty row when its appended text ends in a hard break (§8.2)
@@ -2781,7 +2781,7 @@ namespace albor
         layout.size.height += empty.ascent + empty.descent;
         // the immutable run is rebuilt with the added empty row (§9.1)
         lines.push_back(std::move(empty));
-        layout.run = ShapedRun::make(std::move(lines), layout.run->font_size(), layout.run->font_hash(), layout.run->shape_source());
+        layout.run = ShapedRun::make(std::move(lines), layout.run->font_size(), layout.run->font_hash());
     }
 
     const Color* TextField::value_colors() const {

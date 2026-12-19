@@ -862,6 +862,8 @@ TEST(Blend2DTextChecks, APlatformRunBuiltIntoASceneDrawsInkThroughTheBackend) {
     ASSERT_NE(node.m_layout.run, nullptr);
     const WindowMetrics metrics = WindowMetrics::from_logical(Size{200.0f, 80.0f}, 1.0f);
     SceneBuilder builder;
+    // the resolver expands the platform bytes into outlines, which is the path a root installs (§6.4, AD-34)
+    builder.set_outline_resolver(engine->glyph_outline_resolver());
     // act
     const std::shared_ptr<const FrameScene> scene = builder.build(node, metrics, Color::rgb(0.0f, 0.0f, 0.0f));
     ASSERT_NE(scene, nullptr);

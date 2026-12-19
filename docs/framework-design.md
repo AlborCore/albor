@@ -443,6 +443,9 @@ locale itself (§9). Standard containers include `Column`, `Row`, `Stack`, `Grid
 
 - The shipped engine is the vendored HarfBuzz/ICU engine. It exposes path, embedded and platform
   creation paths. Embedded faces are registered by family and weight; a run resolves the exact face.
+  Every run is identified by its face content hash and draws as embedded outlines through the outline
+  resolver; platform resolution supplies face bytes for a target that declares no font, and no per-line
+  platform font handle reaches a renderer (§6.4, AD-34).
 - `ShapedRun` is the replayable unit: glyph ids, positions, baselines and resolved faces.
   `TextLayout` is a shared immutable handle to it. Stage two draws those glyphs at those positions;
   it never reshapes or re-measures.
@@ -666,3 +669,4 @@ new work cites this document's `BDG-NN`, `GAP-NN` and § numbers only.
 | 1.10 | 2026-12-13 | §9 records UAX #9 level runs, the per-glyph direction and the direction-aware caret geometry, and names the tree's reading direction as the base direction a widget declares; GAP-02 (#99) is closed. |
 | 1.11 | 2026-12-14 | §8.3 records that the popup surface reserves the submenu extent, so a child card overlaps the parent card edge on top of it instead of being clamped over its rows and a press in the reserved room dismisses the popup (§18.2, #292). |
 | 1.12 | 2026-12-15 | §8.3 records the platform primary accelerator modifier: a shortcut's `command` resolves to Command on macOS and Control on Windows/Linux, raw event modifiers stay physical, and display spells the platform key (#348). |
+| 1.13 | 2026-12-19 | §9 records that every engine run is identified by its face content hash and draws as embedded outlines through the outline resolver, with no per-line platform font handle reaching a renderer; `ShapeSource::Platform` and the platform-outliner fallback are retired (#89). |

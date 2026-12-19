@@ -170,8 +170,8 @@ namespace albor
     }
 
     void PictureRecorder::draw_text(const TextLayout& layout, Point origin, const Paint& paint) {
-        // an embedded run the platform renderer cannot hold expands into outlines instead (§9.1, AD-34)
-        if (layout.run != nullptr && layout.run->font_hash() != 0 && layout.run->shape_source() == ShapeSource::Embedded && m_outline_resolver) {
+        // an engine run carries face bytes and expands into outlines when a resolver is installed (§9.1, AD-34)
+        if (layout.run != nullptr && layout.run->font_hash() != 0 && m_outline_resolver) {
             // the expansion is the AD-34 path, and it is what makes an embedded picture portable (§6.2)
             record_embedded_run(layout, origin, paint);
             return;

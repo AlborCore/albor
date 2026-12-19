@@ -30,6 +30,7 @@
 #include "albor/render/screenshot.h"
 #include "albor/render/text_layout.h"
 #include "albor/resources/embedded_font.h"
+#include "albor/text/text-harfbuzz/harfbuzz_font_face.h"
 #include "albor/text/text-harfbuzz/harfbuzz_text_engine.h"
 #include "albor/text/text_engine.h"
 #include "albor/ui/scene_builder.h"
@@ -1999,8 +2000,20 @@ TEST(GlyphPathChecks, OutlinesAGlyphOfTheShapedFont) {
     // arrange the system face the platform engine resolves, shaped at a size a ui label uses
     const std::unique_ptr<albor::harfbuzz::HarfbuzzTextEngine> engine = albor::harfbuzz::HarfbuzzTextEngine::create_platform("");
     ASSERT_NE(engine, nullptr);
-    const TextLayout layout = engine->measure("A", 0.0f, 24.0f);
+    TextLayout layout = engine->measure("A", 0.0f, 24.0f);
     ASSERT_FALSE(layout.empty());
+    // the direct text path needs an explicit handle over the bytes the engine registered (§9.1, AD-34)
+    const std::shared_ptr<const resources::EmbeddedFont> embedded = resources::FontRegistry::find_hash(layout.run->font_hash());
+    ASSERT_NE(embedded, nullptr);
+    // the face walks the bytes the platform engine registered, so the handle carries the run's identity (§15, AD-34)
+    const std::shared_ptr<const albor::harfbuzz::HarfbuzzFontFace> face = albor::harfbuzz::HarfbuzzFontFace::create(std::make_shared<const std::vector<std::uint8_t>>(embedded->bytes));
+    ASSERT_NE(face, nullptr);
+    // every line gets the face handle, because the direct GPU text path resolves its outline from it (§6.4, AD-34)
+    std::vector<ShapedRun::Line> direct_lines = layout.run->lines();
+    for (ShapedRun::Line& direct_line : direct_lines)
+        direct_line.font = FontHandle::from_face(face);
+    // the run keeps its measured size and identity, so only the explicit handle reaches the context (§9.1)
+    layout.run = ShapedRun::make(std::move(direct_lines), layout.run->font_size(), layout.run->font_hash());
     ASSERT_FALSE(layout.run->lines().empty());
     const ShapedRun::Line& line = layout.run->lines().front();
     ASSERT_FALSE(line.glyphs.empty());
@@ -2025,9 +2038,14 @@ TEST(GlyphPathChecks, OutlinesAGlyphOfTheShapedFont) {
     // a size of no pixels has no outline to scale to, which the walk refuses
     EXPECT_TRUE(albor::render::glyph_path(line.font, line.glyphs.front().id, 0.0f).points.empty());
     // a space carries no visible outline, which the face reports as no path
-    const TextLayout spaced = engine->measure(" ", 0.0f, 24.0f);
+    TextLayout spaced = engine->measure(" ", 0.0f, 24.0f);
     ASSERT_FALSE(spaced.empty());
     ASSERT_FALSE(spaced.run->lines().front().glyphs.empty());
+    // the spaced run gets the same explicit face handle, so the walk reads the bytes the handle carries (§9.1, AD-34)
+    std::vector<ShapedRun::Line> spaced_lines = spaced.run->lines();
+    for (ShapedRun::Line& spaced_line : spaced_lines)
+        spaced_line.font = FontHandle::from_face(face);
+    spaced.run = ShapedRun::make(std::move(spaced_lines), spaced.run->font_size(), spaced.run->font_hash());
     EXPECT_TRUE(albor::render::glyph_path(spaced.run->lines().front().font, spaced.run->lines().front().glyphs.front().id, 24.0f).points.empty());
 }
 
@@ -2035,8 +2053,20 @@ TEST(AlborTextChecks, ReusesAWalkedGlyphAcrossTheSameContext) {
     // arrange a platform run and a context that borrows the backend cache for the surface (§6.4, AD-06)
     const std::unique_ptr<albor::harfbuzz::HarfbuzzTextEngine> engine = albor::harfbuzz::HarfbuzzTextEngine::create_platform("");
     ASSERT_NE(engine, nullptr);
-    const TextLayout layout = engine->measure("A", 0.0f, 24.0f);
+    TextLayout layout = engine->measure("A", 0.0f, 24.0f);
     ASSERT_FALSE(layout.empty());
+    // the direct text path needs an explicit handle over the bytes the engine registered (§9.1, AD-34)
+    const std::shared_ptr<const resources::EmbeddedFont> embedded = resources::FontRegistry::find_hash(layout.run->font_hash());
+    ASSERT_NE(embedded, nullptr);
+    // the face walks the bytes the platform engine registered, so the handle carries the run's identity (§15, AD-34)
+    const std::shared_ptr<const albor::harfbuzz::HarfbuzzFontFace> face = albor::harfbuzz::HarfbuzzFontFace::create(std::make_shared<const std::vector<std::uint8_t>>(embedded->bytes));
+    ASSERT_NE(face, nullptr);
+    // every line gets the face handle, because the direct GPU text path resolves its outline from it (§6.4, AD-34)
+    std::vector<ShapedRun::Line> direct_lines = layout.run->lines();
+    for (ShapedRun::Line& direct_line : direct_lines)
+        direct_line.font = FontHandle::from_face(face);
+    // the run keeps its measured size and identity, so only the explicit handle reaches the context (§9.1)
+    layout.run = ShapedRun::make(std::move(direct_lines), layout.run->font_size(), layout.run->font_hash());
     FrameBatch batch;
     GlyphPathCache cache;
     AlborRenderContext context(batch, AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, AlborSize{40.0f, 40.0f}), 1.0f, &cache);
@@ -2064,8 +2094,20 @@ TEST(AlborTextChecks, DrawsEachGlyphThroughItsOwnOutline) {
     // arrange a run of one glyph, which the context fills as a path
     const std::unique_ptr<albor::harfbuzz::HarfbuzzTextEngine> engine = albor::harfbuzz::HarfbuzzTextEngine::create_platform("");
     ASSERT_NE(engine, nullptr);
-    const TextLayout layout = engine->measure("A", 0.0f, 24.0f);
+    TextLayout layout = engine->measure("A", 0.0f, 24.0f);
     ASSERT_FALSE(layout.empty());
+    // the direct text path needs an explicit handle over the bytes the engine registered (§9.1, AD-34)
+    const std::shared_ptr<const resources::EmbeddedFont> embedded = resources::FontRegistry::find_hash(layout.run->font_hash());
+    ASSERT_NE(embedded, nullptr);
+    // the face walks the bytes the platform engine registered, so the handle carries the run's identity (§15, AD-34)
+    const std::shared_ptr<const albor::harfbuzz::HarfbuzzFontFace> face = albor::harfbuzz::HarfbuzzFontFace::create(std::make_shared<const std::vector<std::uint8_t>>(embedded->bytes));
+    ASSERT_NE(face, nullptr);
+    // every line gets the face handle, because the direct GPU text path resolves its outline from it (§6.4, AD-34)
+    std::vector<ShapedRun::Line> direct_lines = layout.run->lines();
+    for (ShapedRun::Line& direct_line : direct_lines)
+        direct_line.font = FontHandle::from_face(face);
+    // the run keeps its measured size and identity, so only the explicit handle reaches the context (§9.1)
+    layout.run = ShapedRun::make(std::move(direct_lines), layout.run->font_size(), layout.run->font_hash());
     FrameBatch batch;
     AlborRenderContext context(batch, AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, AlborSize{40.0f, 40.0f}), 1.0f);
     // act
@@ -2082,8 +2124,20 @@ TEST(AlborTextChecks, SkipsTheSpaceWhichCarriesNoOutline) {
     // arrange a run whose middle glyph is a space
     const std::unique_ptr<albor::harfbuzz::HarfbuzzTextEngine> engine = albor::harfbuzz::HarfbuzzTextEngine::create_platform("");
     ASSERT_NE(engine, nullptr);
-    const TextLayout layout = engine->measure("A A", 0.0f, 24.0f);
+    TextLayout layout = engine->measure("A A", 0.0f, 24.0f);
     ASSERT_FALSE(layout.empty());
+    // the direct text path needs an explicit handle over the bytes the engine registered (§9.1, AD-34)
+    const std::shared_ptr<const resources::EmbeddedFont> embedded = resources::FontRegistry::find_hash(layout.run->font_hash());
+    ASSERT_NE(embedded, nullptr);
+    // the face walks the bytes the platform engine registered, so the handle carries the run's identity (§15, AD-34)
+    const std::shared_ptr<const albor::harfbuzz::HarfbuzzFontFace> face = albor::harfbuzz::HarfbuzzFontFace::create(std::make_shared<const std::vector<std::uint8_t>>(embedded->bytes));
+    ASSERT_NE(face, nullptr);
+    // every line gets the face handle, because the direct GPU text path resolves its outline from it (§6.4, AD-34)
+    std::vector<ShapedRun::Line> direct_lines = layout.run->lines();
+    for (ShapedRun::Line& direct_line : direct_lines)
+        direct_line.font = FontHandle::from_face(face);
+    // the run keeps its measured size and identity, so only the explicit handle reaches the context (§9.1)
+    layout.run = ShapedRun::make(std::move(direct_lines), layout.run->font_size(), layout.run->font_hash());
     ASSERT_EQ(layout.run->lines().front().glyphs.size(), 3u);
     FrameBatch batch;
     AlborRenderContext context(batch, AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, AlborSize{80.0f, 40.0f}), 1.0f);
@@ -2108,8 +2162,20 @@ TEST(AlborTextChecks, TakesTheStrokeColourWhenThePaintDoesNotFill) {
     // arrange a paint that only strokes, which the text takes its colour from
     const std::unique_ptr<albor::harfbuzz::HarfbuzzTextEngine> engine = albor::harfbuzz::HarfbuzzTextEngine::create_platform("");
     ASSERT_NE(engine, nullptr);
-    const TextLayout layout = engine->measure("A", 0.0f, 24.0f);
+    TextLayout layout = engine->measure("A", 0.0f, 24.0f);
     ASSERT_FALSE(layout.empty());
+    // the direct text path needs an explicit handle over the bytes the engine registered (§9.1, AD-34)
+    const std::shared_ptr<const resources::EmbeddedFont> embedded = resources::FontRegistry::find_hash(layout.run->font_hash());
+    ASSERT_NE(embedded, nullptr);
+    // the face walks the bytes the platform engine registered, so the handle carries the run's identity (§15, AD-34)
+    const std::shared_ptr<const albor::harfbuzz::HarfbuzzFontFace> face = albor::harfbuzz::HarfbuzzFontFace::create(std::make_shared<const std::vector<std::uint8_t>>(embedded->bytes));
+    ASSERT_NE(face, nullptr);
+    // every line gets the face handle, because the direct GPU text path resolves its outline from it (§6.4, AD-34)
+    std::vector<ShapedRun::Line> direct_lines = layout.run->lines();
+    for (ShapedRun::Line& direct_line : direct_lines)
+        direct_line.font = FontHandle::from_face(face);
+    // the run keeps its measured size and identity, so only the explicit handle reaches the context (§9.1)
+    layout.run = ShapedRun::make(std::move(direct_lines), layout.run->font_size(), layout.run->font_hash());
     FrameBatch batch;
     AlborRenderContext context(batch, AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, AlborSize{40.0f, 40.0f}), 1.0f);
     const Paint paint{.fill = Color::rgba(0.0f, 0.0f, 0.0f, 0.0f), .stroke = Color::rgb(0.8f, 0.1f, 0.1f)};
@@ -2131,8 +2197,20 @@ TEST(AlborParityChecks, AShapedRunMatchesTheReference) {
     ASSERT_NE(actual_surface, nullptr);
     const std::unique_ptr<albor::harfbuzz::HarfbuzzTextEngine> engine = albor::harfbuzz::HarfbuzzTextEngine::create_platform("");
     ASSERT_NE(engine, nullptr);
-    const TextLayout layout = engine->measure("Al", 0.0f, 28.0f);
+    TextLayout layout = engine->measure("Al", 0.0f, 28.0f);
     ASSERT_FALSE(layout.empty());
+    // the direct text path needs an explicit handle over the bytes the engine registered (§9.1, AD-34)
+    const std::shared_ptr<const resources::EmbeddedFont> embedded = resources::FontRegistry::find_hash(layout.run->font_hash());
+    ASSERT_NE(embedded, nullptr);
+    // the face walks the bytes the platform engine registered, so the handle carries the run's identity (§15, AD-34)
+    const std::shared_ptr<const albor::harfbuzz::HarfbuzzFontFace> face = albor::harfbuzz::HarfbuzzFontFace::create(std::make_shared<const std::vector<std::uint8_t>>(embedded->bytes));
+    ASSERT_NE(face, nullptr);
+    // every line gets the face handle, because the direct GPU text path resolves its outline from it (§6.4, AD-34)
+    std::vector<ShapedRun::Line> direct_lines = layout.run->lines();
+    for (ShapedRun::Line& direct_line : direct_lines)
+        direct_line.font = FontHandle::from_face(face);
+    // the run keeps its measured size and identity, so only the explicit handle reaches the context (§9.1)
+    layout.run = ShapedRun::make(std::move(direct_lines), layout.run->font_size(), layout.run->font_hash());
     // act
     RenderContext& expected = expected_surface->begin_frame();
     expected.draw_rect(AlborRect::from_origin_size(AlborPoint{0.0f, 0.0f}, metrics.logical_size), Paint{.fill = Color::rgb(1.0f, 1.0f, 1.0f)});
@@ -2177,8 +2255,20 @@ TEST(AlborParityChecks, ARotatedShapedRunMatchesTheReference) {
     ASSERT_NE(actual_surface, nullptr);
     const std::unique_ptr<albor::harfbuzz::HarfbuzzTextEngine> engine = albor::harfbuzz::HarfbuzzTextEngine::create_platform("");
     ASSERT_NE(engine, nullptr);
-    const TextLayout layout = engine->measure("Al", 0.0f, 28.0f);
+    TextLayout layout = engine->measure("Al", 0.0f, 28.0f);
     ASSERT_FALSE(layout.empty());
+    // the direct text path needs an explicit handle over the bytes the engine registered (§9.1, AD-34)
+    const std::shared_ptr<const resources::EmbeddedFont> embedded = resources::FontRegistry::find_hash(layout.run->font_hash());
+    ASSERT_NE(embedded, nullptr);
+    // the face walks the bytes the platform engine registered, so the handle carries the run's identity (§15, AD-34)
+    const std::shared_ptr<const albor::harfbuzz::HarfbuzzFontFace> face = albor::harfbuzz::HarfbuzzFontFace::create(std::make_shared<const std::vector<std::uint8_t>>(embedded->bytes));
+    ASSERT_NE(face, nullptr);
+    // every line gets the face handle, because the direct GPU text path resolves its outline from it (§6.4, AD-34)
+    std::vector<ShapedRun::Line> direct_lines = layout.run->lines();
+    for (ShapedRun::Line& direct_line : direct_lines)
+        direct_line.font = FontHandle::from_face(face);
+    // the run keeps its measured size and identity, so only the explicit handle reaches the context (§9.1)
+    layout.run = ShapedRun::make(std::move(direct_lines), layout.run->font_size(), layout.run->font_hash());
     const Transform turn = Transform::translation(-8.0f, -36.0f).then(Transform{.scale_x = 0.9396926f, .skew_x = -0.34202015f, .skew_y = 0.34202015f, .scale_y = 0.9396926f}).then(Transform::translation(8.0f, 36.0f));
     // act the same transform reaches both contexts, which the backends must map the same way (§6.3)
     RenderContext& expected = expected_surface->begin_frame();
@@ -2237,8 +2327,20 @@ TEST(AlborParityChecks, AShearedShapedRunMatchesTheReference) {
     ASSERT_NE(actual_surface, nullptr);
     const std::unique_ptr<albor::harfbuzz::HarfbuzzTextEngine> engine = albor::harfbuzz::HarfbuzzTextEngine::create_platform("");
     ASSERT_NE(engine, nullptr);
-    const TextLayout layout = engine->measure("Al", 0.0f, 28.0f);
+    TextLayout layout = engine->measure("Al", 0.0f, 28.0f);
     ASSERT_FALSE(layout.empty());
+    // the direct text path needs an explicit handle over the bytes the engine registered (§9.1, AD-34)
+    const std::shared_ptr<const resources::EmbeddedFont> embedded = resources::FontRegistry::find_hash(layout.run->font_hash());
+    ASSERT_NE(embedded, nullptr);
+    // the face walks the bytes the platform engine registered, so the handle carries the run's identity (§15, AD-34)
+    const std::shared_ptr<const albor::harfbuzz::HarfbuzzFontFace> face = albor::harfbuzz::HarfbuzzFontFace::create(std::make_shared<const std::vector<std::uint8_t>>(embedded->bytes));
+    ASSERT_NE(face, nullptr);
+    // every line gets the face handle, because the direct GPU text path resolves its outline from it (§6.4, AD-34)
+    std::vector<ShapedRun::Line> direct_lines = layout.run->lines();
+    for (ShapedRun::Line& direct_line : direct_lines)
+        direct_line.font = FontHandle::from_face(face);
+    // the run keeps its measured size and identity, so only the explicit handle reaches the context (§9.1)
+    layout.run = ShapedRun::make(std::move(direct_lines), layout.run->font_size(), layout.run->font_hash());
     const Transform shear = Transform::translation(-8.0f, -36.0f).then(Transform{.scale_x = 1.0f, .skew_x = 0.35f, .skew_y = 0.0f, .scale_y = 1.0f}).then(Transform::translation(8.0f, 36.0f));
     // act
     RenderContext& expected = expected_surface->begin_frame();
@@ -2295,7 +2397,6 @@ TEST(AlborParityChecks, AnEmbeddedShapedRunMatchesTheReference) {
     ASSERT_NE(engine, nullptr);
     const TextLayout layout = engine->measure("Albor", 0.0f, 28.0f);
     ASSERT_FALSE(layout.empty());
-    ASSERT_EQ(layout.run->shape_source(), ShapeSource::Embedded);
     const WindowMetrics metrics = WindowMetrics::from_logical(AlborSize{96.0f, 40.0f}, 1.0f);
     // the recorder expands the run through the engine resolver, which is what a composition root installs (§6.4, AD-34)
     SceneRecorder recorder(metrics);

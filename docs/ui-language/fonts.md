@@ -83,8 +83,9 @@ or consolidate the faces into one target.
 - The same file declared under two weights of one family is a warning: the engine does not
   instance variable fonts, so both weights would shape identically.
 
-A target that declares no fonts keeps the platform font path. That path exists for
-transitional applications; embedded faces are the identity path described in §9.
+A target that declares no fonts keeps the platform font path. That path resolves the family's
+sfnt bytes and registers them by content hash, so the run draws through the same outline
+resolver as a carried face. Embedded faces are the identity path described in §9.
 
 ## Diagnostics
 
