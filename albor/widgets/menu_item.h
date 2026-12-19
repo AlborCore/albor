@@ -57,6 +57,9 @@ namespace albor
         // override: a press invokes the bound command through the menu route (§8.3, §18.3)
         void dispatch_event(Event& event) override;
 
+        // override: the owning menu manages the row ring, so a pointer press never takes row focus (§8.3)
+        [[nodiscard]] PointerFocusPolicy pointer_focus_policy() const override;
+
         // override: a menu item is a focus stop while it is enabled, which is what arrow traversal moves (§8.3)
         [[nodiscard]] bool accepts_focus() const override;
 

@@ -788,11 +788,12 @@ namespace albor
     void Menu::set_visible(bool visible) {
         // the base visibility walks the tree, which is what hides the card and its rows (§6.1)
         Widget::set_visible(visible);
-        // a hidden menu cannot keep a cascade or a ring, because neither is on screen (§18.2, §8.3)
+        // a hidden menu cannot keep a cascade, a ring or a typed prefix, because none is on screen (§18.2, §8.3)
         if (!visible) {
             cancel_hover_timer();
             close_all_submenus();
             clear_cascade_focus();
+            m_type_ahead.clear();
         }
     }
 
@@ -943,6 +944,9 @@ namespace albor
         // an already open child keeps its rows, while a keyboard open still lands on its first row (§18.2)
         if (child->visible()) {
             if (focus_first) {
+                m_type_ahead.clear();
+                child->m_type_ahead.clear();
+                clear_focus(*this);
                 Event home{.kind = EventKind::KeyDown, .key = Key::Home};
                 child->focus_edge(true, home);
             }
@@ -961,8 +965,9 @@ namespace albor
             }
         // the parent rows drop their rings, because the focus moves into the branch when it is asked to (§8.3)
         clear_focus(*this);
-        // the child starts at the top and with no stale ring, which is a fresh branch (§8.2, §8.3)
+        // the child starts at the top with no stale ring or prefix, which is a fresh branch (§8.2, §8.3)
         child->m_offset = 0.0f;
+        child->m_type_ahead.clear();
         child->clear_cascade_focus();
         // the reset offset places the rows from the top, which the child arrange pass settles (§8.2)
         child->invalidate_arrange();

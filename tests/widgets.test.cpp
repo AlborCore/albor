@@ -4847,6 +4847,19 @@ TEST(PointerFocusPolicyChecks, AnExplicitPreserveOutsideAToolBarWins) {
     EXPECT_EQ(button.pointer_focus_policy(), PointerFocusPolicy::Preserve);
 }
 
+TEST(PointerFocusPolicyChecks, AMenuItemDefaultsToNoPointerFocusAndKeepsAnAuthoredPolicy) {
+    // arrange a menu row whose default policy leaves the row ring to its owning menu (§8.3, §18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    MenuItem row(&engine, &text_engine, "Copy");
+    // act assert
+    EXPECT_EQ(row.pointer_focus_policy(), PointerFocusPolicy::None);
+    // act an author explicitly asks the row to preserve the current focus (§8.3)
+    row.set_pointer_focus_policy(PointerFocusPolicy::Preserve);
+    // assert the authored policy outranks the menu-owned default (§8.3)
+    EXPECT_EQ(row.pointer_focus_policy(), PointerFocusPolicy::Preserve);
+}
+
 TEST(PointerFocusPolicyChecks, AFieldInsideAToolBarStillTakesPointerFocus) {
     // arrange a field that a strip hosts, which must keep its caret on a press (§8.3)
     BindingEngine engine;
@@ -12446,6 +12459,219 @@ TEST(MenuChecks, ASubmenuRowExposesExpandAndCollapse) {
     ASSERT_TRUE(opened.invoke("collapse"));
     // assert the child closed through the same cascade path (§18.2)
     EXPECT_FALSE(submenu.visible());
+}
+
+TEST(MenuChecks, AThemedDisabledRowTakesTheDisabledRoles) {
+    // arrange a theme whose disabled label and row plate differ from every enabled role (§6.1)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    const Color disabled_label = Color::rgb(0.25f, 0.35f, 0.45f);
+    const Color disabled_plate = Color::rgb(0.15f, 0.25f, 0.35f);
+    theme.set_label_foreground(ControlState::Disabled, disabled_label);
+    theme.set_menu_item_plate(ControlState::Disabled, disabled_plate);
+    MenuItem row(&engine, &text_engine, "Disabled", "disabled_row");
+    row.set_theme(&theme);
+    row.set_checkable(true);
+    row.set_checked(true);
+    row.set_disabled(true);
+    row.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, Size{140.0f, 24.0f}));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{200.0f, 100.0f}, 1.0f));
+    // act
+    row.render(recorder);
+    // assert the disabled plate, label and mark resolve the disabled role without an extra fade (§6.1)
+    EXPECT_EQ(row.background(), disabled_plate);
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    const DrawCommand* label = nullptr;
+    const DrawCommand* mark = nullptr;
+    for (const DrawCommand& command : scene->commands()) {
+        if (command.kind() == DrawCommandKind::Text)
+            label = &command;
+        if (command.kind() == DrawCommandKind::Polyline)
+            mark = &command;
+    }
+    ASSERT_NE(label, nullptr);
+    ASSERT_NE(mark, nullptr);
+    EXPECT_EQ(label->paint().fill, disabled_label);
+    EXPECT_EQ(mark->polyline_geometry().stroke.color, disabled_label);
+}
+
+TEST(MenuChecks, ARowTakesItsGutterMarkIconAndArrowMetricsFromTheTheme) {
+    // arrange a theme whose row gutter, mark, icon, shortcut gap and arrow differ from the fallbacks (§8.2, §8.4)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    ResourceFactory factory;
+    Theme theme;
+    theme.set_menu_gutter(30.0f);
+    theme.set_menu_icon_size(20.0f);
+    theme.set_menu_check_size(18.0f);
+    theme.set_menu_accelerator_gap(40.0f);
+    theme.set_menu_submenu_arrow(14.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    MenuItem& icon = menu.add_item("Copy", "copy_row");
+    std::uint8_t pixels[2 * 2 * 4]{};
+    icon.set_icon(factory.create_image(2, 2, ImageFormat::RGBA8, pixels));
+    icon.set_shortcut_text("Cmd+C");
+    MenuItem& check = menu.add_item("Grid", "grid_row");
+    check.set_checkable(true);
+    check.set_checked(true);
+    Menu& branch = menu.add_submenu("More", "more_row");
+    branch.add_item("Zoom In", "zoom_row");
+    auto* const more = dynamic_cast<MenuItem*>(menu.child_at(2));
+    ASSERT_NE(more, nullptr);
+    more->set_shortcut_text("Cmd+M");
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    // act render the icon row, which places its picture inside the themed gutter square (§6.4, §8.2)
+    SceneRecorder icon_recorder(WindowMetrics::from_logical(Size{400.0f, 200.0f}, 1.0f));
+    icon.render(icon_recorder);
+    // assert the icon uses the themed square, gutter and shortcut gap (§6.4, §18.5)
+    const DrawCommand* picture = nullptr;
+    const std::shared_ptr<const FrameScene> icon_scene = icon_recorder.scene();
+    for (const DrawCommand& command : icon_scene->commands())
+        if (command.kind() == DrawCommandKind::Image)
+            picture = &command;
+    ASSERT_NE(picture, nullptr);
+    EXPECT_FLOAT_EQ(picture->image_geometry().destination.width, 20.0f);
+    EXPECT_FLOAT_EQ(picture->image_geometry().destination.height, 20.0f);
+    EXPECT_FLOAT_EQ(picture->image_geometry().destination.x, icon.bounds().x + icon.padding());
+    EXPECT_FLOAT_EQ(icon.measured_size().width, 30.0f + 4.0f * StubTextEngine::ADVANCE + 40.0f + 5.0f * StubTextEngine::ADVANCE + icon.padding() * 2.0f);
+    // act render the check row, which places its mark and label in the shared gutter (§8.4)
+    SceneRecorder check_recorder(WindowMetrics::from_logical(Size{400.0f, 200.0f}, 1.0f));
+    check.render(check_recorder);
+    const DrawCommand* mark = nullptr;
+    const DrawCommand* check_label = nullptr;
+    const std::shared_ptr<const FrameScene> check_scene = check_recorder.scene();
+    for (const DrawCommand& command : check_scene->commands()) {
+        if (command.kind() == DrawCommandKind::Polyline)
+            mark = &command;
+        if (command.kind() == DrawCommandKind::Text)
+            check_label = &command;
+    }
+    ASSERT_NE(mark, nullptr);
+    ASSERT_NE(check_label, nullptr);
+    EXPECT_FLOAT_EQ(mark->polyline_geometry().points.front().x, check.bounds().x + check.padding() + 18.0f * 0.12f);
+    EXPECT_FLOAT_EQ(check_label->text_geometry().origin.x, check.bounds().x + check.padding() + 30.0f);
+    // act render the submenu row and assert its width follows the themed gutter, gap and arrow (§8.2, §18.2)
+    SceneRecorder branch_recorder(WindowMetrics::from_logical(Size{400.0f, 200.0f}, 1.0f));
+    more->render(branch_recorder);
+    EXPECT_FLOAT_EQ(more->measured_size().width, 30.0f + 4.0f * StubTextEngine::ADVANCE + 40.0f + 5.0f * StubTextEngine::ADVANCE + 14.0f + more->padding() * 2.0f);
+    bool arrow = false;
+    const std::shared_ptr<const FrameScene> branch_scene = branch_recorder.scene();
+    for (const DrawCommand& command : branch_scene->commands())
+        if (command.kind() == DrawCommandKind::Polyline)
+            arrow = true;
+    EXPECT_TRUE(arrow);
+}
+
+TEST(MenuChecks, AScrollingMenuTakesItsChevronExtentFromTheTheme) {
+    // arrange a scrolling menu whose scroll arrow token differs from the six pixel fallback (§6.1, §8.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Theme theme;
+    theme.set_menu_scroll_arrow(10.0f);
+    Menu menu(&engine, &text_engine);
+    menu.set_theme(&theme);
+    for (int index = 0; index < 5; ++index)
+        menu.add_item("Row " + std::to_string(index));
+    menu.set_maximum_height(50.0f);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    SceneRecorder recorder(WindowMetrics::from_logical(Size{300.0f, 200.0f}, 1.0f));
+    // act
+    menu.render(recorder);
+    // assert the recorded chevron spans the themed extent rather than the fallback (§6.1)
+    const DrawCommand* chevron = nullptr;
+    const std::shared_ptr<const FrameScene> scene = recorder.scene();
+    for (const DrawCommand& command : scene->commands())
+        if (command.kind() == DrawCommandKind::Polyline)
+            chevron = &command;
+    ASSERT_NE(chevron, nullptr);
+    float left = chevron->polyline_geometry().points.front().x;
+    float right = left;
+    for (const Point& point : chevron->polyline_geometry().points) {
+        left = std::min(left, point.x);
+        right = std::max(right, point.x);
+    }
+    EXPECT_FLOAT_EQ(right - left, 20.0f);
+}
+
+TEST(MenuChecks, AReopenedSubmenuStartsWithAFreshTypeAheadRun) {
+    // arrange a submenu whose first row starts with open and whose second starts with zoo (§8.3, §18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    Menu menu(&engine, &text_engine);
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    MenuItem& open = submenu.add_item("Open", "open_row");
+    MenuItem& zoo = submenu.add_item("Zoo", "zoo_row");
+    auto* const more = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(more, nullptr);
+    more->open_submenu();
+    ASSERT_TRUE(submenu.visible());
+    // act typing Z focuses Zoo and records the prefix on the child (§8.3)
+    Event typed_z{.kind = EventKind::KeyDown, .key = Key::Z};
+    submenu.dispatch_event(typed_z);
+    ASSERT_TRUE(zoo.focused());
+    ASSERT_TRUE(typed_z.handled);
+    // act the popup closes and the branch reopens, which starts a fresh run (§5.1, §18.2)
+    menu.popup_did_close();
+    ASSERT_FALSE(submenu.visible());
+    more->open_submenu();
+    ASSERT_TRUE(submenu.visible());
+    ASSERT_TRUE(open.focused());
+    Event typed_o{.kind = EventKind::KeyDown, .key = Key::O};
+    submenu.dispatch_event(typed_o);
+    // assert the fresh O matches Open instead of extending the stale Z into a match on Zoo (§8.3)
+    EXPECT_TRUE(typed_o.handled);
+    EXPECT_TRUE(open.focused());
+    EXPECT_FALSE(zoo.focused());
+    // act the open branch is typed in again, hidden directly and shown without the open helper (§8.3, §18.2)
+    Event second_z{.kind = EventKind::KeyDown, .key = Key::Z};
+    submenu.dispatch_event(second_z);
+    ASSERT_TRUE(zoo.focused());
+    submenu.set_visible(false);
+    submenu.set_visible(true);
+    Event fresh_o{.kind = EventKind::KeyDown, .key = Key::O};
+    submenu.dispatch_event(fresh_o);
+    // assert hiding the branch cleared its prefix even when the show path is direct (§8.3)
+    EXPECT_TRUE(fresh_o.handled);
+    EXPECT_TRUE(open.focused());
+    EXPECT_FALSE(zoo.focused());
+}
+
+TEST(MenuChecks, APointerOpenedSubmenuKeepsOneFocusedRow) {
+    // arrange a menu whose first row opens a child branch under a pointer controller (§8.3, §18.2)
+    BindingEngine engine;
+    StubTextEngine text_engine;
+    AnimationEngine animations;
+    Menu menu(&engine, &text_engine);
+    menu.set_animation_engine(&animations);
+    menu.set_submenu_hover_delay(std::chrono::milliseconds(100));
+    Menu& submenu = menu.add_submenu("More", "more_row");
+    MenuItem& zoom = submenu.add_item("Zoom In", "zoom_row");
+    menu.add_item("Leaf", "leaf_row");
+    auto* const more = dynamic_cast<MenuItem*>(menu.child_at(0));
+    ASSERT_NE(more, nullptr);
+    Size measured{};
+    menu.measure(SizeConstraints::unconstrained(), measured);
+    menu.arrange(Rect::from_origin_size(Point{0.0f, 0.0f}, measured));
+    InputController controller;
+    controller.attach(menu);
+    const Rect& row_bounds = more->bounds();
+    Event press{.kind = EventKind::PointerDown, .position = Point{.x = row_bounds.x + 2.0f, .y = row_bounds.y + row_bounds.height * 0.5f}, .button = PointerButton::Left};
+    // act
+    controller.deliver(press);
+    // assert the click opened the child and left exactly one focused row in the cascade (§8.3)
+    EXPECT_TRUE(press.handled);
+    ASSERT_TRUE(submenu.visible());
+    EXPECT_EQ(more->pointer_focus_policy(), PointerFocusPolicy::None);
+    EXPECT_FALSE(more->focused());
+    EXPECT_TRUE(zoom.focused());
+    EXPECT_FALSE(more->semantic_node().focused());
+    EXPECT_TRUE(zoom.semantic_node().focused());
 }
 
 TEST(MenuPopupChecks, ASubmenuOpensBesideTheCardInsideTheReservedSurface) {

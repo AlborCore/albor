@@ -43,6 +43,8 @@ that spelling, which is the explicit override.
 Check and radio rows draw the leading mark in a gutter the menu aligns across every row. A check row
 toggles its own state; a radio row clears the other rows in its `radio_group` before it marks itself.
 A row with both an icon and a mark draws the mark, because the leading column carries one meaning.
+A themed disabled row resolves its label, mark and accelerator from `label_foreground[Disabled]` and
+its plate from `menu_item_plate[Disabled]`; an unthemed disabled row keeps the inline label fade.
 
 A default row measures with a bold `FontSpec` face and runs when Return arrives with no focused row.
 An engine that does not resolve font weights renders the regular face. Only the first visible
@@ -126,7 +128,7 @@ tree's `AnimationEngine`; a detached menu with no engine opens immediately.
 Type-ahead is case-insensitive and prefix based: a run of characters extends the prefix, a longer
 prefix searches every row, and an unmatched continuation falls back to the fresh character so a
 repeated key cycles the matches. Any traversal, activation or Escape key clears the run. There is no
-timer.
+timer. Closing or hiding a submenu discards its run, so reopening starts with a fresh prefix.
 
 A `Menu` in a popup implements `PopupKeyTarget`. The popup never takes key status; the owner window
 forwards its key presses to the target before its own tree sees them, so the owner keeps its focus
